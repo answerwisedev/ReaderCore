@@ -2,7 +2,7 @@
 
 **Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**
 
-English | [简体中文](./README_zh.md)
+English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** · **[Runnable Example](./examples/quickstart_demo.cpp)**
 
 [![CI](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml/badge.svg)](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
@@ -109,10 +109,18 @@ flowchart TB
 git clone https://github.com/answerwisedev/ReaderCore.git
 cd ReaderCore
 
-cmake -S . -B build -DREADER_CORE_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build \
+  -DREADER_CORE_BUILD_TESTS=ON \
+  -DREADER_CORE_BUILD_EXAMPLES=ON \
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+
+# Run the end-to-end EPUB + layout + pagination + anchor + sync demo:
+./build/examples/reader_core_quickstart_demo
 ```
+
+> **Full Integration & Canvas Rendering Walkthrough**: See **[`docs/USAGE.md`](./docs/USAGE.md)** for CMake `add_subdirectory`/`FetchContent`, EPUB/MOBI loading, implementing `bookcore::html::Platform`, painting the display list, text selection & portable anchors, MDX dictionaries, C ABI sync merge, and Android/iOS/HarmonyOS/WASM cross-compilation.
 
 All 14 native test suites across `book-core`, `dictionary-core`, and `reader-domain` run directly without any mobile SDK, emulator, or network access.
 

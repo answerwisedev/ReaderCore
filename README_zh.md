@@ -2,7 +2,7 @@
 
 **可移植、无 WebView 的 C++20 电子书排版、分页、文字塑形、词典与同步域引擎。**
 
-[English](./README.md) | 简体中文
+[English](./README.md) | 简体中文 · **[开发者接入指南](./docs/USAGE_zh.md)** · **[可运行示例](./examples/quickstart_demo.cpp)**
 
 [![CI](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml/badge.svg)](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
@@ -74,10 +74,18 @@
 git clone https://github.com/answerwisedev/ReaderCore.git
 cd ReaderCore
 
-cmake -S . -B build -DREADER_CORE_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build \
+  -DREADER_CORE_BUILD_TESTS=ON \
+  -DREADER_CORE_BUILD_EXAMPLES=ON \
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+
+# 运行端到端示例（EPUB 解析 + HTML 排版 + 分页 + 锚点 + 三方同步合并）：
+./build/examples/reader_core_quickstart_demo
 ```
+
+> **完整接入与绘制文档**：请阅读 **[`docs/USAGE_zh.md`](./docs/USAGE_zh.md)**，涵盖 CMake 集成、EPUB/MOBI 加载、实现 `bookcore::html::Platform`、遍历显示列表自绘到画布、划词与可移植锚点、MDX 词典、C ABI 同步合并，以及 Android / iOS / 鸿蒙 / WebAssembly 交叉编译指引。
 
 全部 14 项原生单元测试可在 Linux / macOS 本地直接运行，无需移动 SDK、模拟器或网络连接。
 

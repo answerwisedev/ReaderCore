@@ -11,6 +11,7 @@ option(READER_CORE_BUILD_BOOK "Build BookCore" ON)
 option(READER_CORE_BUILD_DICTIONARY "Build DictionaryCore" ON)
 option(READER_CORE_BUILD_DOMAIN "Build ReaderDomain (UI-free shared logic)" ON)
 option(READER_CORE_BUILD_TESTS "Build and register the core tests" OFF)
+option(READER_CORE_BUILD_EXAMPLES "Build runnable ReaderCore examples" OFF)
 
 if(READER_CORE_BUILD_TESTS)
     enable_testing()
@@ -29,4 +30,8 @@ endif()
 
 if(READER_CORE_BUILD_DOMAIN)
     add_subdirectory(reader-domain)
+endif()
+
+if(READER_CORE_BUILD_EXAMPLES AND READER_CORE_BUILD_BOOK AND READER_CORE_BUILD_DOMAIN)
+    add_subdirectory(examples)
 endif()

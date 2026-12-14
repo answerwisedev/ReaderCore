@@ -38,7 +38,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-            -DREADER_CORE_BUILD_TESTS=ON
+            -DREADER_CORE_BUILD_TESTS=ON \
+            -DREADER_CORE_BUILD_EXAMPLES=ON
 
       - name: Build
         run: cmake --build build --parallel
