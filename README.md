@@ -12,13 +12,13 @@ English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** �
 
 <p align="center">
   <a href="https://reader.answer.ac.cn">
-    <img src="./docs/assets/showcase-hero.png" alt="ReaderCore real rendering showcase across Android and iOS: EPUB/MOBI typesetting, instant paging, live typography controls, and cross-platform library" width="100%" />
+    <img src="./docs/assets/showcase-hero.png" alt="ReaderCore & LeafRead showcase: complex layout (tables, Ruby, inline SVG, footnotes), ergonomic annotation toolbar & translation/MDX dictionary, EPUB 3 audio/video media & TTS, and co-reading with 3-way sync" width="100%" />
   </a>
 </p>
 
-| Zero WebView, Pure C++20 | Book-Grade Typography | Multi-Format + MDX | 5 Platforms, 1 Engine |
+| Complex Layout Engine | Annotations, Toolbar & MDX | EPUB 3 Audio / Video Media | Co-Reading & 3-Way Sync |
 |---|---|---|---|
-| Native HTML/CSS layout & display lists with **no WebView** and **no JS runtime** | `HarfBuzz` + `FreeType` + `SheenBidi` + `libunibreak` (Unicode 17.0) + Liang hyphenation | **EPUB 2/3**, **MOBI/AZW/AZW3**, **TXT**, **WOFF/WOFF2**, **SVG**, and **MDX/MDD** | Powering **[LeafRead](https://reader.answer.ac.cn)** on Android, iOS, macOS, HarmonyOS & WebAssembly |
+| CSS collapsed tables (`thead`/`tfoot`), horizontal **Ruby**, **inline SVG** (`LunaSVG`), **bottom-promoted footnotes**, gradients, shadows, Bidi & CJK trim | Durable `TextQuoteSelector` anchors, 4 mark styles (**highlight, underline, wavy, strike**), hit-testing, search, **offline MDX/MDD** & host translation | Laid-out `MediaRegion` extraction for embedded **`<audio>` & `<video>`** with `<source>` fallbacks and background TTS / audiobook hooks | Deterministic `reader-domain` 3-way JSON merge + C ABI powering **LeafRead Co-Reading Groups** across Android, iOS, macOS, HarmonyOS & WebAssembly |
 
 `ReaderCore` is the single-source native engine powering **[LeafRead](https://reader.answer.ac.cn)** across **Android, iOS, macOS, HarmonyOS, and Web (WebAssembly)**. It parses e-books and offline dictionaries, performs deterministic HTML/CSS layout and pagination, shapes multilingual text, and emits host-neutral display lists—with **zero WebView, zero JavaScript execution, and zero platform UI or networking dependencies**.
 

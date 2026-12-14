@@ -12,13 +12,13 @@
 
 <p align="center">
   <a href="https://reader.answer.ac.cn">
-    <img src="./docs/assets/showcase-hero.png" alt="ReaderCore 实机渲染效果展示：EPUB/MOBI 书籍排版、瞬时翻页导航、实时排版调节与多端书架" width="100%" />
+    <img src="./docs/assets/showcase-hero.png" alt="ReaderCore 与 LeafRead 能力展示：复杂排版（表格/Ruby/SVG/脚注）、快捷划词标注工具栏与翻译/MDX词典、EPUB 3 内嵌音视频与朗读、共读小组与三方同步" width="100%" />
   </a>
 </p>
 
-| 零 WebView · 纯 C++20 | 书籍级专业排版 | 全格式 + MDX 词典 | 五端共享单一内核 |
+| 复杂排版引擎 | 精细标注、工具栏与 MDX | EPUB 3 音视频媒体 | 好友共读与三方同步 |
 |---|---|---|---|
-| 原生 HTML/CSS 排版与平台无关显示列表，**零 WebView**、**零 JS** | `HarfBuzz` + `FreeType` + `SheenBidi` + `libunibreak` (Unicode 17.0) + 英文连字符 | **EPUB 2/3**、**MOBI/AZW/AZW3**、**TXT**、**WOFF/WOFF2**、**SVG** 与 **MDX/MDD** | 驱动 **[LeafRead（答案阅读）](https://reader.answer.ac.cn)** Android / iOS / macOS / 鸿蒙 / WebAssembly |
+| CSS 折叠边框表格（重复 `thead`/`tfoot`）、水平 **Ruby 注音**、**内联矢量 SVG**（`LunaSVG`）、**页底自动脚注**、渐变阴影与 CJK 标点挤压 | 跨版式可移植 `TextQuoteSelector` 锚点、4 种标注样式（**高亮/下划线/波浪线/删除线**）、全文搜索、**MDX/MDD 离线词典**与划词翻译 | 原位解析内嵌 **`<audio>` / `<video>`** `MediaRegion` 及多 `<source>` 回退，无缝衔接后台朗读与听书 | 纯 C++20 `reader-domain` 三方 JSON 合并与 C ABI，支撑 **[LeafRead](https://reader.answer.ac.cn)** 五端共读小组与实时进度同步 |
 
 `ReaderCore` 是跨平台阅读器 **[LeafRead（答案阅读）](https://reader.answer.ac.cn)** 在 **Android、iOS、macOS、HarmonyOS 与 Web（WebAssembly）** 五端共享的单一原生内核源码。它负责电子书与离线词典解析、确定性 HTML/CSS 排版与分页、多语言文字塑形，并输出平台无关的显示列表——**不依赖 WebView、不执行 JavaScript、不包含任何界面/网络/存储/账号逻辑**。
 
