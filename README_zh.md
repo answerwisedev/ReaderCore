@@ -10,6 +10,16 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](./LICENSE)
 [![Commercial License](https://img.shields.io/badge/License-Commercial-brightgreen.svg)](./COMMERCIAL_LICENSE.md)
 
+<p align="center">
+  <a href="https://reader.answer.ac.cn">
+    <img src="./docs/assets/showcase-hero.png" alt="ReaderCore 实机渲染效果展示：EPUB/MOBI 书籍排版、瞬时翻页导航、实时排版调节与多端书架" width="100%" />
+  </a>
+</p>
+
+| 零 WebView · 纯 C++20 | 书籍级专业排版 | 全格式 + MDX 词典 | 五端共享单一内核 |
+|---|---|---|---|
+| 原生 HTML/CSS 排版与平台无关显示列表，**零 WebView**、**零 JS** | `HarfBuzz` + `FreeType` + `SheenBidi` + `libunibreak` (Unicode 17.0) + 英文连字符 | **EPUB 2/3**、**MOBI/AZW/AZW3**、**TXT**、**WOFF/WOFF2**、**SVG** 与 **MDX/MDD** | 驱动 **[LeafRead（答案阅读）](https://reader.answer.ac.cn)** Android / iOS / macOS / 鸿蒙 / WebAssembly |
+
 `ReaderCore` 是跨平台阅读器 **[LeafRead（答案阅读）](https://reader.answer.ac.cn)** 在 **Android、iOS、macOS、HarmonyOS 与 Web（WebAssembly）** 五端共享的单一原生内核源码。它负责电子书与离线词典解析、确定性 HTML/CSS 排版与分页、多语言文字塑形，并输出平台无关的显示列表——**不依赖 WebView、不执行 JavaScript、不包含任何界面/网络/存储/账号逻辑**。
 
 ---
