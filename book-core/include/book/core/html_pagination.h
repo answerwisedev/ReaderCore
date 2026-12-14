@@ -3,6 +3,7 @@
 #include "book/core/html_document.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace bookcore::html {

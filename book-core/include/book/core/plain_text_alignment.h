@@ -1,6 +1,8 @@
 #pragma once
 #include "book/core/html_document.h"
 #include "book/core/html_interaction.h"
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <unordered_map>
 namespace bookcore::plaintext {

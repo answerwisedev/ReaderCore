@@ -3,6 +3,7 @@
 #include <litehtml/background.h>
 #include <litehtml/css_shadow.h>
 #include <array>
+#include <cstdint>
 #include <functional>
 
 namespace bookcore::html::paint {

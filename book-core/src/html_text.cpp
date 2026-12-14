@@ -10,6 +10,8 @@ extern "C" {
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace bookcore::html {
