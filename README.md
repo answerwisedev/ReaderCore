@@ -20,6 +20,12 @@ English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** �
 |---|---|---|---|
 | CSS collapsed tables (`thead`/`tfoot`), horizontal **Ruby**, **inline SVG** (`LunaSVG`), **bottom-promoted footnotes**, gradients, shadows, Bidi & CJK trim | Durable `TextQuoteSelector` anchors, 4 mark styles (**highlight, underline, wavy, strike**), hit-testing, search, **offline MDX/MDD** & host translation | Laid-out `MediaRegion` extraction for embedded **`<audio>` & `<video>`** with `<source>` fallbacks and background TTS / audiobook hooks | Deterministic `reader-domain` 3-way JSON merge + C ABI powering **LeafRead Co-Reading Groups** across Android, iOS, macOS, HarmonyOS & WebAssembly |
 
+<p align="center">
+  <img src="./docs/assets/foldable-spread.png" alt="Foldable and tablet hinge-aware dual-page book spread powered by ReaderCore: recto/verso parity, cross-page selection, Ruby, tables, inline SVG, and realistic page curl" width="100%" />
+</p>
+
+> **Foldable & Tablet Dual-Page Spread**: `BookCore` natively tracks EPUB `rendition:page-spread-*` and `FragmentationPageSide` (`Left`/`Right`/`Recto`/`Verso`) parity so unfolded phones (Galaxy Z Fold, Huawei Mate X, Pixel Fold) and tablets render true two-page spreads with hinge-aware gutters, cross-page annotations, and realistic page-curl physics.
+
 `ReaderCore` is the single-source native engine powering **[LeafRead](https://reader.answer.ac.cn)** across **Android, iOS, macOS, HarmonyOS, and Web (WebAssembly)**. It parses e-books and offline dictionaries, performs deterministic HTML/CSS layout and pagination, shapes multilingual text, and emits host-neutral display lists—with **zero WebView, zero JavaScript execution, and zero platform UI or networking dependencies**.
 
 ---
