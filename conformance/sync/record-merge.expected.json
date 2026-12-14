@@ -1,0 +1,370 @@
+{
+  "cases": {
+    "acknowledged-tombstone-accepts-restore": {
+      "result": {
+        "deleted": false,
+        "futureSelector": "opaque",
+        "id": "n1",
+        "operate": {
+          "time": 11,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "annotation-with-remote-cloud-deleted": {
+      "result": {
+        "cloudDeleted": true,
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "book-cloud-deleted-keeps-local-progress": {
+      "result": {
+        "MD5": "b1",
+        "cloudDeleted": true,
+        "cloudDeletion": {
+          "revision": 4
+        },
+        "operate": {
+          "time": 999,
+          "type": "UPDATE"
+        },
+        "progression": [
+          9,
+          8,
+          7
+        ]
+      }
+    },
+    "book-cloud-deleted-no-base": {
+      "result": {
+        "MD5": "b1",
+        "cloudDeleted": true,
+        "cloudDeletion": {
+          "revision": 4
+        },
+        "operate": {
+          "time": 999,
+          "type": "UPDATE"
+        },
+        "progression": [
+          9,
+          8,
+          7
+        ]
+      }
+    },
+    "book-local-metadata-edit": {
+      "result": {
+        "MD5": "b1",
+        "operate": {
+          "time": 3,
+          "type": "UPDATE"
+        },
+        "progression": [
+          5,
+          6
+        ],
+        "title": "Local title"
+      }
+    },
+    "book-progress-edit-remote-metadata-edit": {
+      "result": {
+        "MD5": "b1",
+        "operate": {
+          "time": 3,
+          "type": "UPDATE"
+        },
+        "progression": [
+          5,
+          6
+        ],
+        "title": "Remote title"
+      }
+    },
+    "both-deleted": {
+      "result": {
+        "deleted": true,
+        "id": "n1",
+        "note": "a",
+        "operate": {
+          "time": 3,
+          "type": "DELETE"
+        }
+      }
+    },
+    "different-fields-both-kept": {
+      "result": {
+        "color": 2,
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 3,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "integral-float-equal-to-base": {
+      "result": {
+        "color": 2,
+        "id": "n1",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "local-deletion-beats-remote-edit": {
+      "result": {
+        "deleted": true,
+        "id": "n1",
+        "note": "a",
+        "operate": {
+          "time": 2,
+          "type": "DELETE"
+        }
+      }
+    },
+    "local-edit-without-new-operate": {
+      "result": {
+        "color": 2,
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 7,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "local-field-set-null": {
+      "result": {
+        "color": 2,
+        "id": "n1",
+        "note": null,
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "local-missing": {
+      "result": {
+        "id": "n1",
+        "note": "remote",
+        "operate": {
+          "time": 5,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "local-new-field-added": {
+      "result": {
+        "id": "n1",
+        "note": "b",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        },
+        "style": "wavy"
+      }
+    },
+    "local-removed-key-remote-edited": {
+      "result": {
+        "id": "n1",
+        "note": "remote",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        },
+        "tag": "x"
+      }
+    },
+    "local-removed-key-remote-unchanged": {
+      "result": {
+        "id": "n1",
+        "note": "a",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        },
+        "tag": "x"
+      }
+    },
+    "local-unchanged-key-order-only": {
+      "result": {
+        "color": 1,
+        "id": "n1",
+        "note": "b",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "local-unchanged-takes-remote": {
+      "result": {
+        "color": 1,
+        "id": "n1",
+        "note": "b",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "nested-object-local-edit": {
+      "result": {
+        "color": 3,
+        "id": "n1",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        },
+        "selector": {
+          "end": 6,
+          "start": 1,
+          "text": "abcde"
+        }
+      }
+    },
+    "no-base-equal-time": {
+      "result": {
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 5,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "no-base-local-newer": {
+      "result": {
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 9,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "no-base-remote-deleted": {
+      "result": {
+        "deleted": true,
+        "id": "n1",
+        "operate": {
+          "time": 3,
+          "type": "DELETE"
+        }
+      }
+    },
+    "no-base-remote-newer": {
+      "result": {
+        "id": "n1",
+        "note": "remote",
+        "operate": {
+          "time": 9,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "no-base-without-operate": {
+      "result": {
+        "id": "n1",
+        "note": "local"
+      }
+    },
+    "redeleted-after-acknowledged-tombstone": {
+      "result": {
+        "deleted": true,
+        "id": "n1",
+        "operate": {
+          "time": 12,
+          "type": "DELETE"
+        }
+      }
+    },
+    "remote-unchanged-local-edit": {
+      "result": {
+        "color": 1,
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "remote-unknown-field-preserved": {
+      "result": {
+        "futureSelector": {
+          "opaque": "keep",
+          "v": 9
+        },
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "same-field-local-wins": {
+      "result": {
+        "id": "n1",
+        "note": "local",
+        "operate": {
+          "time": 2,
+          "type": "UPDATE"
+        }
+      }
+    },
+    "unseen-remote-delete-operate-wins": {
+      "result": {
+        "id": "n1",
+        "note": "a",
+        "operate": {
+          "time": 3,
+          "type": "DELETE"
+        }
+      }
+    },
+    "unseen-remote-deleted-flag-wins": {
+      "result": {
+        "deleted": true,
+        "id": "n1",
+        "note": "a",
+        "operate": {
+          "time": 3,
+          "type": "DELETE"
+        }
+      }
+    }
+  },
+  "divergences": {
+    "web": {
+      "book-cloud-deleted-no-base": {
+        "unsupported": "Web always merges against an acknowledged base"
+      },
+      "no-base-equal-time": {
+        "unsupported": "Web always merges against an acknowledged base"
+      },
+      "no-base-local-newer": {
+        "unsupported": "Web always merges against an acknowledged base"
+      },
+      "no-base-remote-deleted": {
+        "unsupported": "Web always merges against an acknowledged base"
+      },
+      "no-base-remote-newer": {
+        "unsupported": "Web always merges against an acknowledged base"
+      },
+      "no-base-without-operate": {
+        "unsupported": "Web always merges against an acknowledged base"
+      }
+    }
+  },
+  "reference": "android"
+}

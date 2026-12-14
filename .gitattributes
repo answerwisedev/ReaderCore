@@ -1,0 +1,7 @@
+# Preserve exact shared source bytes; never convert vendor line endings.
+/book-core/** -text
+/dictionary-core/** -text
+
+# Imported dependencies keep upstream whitespace unchanged.
+/book-core/third_party/** -whitespace
+/dictionary-core/third_party/** -whitespace

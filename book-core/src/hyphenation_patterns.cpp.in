@@ -1,0 +1,19 @@
+#include <string_view>
+
+namespace bookcore::html::data {
+
+std::string_view en_us_patterns()
+{
+    static constexpr char value[] = R"BCPAT(
+@BOOKCORE_HYPH_EN_US_PATTERNS@)BCPAT";
+    return value;
+}
+
+std::string_view en_us_exceptions()
+{
+    static constexpr char value[] = R"BCEX(
+@BOOKCORE_HYPH_EN_US_EXCEPTIONS@)BCEX";
+    return value;
+}
+
+}

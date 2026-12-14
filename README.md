@@ -1,0 +1,232 @@
+# ReaderCore
+
+**Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**
+
+English | [简体中文](./README_zh.md)
+
+[![CI](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml/badge.svg)](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
+[![CMake](https://img.shields.io/badge/CMake-3.22%2B-064F8C.svg)](https://cmake.org/)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](./LICENSE)
+[![Commercial License](https://img.shields.io/badge/License-Commercial-brightgreen.svg)](./COMMERCIAL_LICENSE.md)
+
+`ReaderCore` is the single-source native engine powering **[LeafRead](https://reader.answer.ac.cn)** across **Android, iOS, macOS, HarmonyOS, and Web (WebAssembly)**. It parses e-books and offline dictionaries, performs deterministic HTML/CSS layout and pagination, shapes multilingual text, and emits host-neutral display lists—with **zero WebView, zero JavaScript execution, and zero platform UI or networking dependencies**.
+
+---
+
+## Flagship App — Powered by ReaderCore
+
+Want to see `ReaderCore` running in production? Try **LeafRead**, our cross-platform e-book reader built directly on `BookCore`, `DictionaryCore`, and `ReaderDomain`:
+
+- **Website**: [reader.answer.ac.cn](https://reader.answer.ac.cn)
+- **Android**: LeafRead on Google Play (`ac.answer.reader`)
+- **Platforms**: Android · iOS · HarmonyOS · Web (WASM)
+
+> **Open-Core Model**: `ReaderCore` is open-sourced under **AGPL-3.0 + Commercial Dual Licensing**. The LeafRead client apps and cloud sync backend remain closed-source commercial products.
+
+---
+
+## Architecture
+
+`ReaderCore` enforces strict module boundaries: **no UI widgets, no platform APIs, no networking, no storage, and no account logic** belong in the core.
+
+```mermaid
+flowchart TB
+    subgraph Host["Host Applications (Android / iOS / HarmonyOS / Web / Desktop / E-Ink)"]
+        UI["Native Canvas / Skia / CoreGraphics / WebGL Presenter"]
+        IO["Resource & Font Callbacks / Platform Bridge (JNI, ObjC++, N-API, Embind)"]
+    end
+
+    subgraph Core["ReaderCore (Portable C++20)"]
+        BC["book-core\nEPUB · MOBI/AZW3 · TXT\nHTML/CSS Layout · Pagination · Shaping · SVG"]
+        DC["dictionary-core\nMDX / MDD Parser & Lookup"]
+        RD["reader-domain\n3-Way Sync Record Merge (C++ & C ABI)"]
+    end
+
+    CONF["conformance/\nCross-Platform JSON Conformance Suites"]
+
+    UI <--> IO
+    IO <--> BC
+    IO <--> DC
+    IO <--> RD
+    CONF -. verifies .-> RD
+```
+
+### Modules
+
+| Module | Responsibility | Dependencies |
+|---|---|---|
+| [`book-core`](./book-core/README.md) | E-book parsing (EPUB 2/3, Kindle MOBI/AZW/AZW3, TXT), CSS/HTML layout, deterministic pagination, text anchors, hit-testing, inline SVG rasterization, and portable display lists. | Self-contained vendored C/C++ deps (`litehtml`, `HarfBuzz`, `FreeType`, `SheenBidi`, `libunibreak`, `LunaSVG`, `WOFF2`/`Brotli`, `zlib`, `libmobi`). |
+| [`dictionary-core`](./dictionary-core/README.md) | Standalone offline dictionary engine for **MDX** definitions and **MDD** binary resources (encrypted key decoding, Zlib & LZO1X decompression, binary-search lookup). | Bundled `lzokay` + system `zlib`. Zero dependency on `book-core`. |
+| [`reader-domain`](./reader-domain/README.md) | UI-free shared reading domain logic—currently the reference three-way reading-sync record merge with both C++20 and `extern "C"` ABIs. | **C++20 standard library only**. |
+| [`conformance`](./conformance/README.md) | Platform-independent test vectors and checkers ensuring byte-identical sync behavior across Android, iOS, HarmonyOS, and Web. | JSON test data + Python/Node checkers. |
+
+---
+
+## Key Capabilities
+
+### 1. Book Parsing & Container Normalization (`book-core`)
+- **EPUB 2 & EPUB 3** (`book/core/epub_publication.h`): Strict bounded XML/OPF/navigation parsing, normalized book-root-relative hrefs, spine/manifest fallback chain resolution, cover discovery, and surgical metadata editing.
+- **Kindle MOBI / AZW / AZW3** (`book/core/mobi_publication.h`): Reconstructs publications directly into BookCore's persistent HTML package directory with deterministic `partNNNNN` / `flowNNNNN` / `resourceNNNNN` hrefs—preserving reading positions and text anchors without materializing an intermediate `.epub` ZIP.
+- **Font Pipeline** (`book/core/font_obfuscation.h`, `book/core/font_woff.h`): Bounded-prefix IDPF & Adobe EPUB font de-obfuscation plus WOFF 1.0 and WOFF 2.0 container normalization into immutable host-neutral SFNT buffers.
+
+### 2. WebView-Free HTML/CSS Layout & Pagination (`book-core`)
+- **Continuous-to-Paged Composition** (`book/core/html_document.h`, `book/core/html_pagination.h`): Produces immutable continuous display-list scenes and slices them into physical pages without reshaping glyphs or cloning paint commands.
+- **Book-Grade Fragmentation**: Repeated `thead`/`tfoot` bands with collapsed-border edge repair, EPUB footnote promotion to the referencing page bottom, balanced multi-column and horizontal flex fragmentation boundaries, and `O(log n)` live page stepping.
+- **Typography & Complex Scripts** (`book/core/text_engine.h`, `book/core/bidi_engine.h`, `book/core/text_itemizer.h`): `HarfBuzz` + `FreeType` shaping, `SheenBidi` (UAX #9) bidirectional analysis, `libunibreak` (UAX #14 / UAX #29, Unicode 17.0) line & grapheme breaking, English Liang hyphenation (`hyph-utf8`), horizontal Ruby annotations, CSS `text-decoration` originating boxes, and grapheme-level font fallback.
+- **Inline & External SVG** (`book/core/svg.h`): `LunaSVG` + `PlutoVG` rasterization wired to the book's own `@font-face` and resource callbacks—no filesystem escape and no external browser engine.
+
+### 3. Offline Dictionary Engine (`dictionary-core`)
+- Reads **MDX** (entries) and **MDD** (audio/images/CSS) containers via `dictionary::core::Mdict` (`dictionary/core/mdict.h`).
+- Keeps charset transcoding at the host boundary so UTF-8, UTF-16, and GBK/GB18030 dictionaries retain accurate sort order.
+
+### 4. Deterministic Sync Domain (`reader-domain`)
+- Reference three-way merge (`reader::domain::merge_record` and C ABI `reader_domain_merge_record`) covering tombstones, restores, legacy reconciliation, unknown-field preservation, and canonical JSON output.
+
+---
+
+## Quickstart
+
+### Prerequisites
+- **CMake** 3.22.1+
+- **C++20 compiler** (Clang 15+, GCC 12+, AppleClang 15+, or MSVC 2022+)
+- **zlib** development package (used by `dictionary-core` on non-Android hosts; e.g. `zlib1g-dev` on Ubuntu/Debian, built into macOS SDK)
+
+### Build & Run Tests
+
+```bash
+# Clone from GitHub (or CNB mirror: https://cnb.cool/answer/ReaderCore.git)
+git clone https://github.com/answerwisedev/ReaderCore.git
+cd ReaderCore
+
+cmake -S . -B build -DREADER_CORE_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+All 14 native test suites across `book-core`, `dictionary-core`, and `reader-domain` run directly without any mobile SDK, emulator, or network access.
+
+### CMake Options
+
+| Option | Default | Description |
+|---|---|---|
+| `READER_CORE_BUILD_BOOK` | `ON` | Build `book_core` static library and its vendored targets |
+| `READER_CORE_BUILD_DICTIONARY` | `ON` | Build `dictionary_core` static library |
+| `READER_CORE_BUILD_DOMAIN` | `ON` | Build `reader_domain` static library |
+| `READER_CORE_BUILD_TESTS` | `OFF` | Build and register all CTest suites |
+| `BOOKCORE_BUILD_HTML` | `ON` | Enable the HTML/CSS layout, pagination, hyphenation, and SVG backend |
+| `BOOKCORE_BUILD_TEXT` | `ON` | Enable the HarfBuzz + FreeType text shaping engine |
+| `BOOKCORE_BUILD_BIDI` | `ON` | Enable the SheenBidi Unicode Bidi & script engine |
+
+---
+
+## Minimal C++ Usage Examples
+
+### Extract a Kindle MOBI/AZW3 Book
+
+```cpp
+#include "book/core/mobi_publication.h"
+#include <iostream>
+
+int main() {
+    auto res = bookcore::mobi::extract_publication_directory(
+        "sample.azw3", "/tmp/unpacked-book");
+    if (!res.ok()) {
+        std::cerr << "Extraction failed: " << res.message << "\n";
+        return 1;
+    }
+    std::cout << "Extracted " << res.parts_written
+              << " parts (" << res.bytes_written << " bytes)\n";
+    return 0;
+}
+```
+
+### Query an MDX Offline Dictionary
+
+```cpp
+#include "dictionary/core/mdict.h"
+#include <iostream>
+
+int main() {
+    std::string error;
+    auto dict = dictionary::core::Mdict::open("oxford.mdx", &error);
+    if (!dict) {
+        std::cerr << "Open failed: " << error << "\n";
+        return 1;
+    }
+
+    const std::string word = "ephemeral";
+    std::span<const std::uint8_t> encoded(
+        reinterpret_cast<const std::uint8_t*>(word.data()), word.size());
+
+    if (auto pos = dict->lookup(encoded, word, /*strict=*/true, &error); pos >= 0) {
+        std::vector<std::uint8_t> html;
+        if (dict->record_at(static_cast<std::uint64_t>(pos), html, &error)) {
+            std::cout.write(reinterpret_cast<const char*>(html.data()), html.size());
+        }
+    }
+    return 0;
+}
+```
+
+### Three-Way Reading Sync Merge
+
+```cpp
+#include "reader/domain/record_merge.h"
+#include <iostream>
+
+int main() {
+    std::string merged = reader::domain::merge_record(
+        R"({"progress":0.25,"chapter":3})",
+        R"({"progress":0.40,"chapter":3})",
+        R"({"progress":0.25,"chapter":3,"bookmark":true})");
+    std::cout << merged << "\n";
+    return 0;
+}
+```
+
+---
+
+## Cross-Platform Integration & Binary Packaging
+
+Platform projects can either consume `ReaderCore` directly via `add_subdirectory()` in CMake, or stage prebuilt static archives for multi-ABI distribution using `packaging/stage-native.py` and `packaging/ReaderCoreBinary.cmake`:
+
+```bash
+# Stage prebuilt CMake slices (android | apple | harmony) into a versioned package
+python3 packaging/stage-native.py android ./out-builds ./dist-android \
+    --strip /path/to/llvm-strip
+```
+
+Supported target slices out of the box:
+- **Android**: `android-arm64-v8a`, `android-x86_64` (16 KB ELF page-size friendly)
+- **Apple**: `ios-device`, `ios-simulator`, `macos`
+- **HarmonyOS (OHOS)**: `harmony-arm64-v8a`, `harmony-x86_64`
+- **Web**: Emscripten / WebAssembly builds linking `book_core` and `reader_domain`
+
+---
+
+## Versioning
+
+`VERSION` is the single source of truth, paired with matching Git tags (e.g. `v1.2.1`):
+
+- **Patch (`x.y.Z`)**: Bug fixes with unchanged layout output and public APIs.
+- **Minor (`x.Y.0`)**: Backward-compatible new capabilities.
+- **Major (`X.0.0`)**: Breaking changes to public C/C++ APIs, scene wire format, or anchor format.
+
+---
+
+## Licensing (Dual License: AGPL-3.0 & Commercial)
+
+`ReaderCore` is **dual-licensed**:
+
+1. **Open-Source License (AGPL-3.0)** — Free for open-source projects that comply with the [GNU Affero General Public License v3.0](./LICENSE).
+2. **Commercial License** — Required if you want to embed `ReaderCore` in a proprietary/closed-source app, SDK, e-ink device firmware, or commercial SaaS without AGPL-3.0 source-disclosure obligations. See **[COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md)** or email **[feedback@answer.ac.cn](mailto:feedback@answer.ac.cn)**.
+
+Bundled third-party components and their upstream licenses (including `libmobi` under LGPL-3.0-or-later and `FreeType` under FTL) are documented in **[THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)**.
+
+---
+
+## Contributing & Security
+
+- Please read **[CONTRIBUTING.md](./CONTRIBUTING.md)** before opening a pull request (note the Contributor License Grant required to maintain our dual-licensing model).
+- Because `ReaderCore` parses untrusted e-book, font, SVG, and dictionary files, please report security vulnerabilities privately following **[SECURITY.md](./SECURITY.md)**.
