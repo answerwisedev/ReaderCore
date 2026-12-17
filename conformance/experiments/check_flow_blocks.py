@@ -473,6 +473,56 @@ svg{{display:block;margin:2px}}#tail{{clear:both;break-before:page}}</style></he
                 require(abs(actual[extent] - 400) < 0.02, (tag, 'unexpected scroll shrink', actual))
 
 
+def check_long_captions(exe, folder):
+    sentences = [f'River at station {i}.' for i in range(1, 46)]
+    expected = ''.join(('Before' + ''.join(sentences) + 'After').split())
+    sentences[14] = '<a href="#tail">' + sentences[14] + '</a>'
+    caption = '<figcaption id="cap">' + ' '.join(sentences) + '</figcaption>'
+    image = ('<svg id="art" xmlns="http://www.w3.org/2000/svg" width="100" height="80">'
+             '<rect width="100%" height="100%" fill="blue"/></svg>')
+    for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
+        vertical = mode != 'horizontal-tb'
+        for leading in (False, True):
+            name = f'long-caption-{mode}-{leading}'
+            source = folder / f'{name}.xhtml'
+            quote = folder / f'{name}.json'
+            body = caption + image if leading else image + caption
+            source.write_text(f"""<!DOCTYPE html><html><head><style>
+body,p,figure,figcaption{{margin:0;padding:0;font:16px/20px serif;hyphens:none}}
+figure{{border:1px solid green;padding:4px;background:#efe}}
+figcaption{{margin:3px 0;orphans:2;widows:2}}</style></head><body>
+<p>Before</p><figure id="fig">{body}</figure><p id="tail">After</p></body></html>""",
+                              encoding='utf-8')
+            for columns in (1, 2):
+                tag = f'{name}-{columns}'
+                inline = 220 if columns == 1 else 452
+                w, h = (200, inline) if vertical else (inline, 200)
+                d = run_render(exe, source, folder, tag, w, h, '--writing-mode', mode,
+                               '--columns', str(columns), '--column-fill', 'auto',
+                               '--resume', '--cache-replay', '--highlight', 'station 15',
+                               '--save-quote', str(quote))
+                require(not d['warnings'] and not d['missingGlyphs'], (tag, d['warnings']))
+                require(len(d['pages']) >= 3 and d['flowResumes'] == len(d['pages']) - 1
+                        and d['cacheBytes'], tag)
+                require(len(d['images']) == 1 and d['links'] and d['highlights'], tag)
+                for key in ('fig', 'cap', 'art', 'tail'):
+                    require(sum(a['id'] == key for a in d['anchors']) == 1, (tag, key))
+                runs = [r for r in d['text'] if r['node']]
+                require(''.join(''.join(r['text'] for r in runs).split()) == expected, tag)
+                edge = runs[-2] if leading else runs[1]
+                picture = d['images'][0]
+                require(edge['y'] // h == picture['y'] // h, (tag, 'detached caption'))
+                a, b = (edge, picture) if leading else (picture, edge)
+                axis, size = ('x', 'width') if vertical else ('y', 'height')
+                if mode == 'vertical-rl':
+                    a, b = b, a
+                require(a[axis] + a[size] <= b[axis] + 0.02, (tag, 'overlap'))
+            scroll = run_render(exe, source, folder, name + '-scroll', 220, 200,
+                                '--writing-mode', mode, '--continuous', '--cache-replay',
+                                '--load-quote', str(quote))
+            require(scroll['selection'] == d['selection'] and scroll['highlights'], name)
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as tmp:
@@ -484,7 +534,8 @@ def main():
         check_backgrounds_decorations_and_tables(exe, folder)
         check_phase4_advanced(exe, folder)
         check_captioned_groups(exe, folder)
-        print('Checked inline SVG plates, EPUB nav lists, preformatted blocks, orthogonal flows, multi-image figures, backgrounds, decorations, tables, vertical MathML/bidi, CJK justification, and multi-block floats')
+        check_long_captions(exe, folder)
+        print('Checked inline SVG plates, EPUB nav lists, preformatted blocks, orthogonal flows, multi-image figures, backgrounds, decorations, tables, vertical MathML/bidi, CJK justification, multi-block floats, and caption continuations')
 
 
 if __name__ == '__main__':

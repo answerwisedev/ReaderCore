@@ -38,8 +38,8 @@ rules do not implement general overlapping blocks or margin collapsing.
 First-line indentation and nested floats use the resulting content area.
 Sibling floats intersect that area. The same insets apply after page and
 column breaks. Side rules follow each fragment, with the opening and closing
-rules on the first and last fragments only. Checkpoint layout revision 16
-invalidates earlier page boundaries after changes to figure sizing and caption order. The layout engine supports
+rules on the first and last fragments only. Checkpoint layout revision 17
+invalidates earlier page boundaries after changes to caption fragmentation. The layout engine supports
 vertical, RTL and bottom-caption tables, inline SVG
 media, HTML list markers, preformatted/`nowrap` text, backgrounds, text decorations,
 multi-block orthogonal containers with cross-page strip pagination, horizontal CJK
@@ -249,7 +249,7 @@ to its contents. The image and caption have separate insets. Auto margins
 on the inline axis distribute spare space after fitting the picture.
 
 - A block image, inline `<svg>` or a `figure` containing one or more images or
-  `<svg>` elements (up to 16) and an optional leading or trailing `figcaption` stays
+  `<svg>` elements (up to 16) and an optional leading or trailing `figcaption` normally stays
   together. The caption is broken at its actual width.
   If the unit fits on a fresh page, the cursor can defer it intact. When
   the pictures are too tall even there, they scale down proportionally together
@@ -257,7 +257,12 @@ on the inline axis distribute spare space after fitting the picture.
   In a multi-block float, the engine also reserves space for sibling text,
   borders and gaps. All block images in the float share the remaining block
   extent in proportion to their sizes after inline and CSS constraints.
-  A caption that leaves no room for a picture is rejected. A leading caption
+  If a full caption leaves no space for the pictures on a fresh track,
+  an in-flow figure splits at caption line boundaries. The group appears
+  once, with the last lines of a leading caption or the first lines of a
+  trailing caption. The cursor reconstructs the split from the source atom
+  offset on resume. Floats stay atomic. A track must have room for at least
+  one caption line alongside the group and its box spacing. A leading caption
   is painted before the images, including when the figure is inside a float.
   Restart validation follows that order at a page break after the figure.
 - Left and right floats exclude their margin boxes across paragraphs.

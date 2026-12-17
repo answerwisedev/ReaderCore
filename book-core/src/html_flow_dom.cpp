@@ -697,6 +697,8 @@ Block figure_block(const Element& element, const Style& parent, const FlowMediaC
             f.caption_start = margins.left + padding.left;
             f.caption_end = margins.right + padding.right;
             block_style(b, caption, label, basis - f.caption_start - f.caption_end);
+            b.orphans = std::max(1, caption->css().get_orphans());
+            b.widows = std::max(1, caption->css().get_widows());
             f.caption_gap = margins.top + padding.top;
             f.caption_after = margins.bottom + padding.bottom;
             collect(caption, label, mode, media, b);
