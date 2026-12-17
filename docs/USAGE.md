@@ -84,10 +84,29 @@ bookcore::epub::Publication pub = bookcore::epub::open_publication(provider);
 //   pub.cover_href
 //   pub.spine              (ordered reading chapters)
 //   pub.table_of_contents  (nested NavigationNode tree)
+//   pub.landmarks          (publisher entry points)
+//   pub.page_list          (static page labels, including Roman numerals)
 //   pub.page_progression   (LeftToRight or RightToLeft)
 ```
 
-If the EPUB contains obfuscated embedded fonts (`META-INF/encryption.xml`):
+Create one `bookcore::epub::NavigationIndex index(pub)` for the book.
+For a node with a target, `index.spine_indices(*node.target)` returns
+all occurrences of the resource. In the chosen document, look up the
+decoded fragment in `SceneInteractionIndex`. An empty fragment means
+the start of the document. Report a missing ID to the host. Repeat
+the lookup after reflow. See the [mixed EPUB and C++ example](../conformance/navigation/README.md).
+
+To enable speech navigation, return `true` from `Platform::wants_reading_order()`
+before layout. Include `book/core/html_reading.h` and keep the scene alive
+while using `ReadingIndex`. The [speech callback example](../conformance/reading/README.md)
+maps UTF-16 positions from a host to original UTF-8 text and selection boxes.
+
+For recorded narration, call `read_media_overlay(provider, pub, spine_index)`
+when entering a chapter. Use `OverlayTimeline` for the media clock and
+`OverlayTextIndex` for the current scene. See the [native example and audio
+fixture](../conformance/overlays/README.md).
+
+Read the obfuscated font list from `META-INF/encryption.xml` if present.
 
 ```cpp
 auto encrypted = bookcore::epub::read_encrypted_font_resources(provider);
@@ -259,8 +278,15 @@ if (auto hit = text_idx.hit_test(tap_x, tap_y, /*max_distance=*/24.0f)) {
             // 3. Later, restore on any device / screen size:
             auto restored = bookcore::html::deserialize_text_quote_selector(bytes);
             if (restored) {
-                auto resolved = text_idx.resolve_selector(*restored);
-                // Highlight `resolved->range`!
+                const auto result = text_idx.resolve_selector_detailed(*restored);
+                if (result.resolution) {
+                    const auto& range = result.resolution->range;
+                    auto highlights = text_idx.selection_geometry(range.start, range.end);
+                } else if (result.status == bookcore::html::TextQuoteStatus::Ambiguous) {
+                    // Keep the original selector and ask the reader to confirm the passage.
+                } else {
+                    // Target missing. Keep the note available without painting a highlight.
+                }
             }
         }
     }
@@ -273,6 +299,12 @@ auto results = text_idx.find_text("universal truth");
 if (auto link = ui_idx.hit_test_link(tap_x, tap_y)) { /* navigate to link->href */ }
 if (auto target = ui_idx.element_anchor("chapter-2")) { /* scroll to target->bounds.y */ }
 ```
+
+Reuse the index for a chapter's annotations. BQA1 storage remains compatible.
+The original `resolve_selector` returns `std::nullopt` for both ambiguous and
+missing targets. Keep the book and spine identifiers with the selector.
+An identical passage at the same address with identical saved context can
+still satisfy the fast path. See [restoring annotations](../book-core/README.md#restoring-annotations-after-edits).
 
 ---
 
@@ -384,7 +416,58 @@ Downstream CMake projects can then simply `include(path/to/dist-android/ReaderCo
 
 ---
 
-## 7. Licensing Checklist Before Shipping
+## 7. Unified Flow-First Layout API & Cross-Language C ABI
+
+### 7.1 Unified Flow/Rich Auto-Fallback Entry (C++)
+
+Header: `book/core/html_layout.h`
+
+Auto tries Flow first. Only an explicit capability failure during model construction can trigger a Rich retry. Vertical writing in the host settings or the document prevents that retry. Catch `FlowUnsupported` for unsupported layouts. Invalid arguments, limits and cancellation propagate directly. Inspect the resolved engine and fallback reason. `try_open_flow` only opens a cursor. On rejection, `rich_eligible` indicates whether a Rich retry is allowed. Later pages can still fail.
+
+```cpp
+#include "book/core/html_layout.h"
+
+bookcore::html::AutoLayoutOptions opt;
+opt.engine = bookcore::html::LayoutEnginePreference::Auto;
+opt.flow.paragraph = bookcore::html::ParagraphStrategy::Optimized;
+
+auto res = bookcore::html::layout_auto(
+    chapter_xhtml, "OEBPS/ch01.xhtml", viewport_w, viewport_h, platform, font_resolver, opt);
+if (res.diagnostics.engine == bookcore::html::ResolvedLayoutEngine::Rich &&
+    !res.diagnostics.fallback_reason.empty()) {
+    // Log structured fallback reason for telemetry or targeted engine work.
+}
+```
+
+### 7.2 Minimal Versioned C ABI (Swift / Kotlin / ArkTS / Rust / WASM)
+
+Header: `book/core/reader_core_c.h` (`RC_ABI_VERSION == 1`)
+
+On layout failure the output session is cleared. Unsupported layouts return `RC_ERR_UNSUPPORTED`, invalid arguments return `RC_ERR_INVALID_ARG`, exceeded budgets return `RC_ERR_LIMIT`, and failed resource lookups return `RC_ERR_NOT_FOUND`. Hosts decide how to present unsupported vertical content.
+
+The C ABI exposes opaque handles, an in-memory FreeType/HarfBuzz font bundle (`rc_font_bundle_t`), and exception-safe `rc_status_t` error reporting for direct FFI bindings without implementing a C++ `Platform` subclass:
+
+```c
+#include "book/core/reader_core_c.h"
+
+rc_font_bundle_t* fonts = rc_font_bundle_create();
+rc_font_bundle_add_memory(fonts, font_bytes, font_len, "MainFont", err, sizeof(err));
+
+rc_layout_options_t opt = rc_layout_options_default(390.0f, 844.0f);
+rc_layout_session_t* session = NULL;
+if (rc_layout_create(xhtml, xhtml_len, "ch01.xhtml", fonts, &opt, &session, err, sizeof(err)) == RC_OK) {
+    size_t pages = rc_layout_page_count(session);
+    // Serialize Scene Cache, search text, capture & verify durable TextQuoteSelectors
+    rc_layout_destroy(session);
+}
+rc_font_bundle_destroy(fonts);
+```
+Use `rc_layout_create` for self-contained chapters. It does no file I/O and can ignore external styles. For EPUB, pass an `rc_resources_t` pointer after options to `rc_layout_create_with_resources`. Set `struct_size = sizeof(rc_resources_t)`. Resolve relative paths within the book using `resolve`, then supply CSS and intrinsic dimensions through `read_css` and `image_size`. Restrict access to trusted book resources. All callbacks are synchronous and must never throw. Keep returned strings valid until the next callback or the end of layout. Failed resource lookups return `RC_ERR_NOT_FOUND`. See the [C11 test](../book-core/tests/reader_core_c_test.c).
+
+
+---
+
+## 8. Licensing Checklist Before Shipping
 
 - **Open-Source Apps / Services**: Comply with **GNU AGPL v3.0** ([`LICENSE`](../LICENSE)) and preserve upstream notices in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
 - **Proprietary / Closed-Source Apps & Hardware**: Obtain a **Commercial License** ([`COMMERCIAL_LICENSE.md`](../COMMERCIAL_LICENSE.md), email `feedback@answer.ac.cn`). Note that `libmobi` (`bookcore_mobi`) remains under LGPL-3.0-or-later—see `COMMERCIAL_LICENSE.md` for details.

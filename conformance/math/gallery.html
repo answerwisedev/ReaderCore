@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<link rel="icon" href="data:,">
+<title>ReaderCore · Two Lights on the Plate</title>
+<style>
+:root{--ink:#183440;--teal:#0a615c;--copper:#925023;--line:#c9d0c9;--paper:#f6f5ef;--quiet:#485f66;
+ color:var(--ink);background:var(--paper);font:15px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{max-width:1080px;margin:auto;padding:16px clamp(12px,4vw,42px) 36px}
+header,nav,footer,.row{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header,footer{padding:6px 0 12px;font-size:14px}
+header{border-bottom:1px solid var(--line)}
+header strong{letter-spacing:.05em}header span{color:var(--copper)}
+footer{border-top:1px solid var(--line);margin-top:20px;padding-top:14px;color:var(--quiet)}
+a{color:var(--teal);text-underline-offset:4px}
+h1{font:500 clamp(28px,4vw,42px)/1.15 Georgia,serif;margin:22px 0 6px}
+h2{font:500 24px/1.3 Georgia,"Songti SC",serif;margin:12px 0 10px}
+p{margin:0;color:var(--quiet)}
+button,select{cursor:pointer;font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;padding:6px 12px;background:white}
+select{max-width:100%;padding-right:8px}
+button:hover:not(:disabled),select:hover{border-color:var(--teal)}
+button:disabled{opacity:.46;cursor:default}
+:focus-visible{outline:3px solid #c06932;outline-offset:3px}
+nav{margin:20px 0 14px}
+nav .row{gap:5px}
+button[aria-pressed="true"]{color:white;background:var(--teal);border-color:var(--teal)}
+#language{padding:3px 8px;font-size:13px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,34%);gap:clamp(12px,3vw,28px);align-items:start}
+figure{margin:0;min-width:0;background:#e6eae4;border-radius:7px;padding:16px}
+#sheet{margin:auto;position:relative;max-width:100%;box-shadow:0 1px 6px #1c354228}
+img{display:block;width:100%;background:white}
+#sheet button{position:absolute;border:0;outline-offset:2px;border-radius:2px;padding:0;background:transparent}
+#sheet button:hover,#sheet button.active{outline:1.5px solid #b96127;background:#eea34516}
+#sheet button:focus-visible{outline:3px solid var(--teal)}
+figcaption{margin-top:14px;font-size:14px}
+figcaption button{padding:3px 12px;font-size:18px;line-height:1.5}
+aside{min-width:0}
+aside select{width:100%;margin:8px 0 12px}
+aside label{font-size:13px;font-weight:650;color:var(--copper)}
+#zoom{padding:20px 12px;background:white;border:1px solid var(--line);border-radius:7px}
+#crop{position:relative;margin:auto;max-width:100%;overflow:hidden}
+#crop img{position:absolute;max-width:none}
+#alt{font:italic 17px/1.45 Georgia,serif;color:var(--teal)}
+#location,#caption{font-size:14px;margin-top:12px}
+#caption{border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:720px){
+ main{grid-template-columns:1fr}nav{gap:6px;margin:15px 0 10px}
+ nav select,nav .row{width:100%}nav button{flex:1}header span{display:none}
+ body{font-size:14px}figure{padding:10px}aside select{margin:5px 0 8px}
+}
+</style>
+<header>
+  <strong>ReaderCore <span> / MathML</span></strong>
+  <div class="row"><a id="book" download>EPUB ↓</a><a href="report.json">JSON</a><button id="language">English</button></div>
+</header>
+<h1 lang="en">Two Lights on the Plate</h1>
+<p id="intro"></p>
+<nav>
+  <select id="viewport"></select>
+  <div class="row"><button id="small"></button><button id="large"></button></div>
+</nav>
+<main>
+  <figure>
+    <div id="sheet"><img id="page" alt=""></div>
+    <figcaption class="row">
+      <div class="row"><button id="previous">←</button><span id="number" aria-live="polite"></span><button id="next">→</button></div>
+      <a id="png" target="_blank" rel="noopener"></a>
+    </figcaption>
+  </figure>
+  <aside>
+    <label for="target" id="choose"></label><select id="target"></select>
+    <section id="detail" aria-live="polite">
+      <div id="zoom"><div id="crop"><img id="sample" alt=""></div></div>
+      <h2 id="title"></h2><p id="alt" lang="en"></p><p id="location"></p>
+    </section>
+    <p id="caption"></p>
+  </aside>
+</main>
+<footer><span id="summary"></span><span>Source Serif 4 &nbsp; / &nbsp; Noto Sans Math</span></footer>
+<script>
+const report = /*REPORT*/
+const $ = id => document.getElementById(id)
+const labels = {
+  star:['亮星坐标','Bright star'], point:['暗点坐标','Faint spot'], gap:['两点的距离','Separation in pixels'],
+  scale:['像素比例','Plate scale'], separation:['角距离','Angular distance'], matrix:['旋转矩阵','Quarter turn'],
+  error:['误差的平方','Squared error'], rms:['均方根误差','Root mean square']
+}
+const runs = report.cases.filter(c => c.images.length)
+const widths = [...new Set(runs.map(c => c.width))]
+let width = 390, size = 19, active = 'gap', page = 1, en = false
+const text = (zh, english) => en ? english : zh
+const current = () => runs.find(c => c.width === width && c.size === size)
+const options = (id, pairs, value) => {
+  $(id).replaceChildren(...pairs.map(([key,label])=>new Option(label, key)))
+  $(id).value = value
+}
+const pct = x => (100*x) + '%'
+function setup(){
+  document.documentElement.lang = text('zh-Hans','en')
+  $('language').textContent = text('English','简体中文')
+  $('book').href = report.book
+  $('intro').textContent = text('一张玻璃底片上多了一个亮点。跟着观测笔记看计算过程，切换字号和版面，追踪同一条公式。',
+    'An extra point of light appears on a glass plate. Follow one calculation through changes of type size and page layout.')
+  $('viewport').setAttribute('aria-label',text('页面尺寸','Page size'))
+  options('viewport',widths.map(w=>{
+    const c = runs.find(r=>r.width===w)
+    return [w,w+' × '+c.height+' · '+(c.columns===1?text('单栏','one column'):text('双栏','two columns'))]
+  }),width)
+  $('small').textContent = text('原书 19 px','Book 19 px')
+  $('large').textContent = text('阅读 26 px','Reader 26 px')
+  $('choose').textContent = text('定位公式','Find a formula')
+  $('previous').setAttribute('aria-label',text('上一页','Previous page'))
+  $('next').setAttribute('aria-label',text('下一页','Next page'))
+  $('png').textContent = text('原图 ↗','Original PNG ↗')
+  $('summary').textContent = text(report.layouts+' 种排版 · '+report.pages+' 页 · '+report.flowResumes+' 次断点恢复',
+    report.layouts+' layouts · '+report.pages+' pages · '+report.flowResumes+' Flow resumes')
+  $('caption').textContent = text('点选绿色公式可查看原图局部。这里展示段落优化模式的渲染图，公式说明取自书中 MathML 的替代文本。',
+    'Select a teal formula to inspect the page crop. The pages use optimized paragraph breaking. The descriptions come from the book’s MathML alternatives.')
+  update()
+}
+function update(){
+  const c = current()
+  page = active ? c.formulas[active].page : Math.min(page,c.pages)
+  if(!active)active=Object.keys(c.formulas).find(k=>c.formulas[k].page===page)||''
+  const item = c.formulas[active]
+  const image = c.images[page-1]
+  $('sheet').style.width = width+'px'
+  $('page').src = $('png').href = image
+  $('page').alt = text('天文观测笔记，第 '+page+' 页','Observing notes, page '+page)
+  $('small').setAttribute('aria-pressed',size===19)
+  $('large').setAttribute('aria-pressed',size===26)
+  $('previous').disabled = page===1
+  $('next').disabled = page===c.pages
+  $('number').textContent = page+' / '+c.pages
+  const choices = Object.entries(c.formulas).map(([key,f])=>[key,text(...labels[key])+' · '+text('第 '+f.page+' 页','p. '+f.page)])
+  if(!item)choices.unshift(['',text('本页没有公式','No formulas on this page')])
+  options('target',choices,active)
+  $('sheet').querySelectorAll('button').forEach(b=>b.remove())
+  for(const [key,f] of Object.entries(c.formulas)){
+    if(f.page!==page)continue
+    const button=document.createElement('button')
+    button.setAttribute('aria-label',text(...labels[key]))
+    if(key===active)button.className='active'
+    Object.assign(button.style,{left:pct(f.x/width),top:pct(f.y/c.height),width:pct(f.width/width),height:pct(f.height/c.height)})
+    button.onclick=()=>{active=key;update();$('sheet').querySelector('.active').focus({preventScroll:true})}
+    $('sheet').appendChild(button)
+  }
+  $('detail').hidden = !item
+  if(!item)return
+  const pad=3, w=item.width+2*pad, h=item.height+2*pad
+  $('crop').style.width = 2.5*w+'px'
+  $('crop').style.aspectRatio = w+'/'+h
+  $('sample').src = image
+  Object.assign($('sample').style,{left:pct((pad-item.x)/w),top:pct((pad-item.y)/h),width:pct(width/w)})
+  $('title').textContent = text(...labels[active])
+  $('alt').textContent = report.alternatives[active]
+  $('location').textContent = (item.display?text('独立公式','Display'):text('行内公式','Inline'))+
+     text(' · 第 '+item.column+' 栏 · '+item.nodes+' 个结构节点',' · column '+item.column+' · '+item.nodes+' nodes')
+}
+function turn(step){
+  if(page+step<1 || page+step>current().pages)return
+  page+=step
+  active=Object.keys(current().formulas).find(k=>current().formulas[k].page===page)||''
+  update()
+}
+$('language').onclick=()=>{en=!en;setup()}
+$('viewport').onchange=()=>{width=Number($('viewport').value);update()}
+$('target').onchange=()=>{active=$('target').value;update()}
+$('small').onclick=()=>{size=19;update()}
+$('large').onclick=()=>{size=26;update()}
+$('previous').onclick=()=>turn(-1)
+$('next').onclick=()=>turn(1)
+document.addEventListener('keydown',e=>{
+  if(e.target.tagName==='SELECT'||e.ctrlKey||e.altKey||e.metaKey)return
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight')e.preventDefault()
+  if(e.key==='ArrowLeft')turn(-1)
+  if(e.key==='ArrowRight')turn(1)
+})
+setup()
+</script>
+</html>

@@ -15,7 +15,6 @@ extern "C" {
 #include <string_view>
 
 namespace bookcore::html {
-namespace {
 std::uint32_t first_codepoint(std::string_view text) {
     if (text.empty()) return 0;
     const auto first = static_cast<unsigned char>(text[0]);
@@ -35,6 +34,7 @@ std::uint32_t first_codepoint(std::string_view text) {
     return value;
 }
 
+namespace {
 bool is_single_codepoint(const std::string& text) {
     if (text.empty()) return false;
     const auto first = static_cast<unsigned char>(text[0]);

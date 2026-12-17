@@ -128,17 +128,23 @@ namespace litehtml
 		void							append_children_from_string(element& parent, const char* str, bool replace_existing);
 		void							dump(dumper& cout);
 
+		// A styled DOM preserves source text nodes and computed styles for a
+		// separate layout engine. Only a render_tree document can be rendered.
+		enum class build_stage { styled_dom, render_tree };
 		// see doc/document_createFromString.txt
 		static document::ptr  createFromString(
 			const estring&       str,
 			document_container*  container,
 			const string&        master_styles = litehtml::master_css,
-			const string&        user_styles = "");
+			const string&        user_styles = "",
+			build_stage          stage = build_stage::render_tree);
 
 	private:
+		build_stage m_stage = build_stage::render_tree;
 		uint_ptr add_font(const font_description& descr, font_metrics* fm);
 		GumboOutput* parse_html(estring str);
-		void create_node(void* gnode, elements_list& elements, bool parseTextNode, bool process_root);
+		void create_node(void* gnode, elements_list& elements, bool parseTextNode, bool process_root,
+			std::shared_ptr<const string> language = {});
 		bool update_media_lists(const media_features& features);
 		void fix_tables_layout();
 		void prepare_text_layout(const std::shared_ptr<element>& parent);

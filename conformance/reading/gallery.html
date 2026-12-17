@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阅读顺序 · The Bell at Low Tide</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#153e41;--quiet:#4f6868;--rule:#cedad4;--accent:#a04628;--sea:#125f62;--paper:#faf9f3}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.5 system-ui,sans-serif}
+main{width:min(100% - 40px,1160px);margin:auto}
+header,section,footer,.bar,.switches,nav,.control{display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}
+header{padding:18px 0;border-bottom:1px solid var(--rule);font-size:14px}
+header strong{font:bold 19px Georgia,serif;margin-right:8px}
+a{color:inherit;text-underline-offset:4px}
+h1{margin:0;font:clamp(29px,3.7vw,42px)/1.2 Georgia,serif;letter-spacing:-.025em}
+section{margin:22px 0 19px}
+.switches,.control{gap:9px}
+label{color:var(--quiet);font-size:14px;cursor:pointer;white-space:nowrap}
+button,select{font:inherit;font-size:14px;color:inherit;background:white;cursor:pointer;border-radius:7px;border:1px solid #b4cbc3;padding:6px 11px;min-height:38px}
+select{margin-left:5px}button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #d1673c;outline-offset:2px}
+button:disabled{color:#697978;cursor:default;background:#eef1ec}
+input{accent-color:var(--sea);width:17px;height:17px;margin:0 5px 0 0;vertical-align:-3px}
+.viewer{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(350px,1fr);gap:22px;align-items:start}
+aside{min-width:0}
+.stage{background:#e0eae5;border-radius:14px;overflow:hidden;padding:22px 12px 13px}
+#page{width:min(100%,var(--w));aspect-ratio:var(--r);position:relative;margin:auto;box-shadow:0 4px 14px #18363918}
+#page img{display:block;width:100%;height:100%;background:white}
+.rect{position:absolute;cursor:pointer}
+.rect.active,.rect:hover{background:#ffd15661;mix-blend-mode:multiply;border-radius:2px}
+.rect.picture.active,.rect.picture:hover{background:transparent;outline:3px solid var(--accent);outline-offset:2px;mix-blend-mode:normal}
+nav{justify-content:center;gap:16px;margin-top:13px;font-size:14px;font-variant-numeric:tabular-nums}
+nav button{min-height:34px;background:transparent;padding:4px 10px;border-color:#a8c2b7}
+h2{margin:0;font-size:18px}.bar{padding:4px 0 12px;gap:8px;border-bottom:1px solid var(--rule)}
+#selection{min-height:125px;padding:13px 16px;background:#fcf1d8;border-radius:9px;margin:14px 0}
+#meta{font-size:13px;color:#863c1e}
+#quote{font:19px/1.42 Georgia,serif;margin:7px 0;overflow-wrap:anywhere}
+#source{font-size:12px;color:#5d645a}
+#next{background:var(--sea);color:white;border-color:var(--sea)}#next:disabled{opacity:.6}
+#voice{margin-left:auto}
+#hint{font-size:13px;color:var(--quiet);margin:7px 0 11px}
+#lines{display:grid;gap:3px;max-height:310px;overflow:auto;scrollbar-gutter:stable;padding:5px}
+#lines button{display:grid;grid-template-columns:25px 52px 1fr;gap:4px;width:100%;min-width:0;align-items:center;text-align:left;padding:8px 6px;font-size:13px;background:transparent;border-color:transparent}
+#lines button:hover{background:#ebf0eb}
+#lines button[aria-current]{background:#d8eae2;border-color:#98bcae}
+#lines .num{font-variant-numeric:tabular-nums;color:#486768}
+#lines b{font-size:12px;color:#2f615c}
+#lines .text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:16px Georgia,serif}
+footer{margin-top:18px;padding:15px 0 26px;border-top:1px solid var(--rule);font-size:13px;color:var(--quiet)}
+@media(max-width:960px){.viewer{grid-template-columns:minmax(0,1fr) minmax(320px,.88fr);gap:16px}#lines{max-height:240px}section{margin-top:12px}}
+@media(max-width:750px){main{width:calc(100% - 24px)}header{padding:12px 0;font-size:13px}header strong{font-size:16px}.viewer{display:block}.stage{padding:14px 8px 10px}#page{width:min(100%,var(--w),calc(59vh * var(--r)))}aside{margin-top:16px}section{margin:14px 0}.switches{justify-content:flex-start}.switches select{margin:3px 0 0;display:block;padding:6px 8px}.switches label{font-size:12px}.control{gap:6px}button{padding:6px 9px}#selection{min-height:0}#lines{max-height:235px}#lines button{min-height:42px}.bar label{font-size:13px}}
+</style>
+<main>
+<header><span><strong>ReaderCore</strong> / 阅读顺序</span><a id="download" download>下载样书 ↗</a></header>
+<section>
+<h1 lang="en">The Bell at Low Tide</h1>
+<div class="switches">
+<label>排版<select id="engine"><option value="flow">逐页</option><option value="litehtml">连续切页</option></select></label>
+<label>视口<select id="size"><option value="360">360 × 500</option><option value="640">640 × 500</option></select></label>
+<label>字号<select id="font"><option>18</option><option>26</option></select></label>
+</div>
+</section>
+<div class="viewer">
+<div class="stage">
+<div id="page"><img id="image" alt=""><div id="boxes" aria-hidden="true"></div></div>
+<nav aria-label="书页"><button id="back">← 上页</button><span id="count"></span><button id="forward">下页 →</button></nav>
+</div>
+<aside aria-label="朗读内容">
+<div class="bar"><h2>阅读顺序</h2><div class="control"><label><input type="checkbox" id="note">包含脚注</label><label><input type="checkbox" id="ruby">包含注音</label></div></div>
+<div id="selection" aria-live="polite" aria-atomic="true"><div id="meta"></div><div id="quote"></div><div id="source"></div></div>
+<div class="control"><button id="prev">上一段</button><button id="next">下一段</button><button id="voice">朗读本段</button></div>
+<div id="hint" role="status"></div>
+<div id="lines" role="group" aria-label="全部朗读片段"></div>
+</aside>
+</div>
+<footer><span>选择书页上的文字或插图，查看对应片段。方向键 ↑ ↓ 切换片段，← → 翻页。</span><a href="report.json" download>下载布局报告</a></footer>
+</main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id), steps=new Map(data.steps.map(s=>[s.node,s]));
+const node=id=>data.nodes[id-1],mode=()=>Number($('note').checked)+2*Number($('ruby').checked);
+const profile=()=>data.views.find(p=>p.engine===$('engine').value&&p.fontSize===+$('font').value&&p.width===+$('size').value);
+const labels={heading:'标题',paragraph:'正文',image:'图像',caption:'图注','note-reference':'注号',link:'链接',note:'脚注',ruby:'基字','ruby-text':'注音'};
+function kind(id){
+ let value='';
+ for(let n=node(id);n;n=node(n.parent)){
+   if(n.role==='note')return '脚注';
+   if(!value&&labels[n.role])value=labels[n.role];
+ }
+ return value||'正文';
+}
+$('download').href=data.book;
+let current=data.steps.find(s=>node(s.node).role==='image').node,page=0;
+const order=()=>data.modes[mode()];
+const synth=window.speechSynthesis;
+let playing=null;
+function localVoice(){
+ if(!synth||!window.SpeechSynthesisUtterance)return;
+ const lang=node(current).language.toLowerCase();
+ const voices=synth.getVoices().filter(v=>v.localService);
+ return voices.find(v=>v.lang.toLowerCase()===lang)||voices.find(v=>v.lang.toLowerCase().split('-')[0]===lang.split('-')[0]);
+}
+function voiceState(){
+ const voice=localVoice();
+ $('voice').disabled=!playing&&!voice;
+ $('voice').textContent=playing?'停止朗读':'朗读本段';
+ $('hint').textContent=voice?'使用本机语音 '+voice.name:'浏览器未提供这段文字的本机语音，可逐段查看高亮。';
+}
+function stop(){
+ if(playing){playing=null;synth.cancel()}
+}
+$('voice').onclick=()=>{
+ if(playing){stop();voiceState();return}
+ const voice=localVoice();
+ if(!voice)return;
+ const utterance=new SpeechSynthesisUtterance(steps.get(current).text);
+ playing=utterance;
+ utterance.voice=voice;utterance.lang=node(current).language;
+ utterance.onend=()=>{if(playing===utterance){playing=null;voiceState()}};
+ utterance.onerror=()=>{if(playing===utterance){playing=null;voiceState();$('hint').textContent='本机语音未能播放，仍可查看高亮。'}};
+ voiceState();synth.speak(utterance);
+};
+if(synth)synth.addEventListener('voiceschanged',voiceState);
+window.addEventListener('pagehide',stop);
+function draw(){
+ const p=profile(),s=p.pages[page],list=order(),i=list.indexOf(current),step=steps.get(current);
+ $('page').style.setProperty('--w',p.width+'px');$('page').style.setProperty('--r',p.width/p.height);
+ $('image').src=s.src;$('image').alt='样书第 '+(page+1)+' 页。下方列出了可朗读内容。';
+ $('count').textContent='第 '+(page+1)+' / '+p.pages.length+' 页';
+ $('back').disabled=page===0;$('forward').disabled=page+1===p.pages.length;
+ $('prev').disabled=i===0;$('next').disabled=i===list.length-1;
+ $('boxes').replaceChildren();
+ for(const id of list){
+   for(const rect of s.boxes[id]||[]){
+     const mark=document.createElement('span');
+     mark.className='rect'+(id===current?' active':'')+(kind(id)==='图像'?' picture':'');
+     mark.dataset.node=id;
+     for(const [css,key,dim] of [['left','x','width'],['top','y','height'],['width','width','width'],['height','height','height']])
+       mark.style[css]=100*rect[key]/p[dim]+'%';
+     mark.onclick=()=>jump(id,true);$('boxes').append(mark);
+   }
+ }
+ $('meta').textContent=(i+1)+' / '+list.length+'　'+(kind(current)==='图像'?'图片替代文字':kind(current))+' · '+node(current).language;
+ $('quote').lang=node(current).language;$('quote').textContent=step.text;
+ $('source').textContent=step.ranges.length?step.ranges.map(r=>'原文节点 '+r.start[0]+'　UTF-8 字节 '+r.start[1]+'–'+r.end[1]).join(' / '):'使用作者提供的图片说明，原文没有对应文字。';
+ const lines=$('lines');
+ for(const b of lines.children){
+   if(+b.dataset.node===current){
+     b.setAttribute('aria-current','step');
+     const a=b.getBoundingClientRect(),c=lines.getBoundingClientRect();
+     if(a.bottom>c.bottom)lines.scrollTop+=a.bottom-c.bottom+5;
+     if(a.top<c.top)lines.scrollTop+=a.top-c.top-5;
+   }else b.removeAttribute('aria-current');
+ }
+ voiceState();
+}
+function jump(id,stay=false){
+ if(!id)return;
+ stop();current=id;
+ if(!stay)page=Math.max(0,profile().pages.findIndex(p=>p.boxes[current]));
+ draw();
+}
+function turn(delta){
+ const target=page+delta,s=profile().pages[target];
+ if(!s)return;
+ const id=order().find(id=>s.boxes[id]);
+ if(id){page=target;jump(id,true)}
+}
+function contents(){
+ const list=order();$('lines').replaceChildren();
+ for(const [i,id] of list.entries()){
+   const b=document.createElement('button');b.dataset.node=id;
+   b.innerHTML='<span class="num"></span><b></b><span class="text"></span>';
+   b.children[0].textContent=String(i+1).padStart(2,'0');b.children[1].textContent=kind(id);
+   b.children[2].textContent=steps.get(id).text;b.children[2].lang=node(id).language;
+   b.onclick=()=>jump(id);$('lines').append(b);
+ }
+ jump(list.includes(current)?current:list.findLast(id=>id<current)||list[0]);
+}
+$('back').onclick=()=>turn(-1);$('forward').onclick=()=>turn(1);
+$('prev').onclick=()=>jump(order()[order().indexOf(current)-1]);
+$('next').onclick=()=>jump(order()[order().indexOf(current)+1]);
+for(const id of ['note','ruby'])$(id).onchange=contents;
+for(const id of ['engine','font','size'])$(id).onchange=()=>jump(current);
+document.addEventListener('keydown',e=>{
+ if(e.target.tagName==='SELECT'||e.altKey||e.metaKey||e.ctrlKey)return;
+ const target={ArrowDown:'next',ArrowUp:'prev',ArrowLeft:'back',ArrowRight:'forward'}[e.key];
+ if(target){e.preventDefault();$(target).click()}
+});
+contents();
+</script>
+</html>

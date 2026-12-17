@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>潮线手记 · 插图与脚注</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f1e9;color:#183f42;font:16px/1.6 system-ui,sans-serif}
+main{max-width:1232px;margin:auto;padding:24px clamp(12px,3vw,36px)}
+header,.tools,.pair,nav,footer,fieldset{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+h1{font:600 clamp(25px,3vw,34px)/1.35 "Songti SC",serif;letter-spacing:.09em;margin:0}
+a{color:#126961;text-underline-offset:.25em}
+header a,footer{font-size:14px}
+h1 small{font:500 15px system-ui,sans-serif;letter-spacing:.04em;color:#79503c}
+.tools{margin:16px 0 0;border-top:1px solid #bdcbc2;padding-top:14px;justify-content:space-between}
+fieldset{margin:0;padding:0;border:0;gap:5px}
+button{border:1px solid #bdcbc2;background:#fafbf7;border-radius:6px;padding:7px 13px;color:inherit;cursor:pointer;font:inherit;font-size:14px}
+button[aria-pressed=true]{background:#164c4d;border-color:#164c4d;color:white}
+button:disabled{opacity:.46;cursor:auto}
+button:enabled:hover{border-color:#96623d}
+:focus-visible{outline:3px solid #b26b38;outline-offset:2px}
+#story{text-align:center;margin:18px auto;color:#77442c;max-width:45em;font-size:15px}
+.pair{align-items:start;justify-content:center;gap:20px;flex-wrap:nowrap}
+figure{margin:0;min-width:0}
+img{display:block;max-width:100%;height:auto;border-radius:3px;box-shadow:0 4px 18px #2a413316}
+figcaption{text-align:center;font-size:14px;margin-top:9px}
+nav{justify-content:center;margin:16px auto;gap:8px;font-variant-numeric:tabular-nums}
+footer{padding-top:13px;border-top:1px solid #bdcbc2;color:#466361}
+@media(max-width:740px){.pair{flex-direction:column;align-items:center}.tools{justify-content:center}
+main{padding-top:14px}button{padding:7px 9px}nav{position:sticky;bottom:0;background:#f1f1e9;padding:8px 0}}
+</style>
+<main>
+<header><h1>潮线手记 <small>插图与脚注</small></h1><a id="book" download>下载本组 EPUB</a></header>
+<div class="tools">
+<fieldset aria-label="样章">
+<button value="north">北堤 · 跨页绕图</button>
+<button value="south">南湾 · 长注同页</button>
+</fieldset>
+<fieldset aria-label="插图位置">
+<button value="left">图在左侧</button>
+<button value="right">图在右侧</button>
+</fieldset>
+</div>
+<p id="story"></p>
+<section class="pair" aria-label="相邻书页">
+<figure><a><img alt=""></a><figcaption></figcaption></figure>
+<figure><a><img alt=""></a><figcaption></figcaption></figure>
+</section>
+<nav aria-label="阅读">
+<button id="previous">向前一页</button><button id="jump">回到插图</button><button id="next">向后一页</button>
+</nav>
+<footer><span id="progress" aria-live="polite"></span><span>ReaderCore　·　点击书页查看原图</span></footer>
+</main>
+<script>
+const books=/*SAMPLES*/;
+const byId=id=>document.getElementById(id);
+let section='north',side='left',page;
+function show(start){
+  const key=section+'-'+side, info=books[key], north=section==='north';
+  const [w,h]=north?[360,520]:[568,320];
+  page=Math.min(info.pages-1,Math.max(1,start??info.figure-1));
+  byId('book').href=key+'.epub';
+  for(const button of document.querySelectorAll('fieldset button')){
+    button.setAttribute('aria-pressed', String([section,side].includes(button.value)));
+  }
+  byId('story').textContent=north?
+    '“我在木桩旁蹲下”这一段从第 '+info.paragraph+' 页开始。第 '+info.figure+' 页有 '+info.beside+' 行文字绕过灯塔，短注留在页底。':
+    '信件从第 '+info.notePages.long[0]+' 页延续到第 '+info.notePages.long.at(-1)+' 页。第 '+info.figure+' 页的正文绕开灯塔和图注，信件在下方继续。';
+  document.querySelectorAll('figure').forEach((el,i)=>{
+    const n=page+i,img=el.querySelector('img'),parts=['第 '+n+' 页'];
+    if(n===info.figure) parts.push('插图');
+    if(info.notePages.short.includes(n)) parts.push('短注');
+    if(info.notePages.long.includes(n)) parts.push('信件');
+    el.querySelector('figcaption').textContent=img.alt=parts.join(' · ');
+    img.width=w; img.height=h;
+    img.src=el.querySelector('a').href=key+'-'+n+'.png';
+  });
+  byId('previous').disabled=page===1;
+  byId('next').disabled=page+1===info.pages;
+  byId('progress').textContent=w+' × '+h+'　·　第 '+page+'–'+(page+1)+' 页，共 '+info.pages+' 页';
+}
+for(const button of document.querySelectorAll('fieldset button')) button.onclick=()=>{
+  if(['left','right'].includes(button.value)){side=button.value;show(page)}
+  else {section=button.value;show()}
+};
+byId('previous').onclick=()=>show(page-1);
+byId('next').onclick=()=>show(page+1);
+byId('jump').onclick=()=>show();
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.metaKey||e.ctrlKey)return;
+  if(e.key==='ArrowLeft')show(page-1);
+  if(e.key==='ArrowRight')show(page+1);
+});
+show();
+</script>
+</html>

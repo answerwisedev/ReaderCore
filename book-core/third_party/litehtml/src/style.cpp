@@ -354,6 +354,35 @@ void style::add_length_property(string_id name, css_token val, string keywords, 
 		add_parsed_property(name, property_value(length, important));
 }
 
+// Resolve a single component of a Flow shorthand. Validate the *whole*
+// declaration before setting either longhand, including after var() expansion.
+static property_value column_component(string_id name, const css_token_vector& value, bool important)
+{
+	if (value.empty() || value.size() > 2) return {};
+	const auto ident = value.size() == 1 ? value.front().ident() : string{};
+	if (ident == "inherit") return property_value(inherit(), important);
+	const bool reset = ident == "unset" || ident == "initial";
+	css_length length = css_length::predef_value(0);
+	if (name == _column_gap_)
+	{
+		// gap: <row-gap> <column-gap>. A single value sets both axes.
+		if (!reset) for (const auto& token : value)
+			if (!length.from_token(token, f_length_percentage | f_positive, "normal")) return {};
+		return property_value(length, important);
+	}
+	int count = 0;
+	if (!reset) for (const auto& token : value)
+	{
+		if (token.ident() == "auto") continue;
+		if (!count && token.type == NUMBER && token.n.number_type == css_number_integer && token.n.number >= 1)
+			count = token.n.number >= 64 ? 64 : (int) token.n.number;
+		else if (!length.is_predefined() || !length.from_token(token, f_length | f_positive))
+			return {};
+	}
+	if (name == _column_count_) return property_value(count, important);
+	return property_value(length, important);
+}
+
 // `value` is a list of component values with all whitespace tokens removed, including those inside component values
 void style::add_property(string_id name, const css_token_vector& value, const string& baseurl, bool important, document_container* container)
 {
@@ -414,27 +443,110 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	else if (raw_name == "-webkit-font-feature-settings" || raw_name == "-moz-font-feature-settings")
 		name = _font_feature_settings_;
 
-	if (has_var(value))
-		return add_parsed_property(name, property_value(value, important, true));
+	const bool flow = container && container->flow_columns;
+	const bool deferred = has_var(value);
+	if (flow && (raw_name == "columns" || raw_name == "-webkit-columns" ||
+	             raw_name == "-moz-columns" || raw_name == "gap"))
+	{
+		// Reserve each longhand's place in the cascade now. Resolving the
+		// shorthand later must not overwrite a subsequent count/width/gap.
+		const auto component = [&](string_id key) {
+			if (deferred)
+			{
+				property_value pending(value, important, true);
+				pending.m_syntax = property_value::pending_syntax::column_shorthand;
+				add_parsed_property(key, pending);
+			}
+			else
+			{
+				auto prop = column_component(key, value, important);
+				if (!prop.is<invalid>()) add_parsed_property(key, prop);
+			}
+		};
+		if (raw_name == "gap") component(_column_gap_);
+		else { component(_column_count_); component(_column_width_); }
+		return;
+	}
+	const bool fill = flow && (raw_name == "column-fill" || raw_name == "-webkit-column-fill" ||
+	                           raw_name == "-moz-column-fill");
+	if (fill) name = _id("column-fill");
+	// Flow uses one cascade slot for contemporary and EPUB-era spellings.
+	// Keep the horizontal render tree's interpretation of these properties intact.
+	const bool legacy_combine = raw_name == "-webkit-text-combine" || raw_name == "-epub-text-combine";
+	const bool combine = flow && (legacy_combine || raw_name == "text-combine-upright" ||
+	                             raw_name == "-webkit-text-combine-upright" ||
+	                             raw_name == "-epub-text-combine-upright");
+	if (combine) name = _id("text-combine-upright");
+	if (flow && (raw_name == "-webkit-ruby-position" || raw_name == "-epub-ruby-position"))
+		name = _ruby_position_;
+	if (flow && (raw_name == "-webkit-ruby-align" || raw_name == "-epub-ruby-align"))
+		name = _ruby_align_;
+	if (deferred)
+	{
+		property_value pending(value, important, true);
+		if (combine && legacy_combine) pending.m_syntax = property_value::pending_syntax::legacy_combine;
+		return add_parsed_property(name, pending);
+	}
 
 	// valid only if value contains a single token
 	css_token val = value.size() == 1 ? value[0] : css_token();
 	// nonempty if value is a single identifier
 	string ident = val.ident();
-	// BookCore's current portable flow is horizontal-tb. Treat the standard
-	// value and its EPUB/WebKit aliases as an explicitly supported no-op instead
-	// of reporting warnings for the reader's own horizontal normalization CSS.
-	// Vertical/sideways values remain visible diagnostics until the layout core
-	// implements their geometry; do not silently pretend to support them.
-	if (raw_name == "writing-mode" || raw_name == "-webkit-writing-mode" ||
-		raw_name == "-epub-writing-mode")
+	if (flow && raw_name == "text-spacing-trim")
 	{
-		if (ident == "horizontal-tb" || ident == "initial" || ident == "unset") return;
-		if (container)
-			container->report_layout_warning("Unsupported CSS value: " + raw_name + ": " +
-				(ident.empty() ? get_repr(value, 0, -1, true) : ident));
+		if (is_one_of(ident, "normal", "space-all", "inherit", "initial", "unset"))
+			add_parsed_property(name, property_value(ident, important));
 		return;
 	}
+	if (combine)
+	{
+		if (legacy_combine && ident == "horizontal") ident = "all";
+		if (ident == "digits") ident = "digits 2";
+		else if (value.size() == 2 && value[0].ident() == "digits" &&
+		         value[1].type == NUMBER && value[1].n.number_type == css_number_integer &&
+		         value[1].n.number >= 2 && value[1].n.number <= 4)
+			ident = "digits " + std::to_string(static_cast<int>(value[1].n.number));
+		else if (!is_one_of(ident, "none", "all", "inherit", "initial", "unset"))
+			return;
+		return add_parsed_property(name, property_value(ident, important));
+	}
+	if (flow && (name == _ruby_position_ || name == _ruby_align_))
+	{
+		if (ident == "unset" || ident == "inherit") return inherit_property(name, important);
+		if (ident == "initial")
+			return add_parsed_property(name, property_value(name == _ruby_position_ ? 0 : 3, important));
+		if (name == _ruby_position_ && (ident == "before" || ident == "after"))
+			ident = ident == "before" ? "over" : "under";
+	}
+	if (fill)
+	{
+		if (is_one_of(ident, "auto", "balance", "balance-all", "inherit", "initial", "unset"))
+			add_parsed_property(name, property_value(ident, important));
+		return;
+	}
+	if (flow && (ident == "initial" || ident == "unset") &&
+	    is_one_of(name, _column_count_, _column_width_, _column_gap_))
+		return add_parsed_property(name, column_component(name, value, important));
+    // Preserve the author's writing direction in the cascade. The continuous
+    // horizontal backend still diagnoses vertical declarations, while the
+    // logical layout backend consumes the resolved keyword.
+    if (raw_name == "writing-mode" || raw_name == "-webkit-writing-mode" ||
+        raw_name == "-epub-writing-mode")
+    {
+        if (ident == "horizontal-tb" || ident == "vertical-rl" || ident == "vertical-lr" ||
+            ident == "initial" || ident == "unset" || ident == "inherit")
+            add_parsed_property(_id("writing-mode"), property_value(ident, important));
+        if (ident == "horizontal-tb" || ident == "initial" || ident == "unset" || ident == "inherit") return;
+        if (container)
+            container->report_layout_warning("Unsupported CSS value: " + raw_name + ": " +
+                (ident.empty() ? get_repr(value, 0, -1, true) : ident));
+        return;
+    }
+    if (raw_name == "text-orientation" &&
+        (ident == "mixed" || ident == "upright" || ident == "sideways" ||
+         ident == "inherit" || ident == "unset" || ident == "initial")) {
+        return add_parsed_property(name, property_value(ident, important));
+    }
 	if (name == _text_shadow_ || name == _box_shadow_)
 	{
 		const bool box = name == _box_shadow_;
@@ -548,6 +660,10 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 		return inherit_property(name, important);
 	if (is_one_of(name, _break_before_, _break_after_, _break_inside_))
 	{
+		if (flow && ident == "avoid-column")
+			return add_parsed_property(name, property_value(int(fragmentation_break_avoid_column), important));
+		if (flow && name != _break_inside_ && ident == "column")
+			return add_parsed_property(name, property_value(int(fragmentation_break_column), important));
 		if (ident == "initial" || ident == "unset" || ident == "auto")
 			return add_parsed_property(name, property_value(int(fragmentation_break_auto), important));
 		if (ident == "avoid" || ident == "avoid-page")
@@ -773,7 +889,7 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	case _column_count_:
 		if (ident == "auto") add_parsed_property(name, property_value(0, important));
 		else if (val.type == NUMBER && val.n.number_type == css_number_integer && val.n.number >= 1)
-			add_parsed_property(name, property_value((int) val.n.number, important));
+			add_parsed_property(name, property_value(val.n.number >= 64 ? 64 : (int) val.n.number, important));
 		break;
 	case _column_width_:
 		return add_length_property(name, val, "auto", f_length | f_positive, important);
@@ -2531,6 +2647,17 @@ void style::subst_vars(const html_tag* el)
 		{
 			auto& value = prop.second.get<css_token_vector>();
 			subst_vars_(prop.first, value, el);
+			if (prop.second.m_syntax == property_value::pending_syntax::column_shorthand)
+			{
+				prop.second = column_component(prop.first, value, prop.second.m_important);
+				continue;
+			}
+			if (prop.second.m_syntax == property_value::pending_syntax::legacy_combine &&
+			    value.size() == 1 && value.front().ident() == "horizontal")
+			{
+				prop.second = property_value(string("all"), prop.second.m_important);
+				continue;
+			}
 			// re-adding the same property
 			// if it is a custom property it will be re-added as a css_token_vector
 			// if it is a standard css property it will be parsed and properly added as typed property

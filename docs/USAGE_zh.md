@@ -83,10 +83,28 @@ bookcore::epub::Publication pub = bookcore::epub::open_publication(provider);
 //   pub.cover_href          (封面路径)
 //   pub.spine               (按阅读顺序排列的章节列表)
 //   pub.table_of_contents   (多级目录树 NavigationNode)
+//   pub.landmarks           (封面、正文、附录等入口)
+//   pub.page_list           (出版物标注的页码，可包含罗马数字)
 //   pub.page_progression    (从左到右 / 从右到左翻页方向)
 ```
 
-读取加密/混淆字体清单（`META-INF/encryption.xml`）：
+为同一本书创建一个 `bookcore::epub::NavigationIndex index(pub)`。导航项有
+`node.target` 时，用 `index.spine_indices(*node.target)` 查询书脊位置。若唯一匹配，
+打开对应文档，使用 `SceneInteractionIndex::element_anchor(node.target->fragment)`
+查找当前位置。空片段表示文档开头。找不到指定片段时应告知宿主定位失败。重复的书脊项
+需要宿主结合上下文选择。字号、屏幕或分栏改变后按同一目标重新查找。
+参见[混合版式样书与 C++ 示例](../conformance/navigation/README.md)。
+
+需要朗读时，在排版前让 `Platform::wants_reading_order()` 返回 `true`，
+包含头文件 `book/core/html_reading.h`。使用 `ReadingIndex` 期间要保留原场景。
+[朗读回调示例](../conformance/reading/README.md)展示如何将系统返回的 UTF-16
+位置换算为 UTF-8 原文范围，再取得当前版面的选区。
+
+书中有录音时，在进入章节后调用 `read_media_overlay(provider, pub, spine_index)`。
+用 `OverlayTimeline` 换算播放时间，用 `OverlayTextIndex` 查询当前版面的高亮或由选区
+找回录音。换字号后只需重建与版面有关的索引。参见[接入示例和音轨](../conformance/overlays/README.md)。
+
+读取加密或混淆字体清单（`META-INF/encryption.xml`）
 
 ```cpp
 auto encrypted_fonts = bookcore::epub::read_encrypted_font_resources(provider);
@@ -249,9 +267,17 @@ if (auto hit = text_idx.hit_test(tap_x, tap_y, /*max_distance=*/24.0f)) {
                 bookcore::html::serialize_text_quote_selector(*sel);
             // 可存入本地数据库或同步到云端
 
-            // 3. 在其他设备或重新排版后精准还原高亮区域
+            // 3. 在其他设备或重新排版后恢复批注
             if (auto restored = bookcore::html::deserialize_text_quote_selector(bytes)) {
-                auto resolved = text_idx.resolve_selector(*restored);
+                const auto result = text_idx.resolve_selector_detailed(*restored);
+                if (result.resolution) {
+                    const auto& range = result.resolution->range;
+                    auto highlights = text_idx.selection_geometry(range.start, range.end);
+                } else if (result.status == bookcore::html::TextQuoteStatus::Ambiguous) {
+                    // 存在多个候选或定位依据冲突，保留原记录，请读者确认位置。
+                } else {
+                    // 找不到目标，保留笔记，暂不绘制高亮。
+                }
             }
         }
     }
@@ -264,6 +290,11 @@ auto results = text_idx.find_text("关键词");
 if (auto link = ui_idx.hit_test_link(tap_x, tap_y)) { /* 跳转 link->href */ }
 if (auto target = ui_idx.element_anchor("chapter-2")) { /* 滚动到 target->bounds.y */ }
 ```
+
+同一章的批注可复用一个索引。旧版 BQA1 数据无需转换。原有的 `resolve_selector`
+在位置有歧义或目标缺失时都返回 `std::nullopt`。请将书籍和章节标识与锚点一起保存。
+如果另一段文字恰好占据原地址，且选中文字和已保存的上下文完全相同，内核仍会接受该地址。
+详见[批注恢复策略与批量测试](../book-core/README.md#restoring-annotations-after-edits)。
 
 ---
 
@@ -364,7 +395,58 @@ python3 packaging/stage-native.py android ./slices ./dist-android \
 
 ---
 
-## 7. 商用与开源合规提醒
+## 7. Flow 优先统一排版入口与跨语言 C ABI
+
+### 7.1 统一 Flow/Rich 自动回退入口（C++）
+
+头文件：`book/core/html_layout.h`
+
+Auto 优先使用 Flow。只有在解析阶段发现明确的能力缺口，且宿主与文档均未要求竖排时，才允许尝试 Rich。宿主应检查实际引擎和回退原因。竖排无法保留时会抛出 `FlowUnsupported`。参数错误、资源超限和取消直接传给调用方。`try_open_flow` 只检查游标能否打开。失败时 `rich_eligible` 表示是否允许尝试 Rich，不能保证后续排版成功。
+
+```cpp
+#include "book/core/html_layout.h"
+
+bookcore::html::AutoLayoutOptions opt;
+opt.engine = bookcore::html::LayoutEnginePreference::Auto; // 优先 Flow，检查实际引擎与方向
+opt.flow.paragraph = bookcore::html::ParagraphStrategy::Optimized;
+
+auto res = bookcore::html::layout_auto(
+    chapter_xhtml, "OEBPS/ch01.xhtml", viewport_w, viewport_h, platform, font_resolver, opt);
+if (res.diagnostics.engine == bookcore::html::ResolvedLayoutEngine::Rich &&
+    !res.diagnostics.fallback_reason.empty()) {
+    // 记录结构化回退原因，便于书库统计与定向增强
+}
+```
+
+### 7.2 精简版本化 C ABI（Swift / Kotlin / ArkTS / Rust / WASM）
+
+头文件：`book/core/reader_core_c.h`（当前 `RC_ABI_VERSION == 1`）
+
+排版失败时会清空输出会话。能力不足返回 `RC_ERR_UNSUPPORTED`，无效参数返回 `RC_ERR_INVALID_ARG`，超出预算返回 `RC_ERR_LIMIT`，资源查询失败返回 `RC_ERR_NOT_FOUND`。遇到竖排能力不足时，应由调用方决定如何提示读者。
+
+C ABI 使用不透明句柄与内置内存字体束（`rc_font_bundle_t`），所有 C++ 异常在边界处转换为 `rc_status_t` 与错误字符串，适合直接通过 FFI/JNI/N-API 绑定：
+
+```c
+#include "book/core/reader_core_c.h"
+
+rc_font_bundle_t* fonts = rc_font_bundle_create();
+rc_font_bundle_add_memory(fonts, font_bytes, font_len, "MainFont", err, sizeof(err));
+
+rc_layout_options_t opt = rc_layout_options_default(390.0f, 844.0f);
+rc_layout_session_t* session = NULL;
+if (rc_layout_create(xhtml, xhtml_len, "ch01.xhtml", fonts, &opt, &session, err, sizeof(err)) == RC_OK) {
+    size_t pages = rc_layout_page_count(session);
+    // 可导出 Scene Cache 二进制流、检索文本、捕获与跨重排校验 TextQuoteSelector
+    rc_layout_destroy(session);
+}
+rc_font_bundle_destroy(fonts);
+```
+`rc_layout_create` 适合样式自包含的章节。它不会从文件系统读取资源，外链样式可能被忽略。对 EPUB 章节，使用 `rc_layout_create_with_resources`，在 options 后传入 `rc_resources_t` 指针。设置 `struct_size = sizeof(rc_resources_t)`，由宿主通过 `resolve` 在书内解析相对路径，用 `read_css` 和 `image_size` 返回 CSS 和图片固有尺寸。限制访问范围，避免直接打开书中指定的任意路径或网址。回调同步执行，不得抛异常。返回的字符串至少保留到下一次回调或排版调用结束。资源查询失败会返回 `RC_ERR_NOT_FOUND`。示例见 [C11 测试](../book-core/tests/reader_core_c_test.c)。
+
+
+---
+
+## 8. 商用与开源合规提醒
 
 - **开源使用**：遵守 **GNU AGPL v3.0**（[`LICENSE`](../LICENSE)）并保留 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 中的第三方许可声明。
 - **闭源商业集成**：请申请商业授权（见 [`COMMERCIAL_LICENSE.md`](../COMMERCIAL_LICENSE.md)，联系 `feedback@answer.ac.cn`），并注意内置的 Kindle 解析库 `libmobi` 仍遵循 LGPL-3.0-or-later。

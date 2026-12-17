@@ -274,6 +274,7 @@ namespace litehtml
 		int used_column_count(pixel_t available_width) const;
 		const css_length& get_column_width() const { return m_column_width; }
 		pixel_t get_column_gap() const { return m_column_gap.val(); }
+		const css_length& get_column_gap_length() const { return m_column_gap; }
 		const css_border& get_column_rule() const { return m_column_rule; }
 
 		const css_margins &get_margins() const;

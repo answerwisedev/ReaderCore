@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+  <title>Two Lights on the Plate</title>
+  <style>
+    @font-face { font-family:"Noto Sans Math"; src:url("fonts/NotoSansMath-Regular.ttf"); }
+    body, h1, p { margin:0; padding:0; }
+    body { padding:20px; color:#183440; font:19px/1.48 "Source Serif 4", serif; }
+    h1 { font-weight:normal; font-size:1.65em; line-height:1.14; margin-bottom:.42em; }
+    p { margin-bottom:.55em; }
+    #issue, #log { font-size:.82em; line-height:1.35; color:#91512a; }
+    #issue { border-bottom:1px solid #c4b59b; padding-bottom:.45em; }
+    math { font-family:"Noto Sans Math", serif; color:#0a615c; }
+    math[display="block"] { margin:.5em 0 .7em; }
+  </style>
+</head>
+<body>
+<p id="issue">NIGHT LOG / PLATE 07</p>
+<h1 id="title">Two Lights on the Plate</h1>
+<p id="opening">At first I blamed the scanner. A pinprick of light sat just above the bright star on a glass plate I had cleaned twice.</p>
+<p id="origin">The star was at <math xmlns="http://www.w3.org/1998/Math/MathML" id="star" display="inline" alttext="x subscript one equals twelve"><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>=</mo><mn>12</mn></mrow></math> and the faint point at <math xmlns="http://www.w3.org/1998/Math/MathML" id="point" display="inline" alttext="x subscript two equals fifteen"><mrow><msub><mi>x</mi><mn>2</mn></msub><mo>=</mo><mn>15</mn></mrow></math> on the same scale. The point lay three pixels to the right and four up. I measured the gap in pixels.</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" id="gap" display="block" alttext="The square root of three squared plus four squared equals five"><mrow><mi>r</mi><mo>=</mo><msqrt><mrow><msup><mn>3</mn><mn>2</mn></msup><mo>+</mo><msup><mn>4</mn><mn>2</mn></msup></mrow></msqrt><mo>=</mo><mn>5</mn></mrow></math>
+<p id="ruler">Two stars in the corner, 25 arcseconds apart, were 10 pixels apart on the scan. Each pixel covered this many arcseconds.</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" id="scale" display="block" alttext="Twenty-five divided by ten equals two point five"><mrow><mi>s</mi><mo>=</mo><mfrac><mn>25</mn><mn>10</mn></mfrac><mo>=</mo><mn>2.5</mn></mrow></math>
+<p id="angle">That put the two lights <math xmlns="http://www.w3.org/1998/Math/MathML" id="separation" display="inline" alttext="Five times two point five equals twelve point five"><mrow><mn>5</mn><mo>×</mo><mn>2.5</mn><mo>=</mo><mn>12.5</mn></mrow></math> arcseconds apart. I wrote the number on the sleeve.</p>
+<p id="turn">Then I turned the plate a quarter turn counterclockwise. With the bright star as the origin and north up on my graph paper, I rotated the original offset by this matrix.</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" id="matrix" display="block" alttext="Rotation matrix with first row zero, negative one and second row one, zero"><mrow><mi>R</mi><mo>=</mo><mo>(</mo><mtable><mtr><mtd><mn>0</mn></mtd><mtd><mrow><mo>−</mo><mn>1</mn></mrow></mtd></mtr><mtr><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr></mtable><mo>)</mo></mrow></math>
+<p id="prediction">I pencilled a cross four pixels left and three up. On the new scan the spot lay exactly on the cross. On a second pass it landed a pixel away.</p>
+<p id="errors">For each pass I wrote down the squared distance <math xmlns="http://www.w3.org/1998/Math/MathML" id="error" display="inline" alttext="e subscript i squared"><msubsup><mi>e</mi><mi>i</mi><mn>2</mn></msubsup></math> from the cross. The root mean square of the two distances was less than a pixel.</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" id="rms" display="block" alttext="The square root of the mean of zero squared and one squared is less than one"><mrow><mi>d</mi><mo>=</mo><msqrt><mfrac><mrow><msup><mn>0</mn><mn>2</mn></msup><mo>+</mo><msup><mn>1</mn><mn>2</mn></msup></mrow><mn>2</mn></mfrac></msqrt><mo>&lt;</mo><mn>1</mn></mrow></math>
+<p id="closing">The mark had turned with the glass. A flaw in the emulsion would turn too. I asked the archivist for another plate of the same field.</p>
+<p id="log">East dome, 02:14</p>
+</body>
+</html>

@@ -121,6 +121,7 @@ std::pair<pixel_t,pixel_t> row_em(const std::shared_ptr<render_item>& row)
         if(item->css().get_display()==display_inline_text && !item->src_el()->is_white_space()) {
             string text; item->src_el()->get_text(text);
             const auto& fm=item->css().get_font_metrics();
+            text_language_scope scope(container, item->src_el()->language());
             const auto em=container->text_em(text,item->css().get_font(),fm);
             const auto baseline=y+item->pos().height-fm.descent;
             const auto ascent=std::min(fm.ascent,std::ceil(em.first*scale)/scale);
@@ -282,6 +283,7 @@ rendered_width render_item_ruby::_render(pixel_t, pixel_t,
         };
         measure(pair.base);
         if(pair.annotation) measure(pair.annotation);
+        text_language_scope base_language(src_el()->get_document()->container(), pair.base->src_el()->language());
         pair.base_trailing_space = m_boundary_space_after && pair_index+1==m_segments.size()
             ? src_el()->get_document()->container()->text_width(
                 " ", pair.base->css().get_font(), pair.base->css().get_direction()) : 0;

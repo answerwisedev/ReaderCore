@@ -181,10 +181,15 @@ litehtml::element::ptr litehtml::html_tag::select_one( const css_selector& selec
 	return nullptr;
 }
 
-void litehtml::html_tag::apply_stylesheet( const litehtml::css& stylesheet )
+void litehtml::html_tag::apply_local_stylesheet(const litehtml::css& stylesheet)
 {
-	for(const auto& sel : stylesheet.selectors())
+	std::vector<std::size_t> offsets;
+	const bool indexed = stylesheet.candidates(m_tag, m_id, m_classes, offsets);
+	const auto& selectors = stylesheet.selectors();
+	const auto count = indexed ? offsets.size() : selectors.size();
+	for (std::size_t i = 0; i < count; ++i)
 	{
+		const auto& sel = selectors[indexed ? offsets[i] : i];
 		// optimization
 		{
 			const auto& r = sel->m_right;
@@ -285,7 +290,12 @@ void litehtml::html_tag::apply_stylesheet( const litehtml::css& stylesheet )
 			m_used_styles.push_back(std::move(us));
 		}
 	}
+}
 
+void litehtml::html_tag::apply_stylesheet(const litehtml::css& stylesheet)
+{
+	// Release candidate scratch before descending into nested markup.
+	apply_local_stylesheet(stylesheet);
 	for(auto& el : m_children)
 	{
 		if(el->css().get_display() != display_inline_text)
@@ -382,6 +392,7 @@ void litehtml::html_tag::compute_styles(bool recursive)
 {
 	const char* style = get_attr("style");
 	document::ptr doc = get_document();
+	text_language_scope scope(doc->container(), language());
 
 	if (style)
 	{
@@ -908,11 +919,14 @@ int html_tag::select_pseudoclass(const css_attribute_selector& sel)
 		}
 		break;
 	case _lang_:
-		if (!get_document()->match_lang(sel.value))
-		{
+	{
+		const auto tag = lowcase(sel.value);
+		const auto& actual = language();
+		if (actual != tag && (actual.size() <= tag.size() ||
+			actual.compare(0, tag.size(), tag) != 0 || actual[tag.size()] != '-'))
 			return select_no_match;
-		}
 		break;
+	}
 	default:
 		if (!(sel.name in m_pseudo_classes))
 		{
@@ -1012,6 +1026,19 @@ element::ptr html_tag::find_ancestor(const css_selector& selector, bool apply_ps
 
 void litehtml::html_tag::parse_attributes()
 {
+	// In the Flow profile, common presentation MathML hints precede author
+	// CSS. The legacy fraction renderer keeps its original UA stylesheet.
+	if (!m_attrs.empty() && get_document()->container()->flow_columns)
+	{
+		const auto& name = _s(m_tag);
+		if (name == "math" && lowcase(get_attr("display", "")) == "block")
+			m_style.add_property(_display_, "block");
+		if ((!name.empty() && name.front() == 'm') || name == "semantics")
+		{
+			if (const auto* color = get_attr("mathcolor")) m_style.add_property(_color_, color);
+			if (const auto* size = get_attr("mathsize")) m_style.add_property(_font_size_, size);
+		}
+	}
 	// Legacy list type is a presentational hint: it follows the UA rules,
 	// and author CSS applied later still takes precedence.
 	if(m_tag == _ul_ || m_tag == _ol_ || m_tag == _li_)
@@ -1452,6 +1479,7 @@ bool litehtml::html_tag::is_replaced() const
 
 void litehtml::html_tag::draw_list_marker( uint_ptr hdc, const position& pos, const std::shared_ptr<render_item> &ri )
 {
+	text_language_scope scope(get_document()->container(), language());
 	list_marker lm;
 
 	size img_size;

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<link rel="icon" href="data:,">
+<title>Field Cards · ReaderCore 脚注验收</title>
+<style>
+:root{--ink:#193b35;--deep:#17473c;--rust:#a44221;--muted:#476761;--paper:#f6f4ed;--line:#d1d9d0}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 system-ui,"PingFang SC",sans-serif}
+body.blue{--deep:#214460;--ink:#203b54;--muted:#466578;--line:#d0dbe2;--paper:#f1f5f7}
+.wrap{margin:auto;width:min(1480px,94%)}.row,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.row{justify-content:space-between}
+header{background:var(--deep);color:white;padding:20px 0}header small{color:#ffdaa5;font:600 15px Georgia,serif;letter-spacing:.1em}
+h1{font:600 29px/1.25 "Songti SC",Georgia,serif;margin:5px 0 0}h2{font-size:17px;margin:0 0 6px}
+button,select,a{cursor:pointer;font:inherit;color:inherit;text-decoration:none;background:transparent}
+button,select,.download{padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:white}
+button[aria-pressed=true]{background:var(--deep);color:white;border-color:var(--deep)}
+button:hover,select:hover,.download:hover{border-color:var(--rust)}
+button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #dd9455;outline-offset:3px}
+.download{background:transparent;border-color:#acc3b9}
+.toolbar{padding:16px 0;border-bottom:1px solid var(--line)}
+.split{display:grid;grid-template-columns:232px minmax(0,1fr);gap:22px;align-items:start;margin:22px 0}
+aside{position:sticky;top:14px;max-height:calc(100vh - 30px);overflow:auto}
+aside p{margin:7px 0 12px;color:var(--muted)}
+.links{display:grid;gap:7px;margin:10px 0 16px}
+.links button{display:flex;justify-content:space-between;text-align:left;gap:8px;padding:8px 10px}
+.links span{color:var(--rust);font-size:14px;font-weight:600}
+label,summary{cursor:pointer}label{color:var(--rust);font-weight:600}input[type=checkbox]{accent-color:var(--deep)}
+summary{color:var(--deep)}details{margin-top:10px}pre{white-space:pre-wrap;margin:8px 0;padding:14px;font:16px/1.45 Georgia,serif;background:white;border-radius:7px}
+#pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--page)),var(--page)));justify-content:center;align-items:start;gap:22px}
+figure{width:100%;margin:0;background:white;box-shadow:0 3px 18px #18353210;border-radius:7px;overflow:hidden}
+figcaption{font-size:14px;padding:8px 14px;border-bottom:1px solid var(--line);color:var(--muted)}
+figcaption a,footer a{border-bottom:1px solid var(--line)}
+.sheet{position:relative}.sheet img{width:100%;height:auto;display:block}
+.target,.hit{position:absolute;border-radius:3px;display:block;border:0;padding:0;margin:0;background:transparent}
+.target{pointer-events:none}
+.target:focus,.target.reached{outline:2px solid var(--rust);outline-offset:2px;background:#ffca5c40;z-index:1}
+.hit{z-index:2;box-shadow:0 2px 0 var(--rust)}
+.hit:hover,.hit:focus-visible{background:#ffce6d66;outline:2px solid var(--rust);outline-offset:3px}
+.hit:before{content:"";position:absolute;inset:-4px}
+footer{border-top:1px solid var(--line);padding:16px 0 78px;color:var(--muted);font-size:14px}
+#notice{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:3;padding:9px 14px;border-radius:10px;
+ color:white;background:var(--deep);box-shadow:0 2px 16px #17393a29;width:max-content;max-width:96%;font-size:14px}
+#notice button{padding:3px 9px;color:var(--deep)}[hidden]{display:none!important}
+@media(max-width:860px){
+ .split{display:block;margin-top:14px}aside{position:static;max-height:none;overflow:visible;margin-bottom:16px}
+ .links{display:flex;flex-wrap:wrap}aside pre{max-height:14em;overflow:auto}
+}
+@media(max-width:650px){
+ header{padding:14px 0}h1{font-size:23px}header small{font-size:13px}body,figcaption{font-size:14px}
+ button,select,.download{padding:6px 8px}.toolbar{padding:12px 0}nav{gap:5px}
+ #sizes,#types{width:100%;order:1}#sizes button,#types button{flex:1;padding-inline:3px}
+ .links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0}
+ .links button{font-size:13px;padding:6px 8px;gap:3px}.links span{font-size:13px}
+ aside p{margin:4px 0}aside details{margin-top:5px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap row"><div><small>ReaderCore &nbsp; / &nbsp; Field Cards</small><h1>书页与脚注</h1></div>
+<a class="download" href="books/field-cards.epub" download>下载 EPUB</a></div></header>
+<main class="wrap">
+<div class="toolbar row">
+<nav id="chapters" aria-label="样章"></nav>
+<nav id="sizes" aria-label="分页视口"></nav>
+<nav id="types" aria-label="阅读方式"></nav>
+<select id="strategy" aria-label="断行方式"><option value="optimized">段落优化</option><option value="greedy">逐行断行</option></select>
+</div>
+<div class="split">
+<aside>
+<h2 id="summary"></h2>
+<p id="intro"></p>
+<div class="links" id="links"></div>
+<label><input id="highlight" type="checkbox"> <span id="label"></span></label>
+<details><summary id="selection"></summary><pre id="copied" lang="en"></pre></details>
+<details><summary>如何核对链接</summary>
+<p>点击书页中带下划线的标号跳到脚注，点击注末的英文链接返回正文。下划线由画廊根据渲染报告中的链接范围叠加。原图保留书页本身的样式。</p>
+<p>重复标号共用一条脚注。书中回链指向初次引用。使用“回到点击处”可回到这次点击的位置。</p>
+</details>
+</aside>
+<section id="pages" aria-label="渲染书页"></section>
+</div>
+<footer class="row"><span>每张书页均由 ReaderCore 生成。点击原图查看完整尺寸。</span>
+<nav><a id="preview" target="_blank" rel="noopener">分页首屏预览</a>
+<a href="report.json" target="_blank" rel="noopener">验收报告</a><a href="#top">回到页首</a></nav></footer>
+</main>
+<div class="row" id="notice" hidden><span role="status" id="status"></span>
+<button id="undo" type="button">回到点击处</button><button type="button" id="hide">关闭</button></div>
+<script>
+const chapters=/*CHAPTERS*/;
+const get=id=>document.getElementById(id);
+const make=(name,text)=>{const item=document.createElement(name);if(text!==undefined)item.textContent=text;return item;};
+const titles={'index-cards':'绿叶柜','rain-book':'雨之书'};
+const profiles=Object.keys(Object.values(chapters)[0].layouts);
+let current=Object.keys(chapters)[0],size=profiles[0],type='paged',origin;
+function add(group,key,label,change){
+ const b=make('button',label);b.value=key;b.onclick=()=>{change(key);render()};get(group).append(b);
+}
+for(const key of Object.keys(chapters))add('chapters',key,titles[key],v=>current=v);
+for(const key of profiles)add('sizes',key,key.replace('x',' × '),v=>size=v);
+add('types','paged','页底脚注',v=>type=v);
+add('types','continuous','连续阅读',v=>type=v);
+function clear(){
+ get('notice').hidden=true;
+ document.querySelectorAll('.reached').forEach(el=>el.classList.remove('reached'));
+}
+get('hide').onclick=clear;
+get('undo').onclick=()=>{
+ clear();origin.focus({preventScroll:true});origin.scrollIntoView({block:'center'});
+};
+function jump(ref,button,status){
+ clear();origin=button;
+ const target=get('at-'+ref);target.classList.add('reached');
+ target.focus({preventScroll:true});target.scrollIntoView({block:'center'});
+ get('status').textContent=status;get('notice').hidden=false;
+}
+function render(){
+ clear();
+ const chapter=chapters[current],mode=get('strategy').value,paged=type==='paged';
+ const profile=chapter.layouts[size][mode],info=paged?profile:profile.continuous;
+ const dir=[current,size,mode].join('/')+'/';
+ const chosen=get('highlight').checked;
+ const names=Object.keys(chapter.notes);
+ const refs=info.links.filter(link=>link.footnote);
+ document.body.classList.toggle('blue',current==='rain-book');
+ document.querySelectorAll('.toolbar button').forEach(b=>b.setAttribute('aria-pressed',
+  [current,size,type].includes(b.value)));
+ get('summary').textContent=(paged?info.pages+' 页':'连续长页')+' · '+refs.length+' 处引用 · '+names.length+' 条脚注';
+ get('intro').textContent=!paged?'脚注留在原文位置。点击书页中的脚注标号跳到章末，再点击回链返回。':
+  current==='index-cards'?'两处 [1] 共用一条注释。点击书页标号检查页底位置。':
+  '长注从 [3] 所在页开始，沿整行跨页延续。点击注末的 Return 可返回正文。';
+ get('label').textContent='显示 '+refs[0].text+' 的完整选区';
+ get('selection').textContent='核对复制结果 · '+new TextEncoder().encode(chapter.selection.text).length.toLocaleString('zh-CN')+' 字节';
+ get('copied').textContent=chapter.selection.text;get('preview').href=dir+'preview.png';
+ const pages=get('pages');pages.style.setProperty('--page',info.width+'px');pages.replaceChildren();
+ const links=get('links');links.replaceChildren();
+ const surfaces=[];
+ const pageName=n=>paged?'第 '+n+' 页':'连续长页';
+ for(let n=1;n<=info.pages;n++){
+  const fig=make('figure'),cap=make('figcaption'),body=make('div');
+  cap.className='row';body.className='sheet';body.style.aspectRatio=info.width+'/'+info.height;
+  const notes=names.filter(name=>info.notePages[name].includes(n)).map(name=>{
+   const ref=refs.find(link=>link.target===name);return ref.text+(info.notePages[name][0]===n?'':' 续');
+  });
+  cap.append(make('span',pageName(n)+(notes.length?' · '+notes.join('  '):'')));
+  const src=dir+(paged?(chosen?'copy-':'page-')+n:'scroll-'+(chosen?'copy':'page'))+'.png';
+  const full=make('a','原图');full.href=src;full.target='_blank';full.rel='noopener';cap.append(full);
+  const img=new Image();img.src=src;img.alt=titles[current]+' · '+pageName(n);body.append(img);
+  fig.append(cap,body);pages.append(fig);surfaces[n]=body;
+ }
+ function place(el,box){
+  const css=el.style;
+  css.left=100*box.x/info.width+'%';css.top=100*box.y/info.height+'%';
+  css.width=100*box.width/info.width+'%';css.height=100*box.height/info.height+'%';
+  surfaces[box.page].append(el);
+ }
+ for(const [name,box] of Object.entries(info.anchors)){
+  const mark=make('span');mark.id='at-'+name;mark.className='target';mark.tabIndex=-1;
+  mark.setAttribute('aria-label',box.footnote?'脚注起点':'引用位置');
+  place(mark,{...box,height:Math.min(22,box.height)});
+ }
+ for(const link of info.links){
+  const target=info.anchors[link.target];
+  const action=link.footnote?'查看脚注 '+link.text:'返回正文';
+  const state=action+' · '+pageName(target.page);
+  for(const box of link.regions){
+   const hit=make('button');hit.className='hit';hit.title=state;hit.dataset.target=link.target;
+   hit.setAttribute('aria-label',state);hit.onclick=()=>jump(link.target,hit,state);
+   place(hit,box);
+  }
+  if(!link.footnote)continue;
+  const b=make('button'),where=info.notePages[link.target];
+  const label=link.text+' '+(paged?'第 '+link.page+' 页':'正文');
+  b.append(make('strong',label),make('span',paged?'注在 '+where[0]+(where.length>1?'–'+where[where.length-1]:'')+' 页':'章末注'));
+  b.title=chapter.notes[link.target].slice(0,180);b.onclick=()=>jump(link.target,b,state);links.append(b);
+ }
+}
+get('strategy').onchange=render;get('highlight').onchange=render;
+document.addEventListener('keydown',event=>{if(event.key==='Escape')clear()});
+render();
+</script>
+</body></html>

@@ -11,8 +11,9 @@ namespace bookcore::html {
 
 // Stable only within this explicitly versioned BookCore cache format. It is
 // not an EPUB artifact and must never be synchronized as author content.
-// Version 24 also invalidates snapshots made before inline-alt footnote discovery.
-inline constexpr std::uint32_t scene_cache_version = 30;
+// Version 36 appends a chapter reading order after the MathML section.
+// A scene without a reading order retains the entire version 35 payload.
+inline constexpr std::uint32_t scene_cache_version = 36;
 
 std::vector<std::uint8_t> serialize_scene(const Scene& scene);
 Scene deserialize_scene(std::span<const std::uint8_t> bytes);
@@ -50,7 +51,12 @@ private:
 // Geometry remains in full-document coordinates and width/height are unchanged,
 // so a native host can present the first viewport without inventing a second
 // layout model. Paint-state pairs (clip/opacity) are retained only when they
-// contain selected ink. The source scene is never modified.
+// contain selected ink. Flow fragments retain their original page and column
+// numbers, with ranges remapped to surviving commands. Empty ranges disappear.
+// Intersecting any command of a formula retains the entire expression.
+// A projection with a reading order shares the immutable tree and retains all
+// source text nodes. Otherwise it keeps only text nodes used by the window.
+// The source scene is never modified.
 Scene project_scene_window(const Scene& scene, float top, float bottom);
 
 // Recreates process-local platform handles after deserialization. Exact glyph

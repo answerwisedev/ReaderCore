@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Marks in the margin</title>
+  <style>
+    body, p, h1 { margin:0; padding:0; }
+    body { padding:32px; font:24px/1.45 serif; color:#183440; }
+    #issue { font-size:16px; line-height:1.5; border-bottom:1px solid #b8ccca; padding-bottom:8px; }
+    h1 { font-size:36px; font-weight:normal; line-height:1.2; margin:12px 0 8px; }
+    math { font-size:34px; line-height:1.2; color:#0a615c; }
+    math[display="block"] { margin:16px 0; }
+  </style>
+</head>
+<body>
+  <p id="issue">NIGHT LOG / PLATE 08</p>
+  <h1>Marks in the margin</h1>
+  <p id="entry">Beside <math xmlns="http://www.w3.org/1998/Math/MathML" id="scripts" alttext="x subscript twelve squared"><msubsup><mi>x</mi><mn>12</mn><mn>2</mn></msubsup></math> I found three more pencil marks.</p>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" id="cube" display="block" alttext="The cube root of 125 equals five">
+    <mroot><mn>125</mn><mn>3</mn></mroot><mo>=</mo><mn>5</mn>
+  </math>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" id="continued" display="block" alttext="One divided by the sum of two and three over the sum of four and five sixths">
+    <mfrac>
+      <mn>1</mn>
+      <mrow>
+        <mn>2</mn><mo>+</mo>
+        <mfrac>
+          <mn>3</mn>
+          <mrow><mn>4</mn><mo>+</mo><mfrac><mn>5</mn><mn>6</mn></mfrac></mrow>
+        </mfrac>
+      </mrow>
+    </mfrac>
+  </math>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" id="tall" display="block" alttext="A radical enclosing a matrix of six rows and two columns">
+    <msqrt>
+      <mo>(</mo>
+      <mtable>
+        <mtr><mtd><mi>x</mi></mtd><mtd><mn>15</mn></mtd></mtr>
+        <mtr><mtd><mn>124</mn></mtd><mtd><mn>2</mn></mtd></mtr>
+        <mtr><mtd><mn>2</mn></mtd><mtd><mfrac><mn>1</mn><mn>6</mn></mfrac></mtd></mtr>
+        <mtr><mtd><mn>0</mn></mtd><mtd><mn>6</mn></mtd></mtr>
+        <mtr><mtd><mn>−5</mn></mtd><mtd><mn>7</mn></mtd></mtr>
+        <mtr><mtd><mi>x</mi></mtd><mtd><mn>8</mn></mtd></mtr>
+      </mtable>
+      <mo>)</mo>
+    </msqrt>
+  </math>
+</body>
+</html>

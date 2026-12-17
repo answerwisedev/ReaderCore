@@ -1,6 +1,9 @@
 #ifndef LH_MASTER_CSS_H
 #define LH_MASTER_CSS_H
-namespace litehtml{ const char* const master_css = R"##(
+#include <string>
+namespace litehtml {
+namespace ua_css {
+inline constexpr char prefix[] = R"##(
 
 
 html {
@@ -18,7 +21,14 @@ ruby { display: ruby; }
 rt { font-size: 50%; text-indent: 0; }
 rp { display: none; }
 
-head {
+)##";
+inline constexpr char rich_math[] = R"##(/* Compact inline MathML. Author styles can override the script scale. */
+math > mfrac { display: inline-block; white-space: nowrap; line-height: normal; text-indent: 0; }
+math > mfrac > mn, math > mfrac > mi, math > mfrac > mo,
+math > mfrac > mtext, math > mfrac > mrow { font-size: 71%; line-height: normal; }
+
+)##";
+inline constexpr char suffix[] = R"##(head {
 	display: none
 }
 
@@ -397,5 +407,12 @@ figcaption {
 	display: block;
 }
 
-)##"; }
+)##";
+// The legacy renderer scales simple fractions in CSS. Flow's math
+// typesetter owns script scaling, so omit just these rules in its UA sheet.
+inline const std::string rich = std::string(prefix) + rich_math + suffix;
+} // namespace ua_css
+inline const char* const master_css = ua_css::rich.c_str();
+inline const std::string flow_master_css = std::string(ua_css::prefix) + ua_css::suffix;
+} // namespace litehtml
 #endif  // LH_MASTER_CSS_H

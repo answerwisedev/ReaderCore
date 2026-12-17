@@ -42,6 +42,13 @@ std::string container() {
       </container>)XML";
 }
 
+void expect_target(const bookcore::epub::NavigationNode& node,
+                   std::string_view resource, std::string_view fragment = {}) {
+    assert(node.target);
+    assert(node.target->resource == resource);
+    assert(node.target->fragment == fragment);
+}
+
 void epub3_navigation_is_lazy_and_normalized() {
     MemoryResources resources;
     resources.files["META-INF/container.xml"] = container();
@@ -73,7 +80,8 @@ void epub3_navigation_is_lazy_and_normalized() {
     resources.files["OPS/Nav/toc.xhtml"] = R"XML(
       <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
         <body>
-          <nav epub:type="landmarks"><ol><li><a href="../Text/one.xhtml">Landmark</a></li></ol></nav>
+          <nav epub:type="landmarks"><ol><li><a href="../Text/one.xhtml"
+            epub:type="bodymatter chapter" role="doc-chapter region">Landmark</a></li></ol></nav>
           <nav epub:type="toc"><h1>Contents</h1><ol>
             <li><span>上卷</span><ol>
               <li><a href="../Text/one.xhtml#start">第一章</a></li>
@@ -81,6 +89,10 @@ void epub3_navigation_is_lazy_and_normalized() {
             </ol></li>
             <li><a href="https://example.invalid/outside">外部</a></li>
             <li><a href="../../../escape.xhtml">越界</a></li>
+          </ol></nav>
+          <nav epub:type="page-list"><ol>
+            <li><a href="../Text/one.xhtml#p1">i</a></li>
+            <li><a href="../Text/two%20name.xhtml#%E9%A0%81-2">2</a></li>
           </ol></nav>
         </body>
       </html>)XML";
@@ -115,18 +127,227 @@ void epub3_navigation_is_lazy_and_normalized() {
     assert(publication.spine[0].href == "OPS/Text/one.xhtml");
     assert(publication.spine[1].href == "OPS/Text/two name.xhtml");
     assert(!publication.spine[1].linear);
+    assert(publication.rendition == bookcore::epub::Rendition{});
+    assert(publication.spine[0].rendition == bookcore::epub::Rendition{});
+    assert(publication.spine[1].rendition.side == bookcore::epub::PageSpread::Left);
     assert(publication.table_of_contents.size() == 3);
     assert(publication.table_of_contents[0].title == "上卷");
     assert(!publication.table_of_contents[0].href);
+    assert(!publication.table_of_contents[0].target);
     assert(publication.table_of_contents[0].children.size() == 2);
     assert(*publication.table_of_contents[0].children[0].href ==
         "OPS/Text/one.xhtml#start");
     assert(*publication.table_of_contents[0].children[1].href ==
         "OPS/Text/two name.xhtml");
+    expect_target(publication.table_of_contents[0].children[0], "OPS/Text/one.xhtml", "start");
+    expect_target(publication.table_of_contents[0].children[1], "OPS/Text/two name.xhtml");
     assert(!publication.table_of_contents[1].href);
     assert(!publication.table_of_contents[2].href);
+    assert(!publication.table_of_contents[1].target && !publication.table_of_contents[2].target);
+    assert(publication.landmarks.size() == 1);
+    const auto& start = publication.landmarks.front();
+    assert(start.title == "Landmark");
+    assert((start.types == std::vector<std::string>{"bodymatter", "chapter"}));
+    assert((start.roles == std::vector<std::string>{"doc-chapter", "region"}));
+    expect_target(start, "OPS/Text/one.xhtml");
+    assert(publication.page_list.size() == 2);
+    assert(publication.page_list[0].title == "i" && publication.page_list[1].title == "2");
+    expect_target(publication.page_list[0], "OPS/Text/one.xhtml", "p1");
+    expect_target(publication.page_list[1], "OPS/Text/two name.xhtml", "頁-2");
+    assert(publication.page_list[1].href == "OPS/Text/two name.xhtml#%E9%A0%81-2");
     assert((resources.reads == std::vector<std::string>{
         "META-INF/container.xml", "OPS/package.opf", "OPS/Nav/toc.xhtml"}));
+}
+
+void ncx_fills_only_the_missing_toc() {
+    MemoryResources resources;
+    resources.files["META-INF/container.xml"] = container();
+    resources.files["OPS/package.opf"] = R"XML(
+      <package version="3.0"><manifest>
+        <item id="intro" href="Text/intro.xhtml" media-type="application/xhtml+xml"/>
+        <item id="nav" href="Nav/index.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+        <item id="ncx" href="old.ncx" media-type="application/x-dtbncx+xml"/>
+      </manifest><spine toc="ncx"><itemref idref="intro"/></spine></package>)XML";
+    resources.files["OPS/Nav/index.xhtml"] = R"XML(
+      <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+        <nav role="doc-pagelist"><ol>
+          <li><a href="../Text/intro.xhtml#leaf%20iv">iv</a></li>
+        </ol></nav>
+        <nav epub:type="landmarks"><ol>
+          <li><a epub:type="preface" href="../Text/intro.xhtml#pre">Preface</a></li>
+        </ol></nav>
+      </body></html>)XML";
+    resources.files["OPS/old.ncx"] = R"XML(
+      <ncx><navMap><navPoint id="one"><navLabel><text>Opening</text></navLabel>
+        <content src="Text/intro.xhtml#%C3%A9tude"/></navPoint></navMap></ncx>)XML";
+    resources.files["OPS/Text/intro.xhtml"] = "must remain lazy";
+
+    const auto publication = bookcore::epub::open_publication(resources);
+    assert(publication.navigation_href == "OPS/old.ncx");
+    assert(publication.table_of_contents.size() == 1);
+    const auto& opening = publication.table_of_contents.front();
+    assert(opening.title == "Opening" && opening.href == "OPS/Text/intro.xhtml#%C3%A9tude");
+    expect_target(opening, "OPS/Text/intro.xhtml", "étude");
+    assert(publication.landmarks.size() == 1 && publication.landmarks[0].title == "Preface");
+    assert((publication.landmarks[0].types == std::vector<std::string>{"preface"}));
+    expect_target(publication.landmarks[0], "OPS/Text/intro.xhtml", "pre");
+    assert(publication.page_list.size() == 1 && publication.page_list[0].title == "iv");
+    assert(publication.page_list[0].roles.empty() && publication.page_list[0].types.empty());
+    expect_target(publication.page_list[0], "OPS/Text/intro.xhtml", "leaf iv");
+    assert((resources.reads == std::vector<std::string>{
+        "META-INF/container.xml", "OPS/package.opf", "OPS/Nav/index.xhtml", "OPS/old.ncx"}));
+}
+
+void navigation_targets_decode_once_and_isolate_bad_links() {
+    MemoryResources resources;
+    resources.files["META-INF/container.xml"] = container();
+    resources.files["OPS/package.opf"] = R"XML(
+      <package><manifest>
+        <item id="one" href="Text/a%23b.xhtml" media-type="application/xhtml+xml"/>
+        <item id="nav" href="Nav/list%2520A.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+      </manifest><spine><itemref idref="one"/><itemref idref="nav" linear="no"/></spine></package>)XML";
+    resources.files["OPS/Nav/list%20A.xhtml"] = R"XML(
+      <html xmlns="http://www.w3.org/1999/xhtml"><body>
+        <nav role="doc-toc"><ol>
+          <li><a href="#index%252F1+2">This document</a></li>
+          <li><a href="//example.invalid/one.xhtml">Network</a></li>
+          <li><a href="../Text/bad%GG.xhtml#id">Bad path</a></li>
+          <li><a href="../Text/a%23b.xhtml#bad%2">Truncated escape</a></li>
+          <li><a href="#bad%C3%28">Invalid UTF-8</a></li>
+          <li><a href="#bad%00id">NUL</a></li>
+          <li><a href="../Text/a%23b.xhtml#part%23one">After malformed links</a></li>
+        </ol></nav>
+      </body></html>)XML";
+    const auto publication = bookcore::epub::open_publication(resources);
+    const auto& toc = publication.table_of_contents;
+    assert(toc.size() == 7);
+    // The base is already decoded. A literal percent in it must survive.
+    expect_target(toc.front(), "OPS/Nav/list%20A.xhtml", "index%2F1+2");
+    for (std::size_t i = 1; i + 1 < toc.size(); ++i) assert(!toc[i].target);
+    // Split the source reference before decoding either part. A decoded
+    // resource path can itself contain the fragment delimiter.
+    expect_target(toc.back(), "OPS/Text/a#b.xhtml", "part#one");
+    assert(toc.back().href == "OPS/Text/a#b.xhtml#part%23one");
+    assert((resources.reads == std::vector<std::string>{
+        "META-INF/container.xml", "OPS/package.opf", "OPS/Nav/list%20A.xhtml"}));
+}
+
+void fixed_layout_metadata_is_lazy_and_overrides_are_per_itemref() {
+    using namespace bookcore::epub;
+    MemoryResources resources;
+    resources.files["META-INF/container.xml"] = container();
+    resources.files["OPS/package.opf"] = R"XML(
+      <package version="3.0" xmlns="http://www.idpf.org/2007/opf"
+        prefix="x: https://example.invalid/ r: http://www.idpf.org/vocab/rendition/#
+          item: http://idpf.org/epub/vocab/package/itemref/#">
+        <metadata>
+          <other:meta xmlns:other="urn:other" property="r:layout">reflowable</other:meta>
+          <meta property="x:layout">reflowable</meta>
+          <meta refines="#p" property="rendition:layout">reflowable</meta>
+          <meta property="r:layout"> pre-paginated </meta>
+          <meta property="rendition:orientation">portrait</meta>
+          <meta property="rendition:spread">portrait</meta>
+        </metadata>
+        <manifest>
+          <item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>
+          <item id="s" href="s.svg" media-type="image/svg+xml"/>
+        </manifest>
+        <spine page-progression-direction="rtl">
+          <itemref idref="p" properties="x:layout-reflowable"/>
+          <itemref idref="p" properties="r:layout-reflowable rendition:layout-pre-paginated
+            rendition:orientation-auto r:spread-landscape r:page-spread-left"/>
+          <itemref idref="s" properties="rendition:orientation-landscape
+            rendition:spread-auto page-spread-right"/>
+          <itemref idref="s" properties="rendition:page-spread-center"/>
+          <itemref idref="p" properties="rendition:spread-none"/>
+          <itemref idref="p" properties="rendition:spread-portrait rendition:page-spread-right"/>
+          <itemref idref="p" properties="item:page-spread-left rendition:spread-both"/>
+          <itemref idref="p" properties="page-spread-center"/>
+        </spine>
+      </package>)XML";
+    resources.files["OPS/p.xhtml"] = resources.files["OPS/s.svg"] = "must remain lazy";
+    const auto publication = open_publication(resources, "META-INF/container.xml", {}, {false});
+    assert((resources.reads == std::vector<std::string>{"META-INF/container.xml", "OPS/package.opf"}));
+    assert(publication.spine.size() == 8);
+    const auto& spine = publication.spine;
+    assert((publication.rendition == Rendition{RenditionLayout::PrePaginated, RenditionSpread::Both,
+        RenditionOrientation::Portrait, PageSpread::Auto}));
+    assert(spine[0].rendition == publication.rendition);
+    assert((spine[1].rendition == Rendition{RenditionLayout::Reflowable, RenditionSpread::Landscape,
+        RenditionOrientation::Auto, PageSpread::Left}));
+    assert(spine[1].properties.front() == "r:layout-reflowable");
+    assert((spine[2].rendition == Rendition{RenditionLayout::PrePaginated, RenditionSpread::Auto,
+        RenditionOrientation::Landscape, PageSpread::Right}));
+    assert(spine[3].rendition.side == PageSpread::Center);
+    assert(spine[3].rendition.spread == RenditionSpread::None);
+    assert(spine[4].rendition.spread == RenditionSpread::None);
+    assert(spine[5].rendition.spread == RenditionSpread::Both);
+    assert(spine[5].rendition.side == PageSpread::Right);
+    assert(spine[6].rendition.side == PageSpread::Left);
+    assert(spine[7].rendition == spine[3].rendition);
+    assert(open_publication(resources).rendition == publication.rendition);
+
+    // Author vocabulary mappings take precedence over the reserved prefix.
+    resources.files["OPS/package.opf"] = R"XML(
+      <package prefix="rendition: https://example.invalid/ fx: http://www.idpf.org/vocab/rendition/#">
+        <metadata><meta property="rendition:layout">pre-paginated</meta></metadata>
+        <manifest><item id="p" href="p.xhtml" media-type="application/xhtml+xml"/></manifest>
+        <spine><itemref idref="p" properties="fx:layout-pre-paginated rendition:spread-none"/></spine>
+      </package>)XML";
+    const auto custom = open_publication(resources);
+    assert(custom.rendition == Rendition{});
+    assert(custom.spine.front().rendition.layout == RenditionLayout::PrePaginated);
+    assert(custom.spine.front().rendition.spread == RenditionSpread::Auto);
+}
+
+void fixed_viewports_follow_document_order_and_are_bounded() {
+    using namespace bookcore::epub;
+    constexpr auto html = "application/xhtml+xml";
+    constexpr auto svg = "image/svg+xml";
+    const auto rejected = [](std::string_view source, std::string_view media_type,
+                             PublicationLimits limits = {}) {
+        try { (void)fixed_viewport(source, media_type, limits); }
+        catch (const PublicationError&) { return true; }
+        return false;
+    };
+    const auto document = R"XML(
+      <html xmlns="http://www.w3.org/1999/xhtml">
+        <head>
+          <meta name="other" content="width=1,height=2"/>
+          <meta name="VIEWPORT" content="height=600mm, other; width = 900px, width=50, height=20"/>
+          <meta name="viewport" content="width=30,height=40"/>
+        </head>
+        <body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 2"/></body>
+      </html>)XML";
+    assert((fixed_viewport(document, html) == FixedViewport{900, 600}));
+    assert((fixed_viewport("<html><head><meta name='viewport' content='width:320.5 height=6e2px'/>"
+                           "</head></html>", "application/xhtml+xml; charset=utf-8") ==
+            FixedViewport{320.5f, 600}));
+    for (const auto* content : {"width=device-width,height=5", "height=1", "width=1",
+             "width=oops,width=10,height=5", "width=0,width=1,height=5",
+             "height=-2,width=5", "width=1e1000,height=5", "width=1,height=NaN"}) {
+        assert(rejected(std::string("<html><head><meta name='viewport' content='") + content +
+            "'/><meta name='viewport' content='width=3,height=4'/></head></html>", html));
+    }
+    assert(rejected("<html><body><meta name='viewport' content='width=1,height=2'/></body></html>", html));
+    assert(rejected(document, "image/jpeg"));
+    assert(rejected(document, svg));
+
+    assert((fixed_viewport("<s:svg xmlns:s='http://www.w3.org/2000/svg' width='10' height='20'"
+                           " viewBox='-20, +5.25  600.5,8e2'/>", svg) == FixedViewport{600.5f, 800}));
+    assert(rejected("<svg width='10' height='20'><svg viewBox='0 0 5 10'/></svg>", svg));
+    for (const auto* box : {"0 0 1", "0 0 1 2 3", "0 0 1 2px", "x 0 1 2", "0 0 -1 2",
+                            "0 0 1 0", "0 0 1 2,", "0,,0,1,2", "0 0 1+2", "0 0 1 inf"})
+        assert(rejected(std::string("<svg viewBox='") + box + "'/>", svg));
+    PublicationLimits limits;
+    limits.maximum_fixed_document_bytes = 20;
+    assert(rejected(document, html, limits));
+    limits = {};
+    limits.maximum_xml_depth = 2;
+    assert(rejected(document, html, limits));
+    limits = {};
+    limits.maximum_attributes_per_node = 1;
+    assert(rejected(document, html, limits));
 }
 
 void fallback_resolution_reports_unsupported_missing_and_cycles() {
@@ -180,9 +401,15 @@ void package_open_can_defer_navigation_without_touching_spine_content() {
       <package><metadata><title>Fast open</title></metadata><manifest>
         <item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>
         <item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-      </manifest><spine><itemref idref="one"/></spine></package>)XML";
-    resources.files["OPS/toc.xhtml"] =
-        "<html><body><nav epub:type='toc'><ol><li><a href='one.xhtml'>One</a></li></ol></nav></body></html>";
+        <item id="ncx" href="old.ncx" media-type="application/x-dtbncx+xml"/>
+      </manifest><spine toc="ncx"><itemref idref="one"/></spine></package>)XML";
+    resources.files["OPS/toc.xhtml"] = R"XML(
+      <html><body>
+        <nav epub:type="toc"><ol><li><a href="one.xhtml">One</a></li></ol></nav>
+        <nav epub:type="landmarks"><ol><li><a href="one.xhtml">Start</a></li></ol></nav>
+        <nav epub:type="page-list"><ol><li><a href="one.xhtml#i">i</a></li></ol></nav>
+      </body></html>)XML";
+    resources.files["OPS/old.ncx"] = "<ncx/>";
     resources.files["OPS/one.xhtml"] = "must remain lazy";
     bookcore::epub::PublicationOpenOptions options;
     options.read_navigation = false;
@@ -191,6 +418,7 @@ void package_open_can_defer_navigation_without_touching_spine_content() {
     assert(publication.metadata.title == "Fast open");
     assert(publication.spine.size() == 1);
     assert(publication.table_of_contents.empty());
+    assert(publication.landmarks.empty() && publication.page_list.empty());
     assert(!publication.navigation_href);
     assert((resources.reads == std::vector<std::string>{
         "META-INF/container.xml", "OPS/package.opf"}));
@@ -228,6 +456,61 @@ void ncx_fallback_preserves_nested_fragments() {
     assert(*publication.table_of_contents[0].href == "OPS/one.xhtml#p1");
     assert(publication.table_of_contents[0].children[0].title == "第一节");
     assert(*publication.table_of_contents[0].children[0].href == "OPS/one.xhtml#p2");
+    expect_target(publication.table_of_contents[0].children[0], "OPS/one.xhtml", "p2");
+    assert(publication.page_list.empty() && publication.landmarks.empty());
+}
+
+void navigation_labels_budgets_and_occurrences() {
+    using namespace bookcore::epub;
+    MemoryResources resources;
+    resources.files["META-INF/container.xml"] = container();
+    resources.files["OPS/package.opf"] = R"XML(
+      <package><manifest>
+        <item id="story" href="story.xhtml" media-type="application/xhtml+xml"/>
+        <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+        <item id="legacy" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+      </manifest><spine toc="legacy">
+        <itemref idref="story"/><itemref idref="nav"/><itemref idref="story" linear="no"/>
+      </spine></package>)XML";
+    resources.files["OPS/nav.xhtml"] = R"XML(
+      <html xmlns:ops="http://www.idpf.org/2007/ops"><body>
+        <nav ops:type="landmarks" hidden="hidden"><ol>
+          <li><a ops:type="bodymatter" href="story.xhtml#%E6%98%A5" aria-label="  正文  ">→</a></li>
+          <li><a href="appendix.xhtml"><img alt="Appendix" src="a.svg"/></a></li>
+        </ol></nav>
+      </body></html>)XML";
+    resources.files["OPS/toc.ncx"] = R"XML(
+      <ncx><navMap><navPoint><navLabel><text>Start</text></navLabel>
+        <content src="story.xhtml"/></navPoint></navMap>
+        <pageList><pageTarget><navLabel><text>v</text></navLabel>
+          <content src="story.xhtml#page%205"/></pageTarget></pageList>
+      </ncx>)XML";
+    auto publication = open_publication(resources);
+    assert(publication.landmarks.size() == 2 && publication.page_list.size() == 1);
+    assert(publication.landmarks.front().title == "正文");
+    assert(publication.landmarks.front().types.at(0) == "bodymatter");
+    assert(publication.landmarks.back().title == "Appendix");
+    expect_target(publication.page_list.front(), "OPS/story.xhtml", "page 5");
+    assert(publication.page_list.front().title == "v");
+    const NavigationIndex index(publication);
+    publication.spine.clear();
+    const auto target = resolve_navigation_href(" story.xhtml#%E6%98%A5 ", "OPS/nav.xhtml");
+    assert(target && target == publication.landmarks.front().target && target->fragment == "春");
+    const auto destinations = index.spine_indices(*target);
+    assert(destinations.size() == 2 && destinations.front() == 0 && destinations.back() == 2);
+    assert(index.spine_indices(*publication.landmarks.back().target).empty());
+    assert(!resolve_navigation_href("../%2E%2E/secret", "OPS/nav.xhtml"));
+    assert(!resolve_navigation_href("file:///story.xhtml", "OPS/nav.xhtml"));
+    assert(!resolve_navigation_href("#%ed%a0%80", "OPS/nav.xhtml"));
+    assert(!resolve_navigation_href("bad%FF.xhtml#id", "OPS/nav.xhtml"));
+    PublicationLimits limits;
+    limits.maximum_navigation_output_bytes = 64;
+    bool bounded = false;
+    try { (void)open_publication(resources, "META-INF/container.xml", limits); }
+    catch (const PublicationError&) { bounded = true; }
+    assert(bounded);
+    assert(open_publication(resources, "META-INF/container.xml", limits,
+                            {.read_navigation = false}).landmarks.empty());
 }
 
 void malformed_or_oversized_metadata_is_rejected() {
@@ -356,6 +639,11 @@ void font_encryption_metadata_uses_namespaces_and_distinct_identifiers() {
 int main() {
     font_encryption_metadata_uses_namespaces_and_distinct_identifiers();
     epub3_navigation_is_lazy_and_normalized();
+    ncx_fills_only_the_missing_toc();
+    navigation_targets_decode_once_and_isolate_bad_links();
+    navigation_labels_budgets_and_occurrences();
+    fixed_layout_metadata_is_lazy_and_overrides_are_per_itemref();
+    fixed_viewports_follow_document_order_and_are_bounded();
     package_open_can_defer_navigation_without_touching_spine_content();
     manifest_urls_use_the_ocf_virtual_root_without_filesystem_escape();
     epub2_cover_metadata_and_guide_fallback_are_normalized();

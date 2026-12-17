@@ -31,6 +31,12 @@ struct TextClusterGeometry {
     // horizontally scrollable region whose coordinate transform owns this
     // cluster.
     std::uint32_t scroll_region = 0;
+    bool vertical = false;
+    // One-based index into this scene's flow_fragments. Zero for unpaged text.
+    std::uint32_t flow_fragment = 0;
+    // A horizontal combination inside vertical prose owns an independent
+    // caret axis. One-based local command index, zero for ordinary text.
+    std::uint32_t combined_cell = 0;
 };
 
 struct TextRange {
@@ -77,6 +83,18 @@ struct TextQuoteResolution {
     TextQuoteMatch match = TextQuoteMatch::Hint;
 };
 
+enum class TextQuoteStatus {
+    Resolved,
+    NotFound,
+    Ambiguous,
+};
+
+struct TextQuoteResult {
+    TextQuoteStatus status = TextQuoteStatus::NotFound;
+    // Present only for Resolved. Keep the original selector on either failure.
+    std::optional<TextQuoteResolution> resolution;
+};
+
 struct TextHit {
     TextAnchor anchor;
     TextAnchor cluster_begin;
@@ -86,11 +104,18 @@ struct TextHit {
     bool right_to_left = false;
     float distance = 0;
     std::uint32_t scroll_region = 0;
+    std::uint32_t flow_fragment = 0;
 };
 
 struct TextGeometry {
     Box bounds;
     std::uint32_t scroll_region = 0;
+
+    bool vertical = false;
+    // One-based index into this scene's flow_fragments. Zero for unpaged text.
+    std::uint32_t flow_fragment = 0;
+    // Same local owner as TextClusterGeometry::combined_cell.
+    std::uint32_t combined_cell = 0;
 
     friend bool operator==(const TextGeometry&, const TextGeometry&) = default;
 };
@@ -128,10 +153,14 @@ public:
     // Bounded, UTF-8-safe text near a semantic position, without exporting a full DOM.
     [[nodiscard]] std::string text_context(TextAnchor anchor, std::size_t maximum_characters = 160) const;
     // Finds non-overlapping text occurrences in decoded-DOM order. ASCII case
-    // and HTML whitespace are normalized while every result is mapped back to
-    // exact UTF-8 source anchors, so search never depends on paint geometry.
+    // and HTML whitespace are normalized. Soft hyphens are ignored in the
+    // search stream. Results preserve the exact UTF-8 publication ranges.
     [[nodiscard]] std::vector<TextRange> find_text(
         std::string_view query, std::size_t maximum_results = 256) const;
+    // Scan without retaining every preceding hit. Occurrences are zero-based.
+    [[nodiscard]] std::size_t count_text(std::string_view query) const;
+    [[nodiscard]] std::optional<TextRange> text_occurrence(
+        std::string_view query, std::size_t occurrence) const;
     [[nodiscard]] std::optional<TextRange> word_range(
         TextAnchor cluster_begin, TextAnchor cluster_end) const;
     [[nodiscard]] std::optional<TextQuoteSelector> capture_selector(
@@ -139,8 +168,15 @@ public:
         std::size_t exact_bytes = 16 * 1024) const;
     [[nodiscard]] std::optional<TextQuoteResolution> resolve_selector(
         const TextQuoteSelector& selector) const;
+    // Distinguishes equally plausible matches from a missing target. Reuse
+    // this index to share the decoded text and node offsets across a batch.
+    [[nodiscard]] TextQuoteResult resolve_selector_detailed(
+        const TextQuoteSelector& selector) const;
 
     [[nodiscard]] std::size_t cluster_count() const noexcept;
+    // Disjoint original-text intervals intersecting the clip, in DOM order.
+    // Preserve whitespace gaps such as a space consumed by a line break.
+    [[nodiscard]] std::vector<TextRange> painted_ranges(Box clip) const;
     // Diagnostic used by performance gates. It reports the vertically local
     // candidates visited by the same bounded search as hit_test().
     [[nodiscard]] std::size_t hit_test_candidate_count(
@@ -148,6 +184,7 @@ public:
         std::optional<std::uint32_t> scroll_region = std::nullopt) const;
 
 private:
+    template<class Emit> void visit_matches(std::string_view query, Emit emit) const;
     struct Impl;
     const Scene& scene_;
     std::unique_ptr<Impl> impl_;
@@ -232,10 +269,14 @@ private:
     const Scene& scene, TextRange range,
     std::size_t context_bytes = 64, std::size_t exact_bytes = 16 * 1024);
 
-// Resolves a selector against the current decoded DOM text stream. The fast
-// path validates its hint without scanning. Fallback matching is deterministic
-// and uses the old approximate stream offset to disambiguate repeated quotes.
+// Accepts a DOM hint only after checking the stored quote and both contexts.
+// Fallback requires a unique best match. Missing and ambiguous targets both
+// yield nullopt, so callers never have to draw an arbitrary occurrence.
 [[nodiscard]] std::optional<TextQuoteResolution> resolve_text_quote(
+    const Scene& scene, const TextQuoteSelector& selector);
+
+// Use the detailed result to offer manual reattachment on ambiguity.
+[[nodiscard]] TextQuoteResult resolve_text_quote_detailed(
     const Scene& scene, const TextQuoteSelector& selector);
 
 // Versioned, bounded transport for database/sync storage and thin native-shell

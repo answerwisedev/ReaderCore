@@ -32,6 +32,6 @@ if(READER_CORE_BUILD_DOMAIN)
     add_subdirectory(reader-domain)
 endif()
 
-if(READER_CORE_BUILD_EXAMPLES AND READER_CORE_BUILD_BOOK AND READER_CORE_BUILD_DOMAIN)
+if(READER_CORE_BUILD_EXAMPLES AND READER_CORE_BUILD_BOOK)
     add_subdirectory(examples)
 endif()

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReaderCore illustrated layout comparison</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0 auto; padding:32px 4vw 60px; max-width:1920px; background:#edf0ec; color:#173b38; font:15px/1.55 system-ui,sans-serif}
+header, nav {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px}
+header {padding-bottom:12px; border-bottom:2px solid #245952}
+header strong {font-size:14px; letter-spacing:.09em}
+a {color:#17524e}
+h1 {font:400 clamp(32px,4vw,54px)/1 Georgia,serif; margin:26px 0 12px}
+p {margin:8px 0 16px; color:#3a5654}
+select {background:white; color:#173b38; padding:9px; border:1px solid #8dad9f; border-radius:5px; font:inherit}
+input {accent-color:#17524e}
+main {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2vw}
+figure {margin:14px 0 0}
+figcaption {min-height:78px}
+h2 {font-size:18px; font-weight:550; margin:5px 0}
+span {color:#455a56; font-size:13px}
+img {display:block; width:100%; height:auto; box-shadow:0 3px 14px #18383317}
+details {margin:15px 0}
+pre {overflow:auto; color:#8b3c26}
+.failed {color:#9c401d}
+@media(max-width:850px){main {grid-template-columns:1fr} figcaption{min-height:0; margin-bottom:10px}}
+</style>
+<header><strong>READERCORE &#160; / &#160; ILLUSTRATED LAYOUT</strong><a href="report.json">Full JSON report</a></header>
+<h1 id="title"></h1>
+<p id="summary"></p>
+<nav>
+<label>Case &#160;<select></select></label>
+<label><input type="checkbox"> Show absolute pixel differences</label>
+</nav>
+<main></main>
+<p id="scale"></p>
+<details><summary id="status"></summary><pre></pre></details>
+<script id="results" type="application/json">__REPORT__</script>
+<script>
+const get = selector => document.querySelector(selector)
+const {comparisons,versions,tolerance,viewport,fontFile,profile} = JSON.parse(get('#results').textContent)
+const labels = {tidepool:'Between the tides', 'float-left':'Left float', 'float-right':'Right float',
+  'float-both':'Opposing floats', 'float-clear':'Clearing floats', inline:'Inline alignment', caption:'Captioned float'}
+const engines = {core:'ReaderCore',chromium:'Chromium',webkit:'WebKit'}
+const success = comparisons.filter(c=>!c.failures.length).length
+get('#summary').textContent = success+' of '+comparisons.length+' content and flow checks passed for '+profile+
+  ' ('+viewport.width+' × '+viewport.height+' CSS px). Offsets, wrapping and pixel changes are diagnostic only.'
+if (success !== comparisons.length) get('#summary').classList.add('failed')
+for (const [key,title] of Object.entries(labels))
+  if (comparisons.some(c=>c.name===key)) get('select').add(new Option(title,key))
+function show() {
+  const name=get('select').value, diff=get('input').checked
+  const current=comparisons.filter(c=>c.name===name)
+  get('main').replaceChildren()
+  get('#title').textContent=labels[name]
+  for (const [key,title] of Object.entries(engines)) {
+    const result=current.find(c=>c.engine===key)
+    const file=name+'.'+key+(diff && result ? '.diff':'')+'.png'
+    const column=document.createElement('figure')
+    const line=result ? (result.failures.length ? result.failures.length+' failures' : 'Content and flow passed')+
+      ' · '+result.diagnostics.length+' notes · '+result.pixels.changedPercent.toFixed(2)+'% pixel change'
+      : fontFile+' · Continuous layout'
+    column.innerHTML='<figcaption><h2></h2><span></span></figcaption><a><img></a>'
+    column.querySelector('h2').textContent=title+' '+(versions[key]||'')
+    column.querySelector('span').textContent=line
+    if (result?.failures.length) column.querySelector('span').classList.add('failed')
+    column.querySelector('a').href=column.querySelector('img').src=file
+    column.querySelector('img').alt=file
+    get('main').append(column)
+  }
+  get('#scale').textContent='Select an image to open the first viewport at full size. Geometry covers the entire scene. '+
+    'Notes flag line changes and offsets above '+tolerance.box+' CSS px for boxes or '+tolerance.lineEdge+
+    ' CSS px for baselines and edges. Pixel change counts differences above '+tolerance.channel+
+    ' out of 255 in any RGBA channel within the common image area.'
+  get('#status').textContent='Content and flow failures, maximum offsets and diagnostic notes'
+  get('details').open=current.some(c=>c.failures.length)
+  get('pre').textContent=JSON.stringify(current.map(({engine,failures,coreWords,words,coreLines,lines,maxima,diagnostics})=>
+    ({engine,failures,coreWords,browserWords:words,coreLines,browserLines:lines,maxima,diagnostics})),null,2)
+}
+get('select').onchange=get('input').onchange=show
+show()
+</script>
+</html>

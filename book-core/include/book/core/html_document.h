@@ -174,6 +174,15 @@ struct DecorationInkInterval {
 };
 // Layout-only CSS paint phases. Cache replay preserves the final command order.
 enum class TextPaintOrder : std::uint8_t { Underline, Overline, Text, Emphasis, LineThrough };
+// For vertical cells, the host draws upright glyphs at their HarfBuzz
+// origins, or rotates a sideways run clockwise around (text_x, text_baseline).
+// VerticalCombined is a horizontal run within one vertical em square.
+// MathStretch retains the natural width of a taller fallback delimiter.
+// For both, scale glyph outlines and origins on the physical x axis about
+// (text_x, text_baseline). All boxes are already in physical coordinates.
+enum class TextAxis : std::uint8_t {
+    Horizontal, VerticalUpright, VerticalSideways, VerticalCombined, MathStretch
+};
 struct Command {
     CommandKind kind;
 	Box box;
@@ -222,6 +231,10 @@ struct Command {
 	// the command box/path remains the exact platform-neutral border ink.
 	std::uint32_t table_fragment_edge = 0;
 	float table_fragment_edge_y = 0;
+    TextAxis text_axis = TextAxis::Horizontal;
+    // Combined text and math stretches keep unscaled glyph positions and
+    // clusters. Other types of text and non-text commands use the identity.
+    float text_scale_x = 1;
 };
 enum class FragmentationRule : std::uint8_t {
 	Allow,
@@ -291,6 +304,49 @@ struct HorizontalScrollRegion {
 	}
 };
 
+// A confirmed column in a finite page slot. page and column are zero-based
+// in reading order, independent of binding and blank physical pages. Bounds
+// cover the available track. used measures occupied block extent including
+// notes. Command ranges refer to this scene, including for window projections.
+struct FlowFragment {
+    std::uint32_t page = 0, column = 0;
+    std::uint32_t command_begin = 0, command_end = 0;
+    Box bounds;
+    float used = 0;
+    bool vertical = false;
+};
+
+// Presentation MathML in document order. Child order determines operand
+// roles, independently of the physical placement of indices and radicals.
+enum class MathRole : std::uint8_t {
+    Formula, Row, Identifier, Number, Operator, Text, Superscript, Subscript,
+    SubSup, Fraction, SquareRoot, Root, Matrix, MatrixRow, MatrixCell
+};
+
+struct MathBox {
+    MathRole role = MathRole::Formula;
+    // Preorder, one-based parent within this formula. Only the root has 0.
+    std::uint32_t parent = 0;
+    // Half-open indices in this scene. Read token commands for UTF-8
+    // source anchors. Generated radicals and fraction bars have no source.
+    std::uint32_t command_begin = 0, command_end = 0;
+    Box bounds;
+    float baseline = 0;
+    std::string id;
+};
+
+struct MathExpression {
+    std::string alt_text;
+    bool display = false;
+    bool math_font = false;
+    std::vector<MathBox> nodes;
+    // Ratio of the remeasured em to the author's em for a formula that
+    // exceeds a fresh column. Already applied to geometry and glyphs.
+    float scale = 1;
+};
+
+struct ReadingOrder;
+
 struct Scene {
     float width = 0, height = 0;
 	// Sorted unique vertical boundaries produced by completed HTML block/line
@@ -314,6 +370,16 @@ struct Scene {
     std::vector<ElementAnchor> anchors;
     std::vector<LinkRegion> links;
     std::vector<MediaRegion> media_regions;
+    // The finite-page typesetter has already put local notes into the
+    // display list. Keep their semantic anchors and links for navigation.
+    bool footnotes_in_flow = false;
+    // Non-empty command ranges in increasing paint order. The page
+    // background and separators between columns have no text fragment.
+    std::vector<FlowFragment> flow_fragments;
+    std::vector<MathExpression> math;
+    // When requested, this chapter-wide tree is independent of pagination.
+    // A window retains all source nodes and the same tree, with local ink only.
+    std::shared_ptr<const ReadingOrder> reading_order;
 };
 
 // Observable milestones of one authoritative HTML layout. They describe
@@ -348,6 +414,7 @@ using LayoutStageCallback = std::function<void(LayoutStage)>;
 class Platform {
 public:
     virtual ~Platform() = default;
+    virtual bool wants_reading_order() const { return false; }
     // Hosts may interrupt obsolete work (for example when a reader selects a
     // different spine item). The default keeps command-line and test hosts
     // source-compatible; an interruptible host throws from this hook.

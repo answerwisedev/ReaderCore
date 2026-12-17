@@ -8,6 +8,22 @@ ff09151e75079bad74cb4f1dc5411e4cbc39452a9e86834df7c56289833dc53f
 
 The archive above is the upstream baseline. Local integration patches are:
 
+- `element::language` and `document_container::text_language` keep their
+  fallback strings in the implementation files. Mixed C++17/C++20 builds on
+  Apple platforms could merge a dynamically initialized local static with
+  read-only storage from a C++20 translation unit during optimized linking.
+
+- `string_id.h` fixes the enum's underlying type to `int` so
+  dynamically interned HTML and CSS names can exceed the built-in ID range.
+
+- The `document_container::flow_columns` opt-in enables logical Flow column
+  declarations in `style.cpp` and `style.h`. The cascade expands `columns` and
+  the column component of `gap` per longhand, including deferred `var()` values.
+  It retains `column-fill` and the column-specific break values in `types.h`.
+  `css_properties.h` exposes the gap unit for percentage resolution against
+  the final inline extent. The rich HTML path keeps its existing multicolumn,
+  flex and fragmentation behavior.
+
 - `render_table`, `render_item`, `render_block_context` and `render_inline_context`
   expose optional first in-flow line/table-row baselines. Baseline-aligned cells
   share a row baseline; displaced below-baseline content contributes to minimum
@@ -15,6 +31,11 @@ The archive above is the upstream baseline. Local integration patches are:
   actual internal spacing/collapsed overlaps, and nested tables export their
   first row including caption offsets. Content alignment is delta-based and
   reset per pass; backgrounds/borders and normal source anchors remain distinct.
+
+- `render_table` paints section backgrounds beneath rows and cells. The
+  positioning area covers the row group, including the top caption offset.
+  Separated cells clip the paint to their own boxes so that border spacing
+  stays transparent. Replayed table headers use the same display commands.
 
 - `render_table` includes caption min-content in column/grid width constraints
   and memoizes its isolated intrinsic pass for the immutable render tree. Caption
@@ -86,6 +107,10 @@ The archive above is the upstream baseline. Local integration patches are:
   BookCore's context-sensitive unicode-range parser preserves that lexical
   barrier rather than joining `U/**/+69` into a valid range. Other token repr,
   CSS values and author source bytes are unchanged.
+- `stylesheet.h/.cpp` and `html_tag.h/.cpp` index sorted selectors by a
+  required ID, class or tag in the rightmost compound. General candidates
+  and indexed hits merge in cascade order before full matching. Small and
+  dense sheets use the linear path. Each document owns its index.
 - `stylesheet.cpp`: dispatch active `@font-face` rules (including imports/media)
   before computed fonts. BookCore constructs a fresh document for each layout;
   live media-query updates of registered faces are not supported by this hook.
@@ -107,6 +132,8 @@ The archive above is the upstream baseline. Local integration patches are:
   unprefixed cascade slots. Vertical-only EPUB properties remain diagnosed
   until the native vertical layout stage exists.
 - `document_container.h`: optional whole-inline-context Unicode boundary hook.
+- `document.cpp` takes ownership of Gumbo output before invoking the HTML
+  parse milestone so a throwing host callback releases the tree.
 - `el_text.h/.cpp`, `document.cpp`: text styles retain transformed text and font
   metrics without eagerly resolving widths. Formatting contexts request exact
   widths on first use; seeded contextual cluster advances replace pending
@@ -175,6 +202,10 @@ The archive above is the upstream baseline. Local integration patches are:
 - `render_item.cpp`, `render_image.cpp`: unresolved normal-flow percentage height
   behaves as auto, preserving replaced-element aspect ratio instead of using a
   propagated viewport height or producing zero height.
+- `render_fraction.h`, `master_css.h` implement a compact inline MathML
+  fraction with two measured, source-backed rows. The enclosing line aligns
+  the rule to the font's x-height axis and wraps the entire fraction together.
+  See the [supported subset](../../conformance/publication/README.md#inline-fractions).
 - `render_image.cpp/.h`: apply author min/max dimensions on both axes using the
   CSS 2.2 replaced-element constraint table, including conflicting constraints,
   definite zero, border-box dimensions and unresolved percentage height limits.
@@ -302,29 +333,38 @@ is our static-library adapter. Its zlib-style license and the Unicode data
 license are packaged in `bookcore-licenses/libunibreak.txt` and `unicode.txt`.
 Upstream test files retain their original Unicode copyright notices.
 
-BookCore uses UAX #14 line opportunities intersected with UAX #29 grapheme
-boundaries. The library/data version is Unicode 17.0. Default per-document
-language is currently zh, overridden by the original root lang/xml:lang.
-The vendored source has one BookCore-only ABI-neutral wrapper,
-`ub_get_char_lb_class_lang`, which exposes the already-computed raw UAX #14
-class to the CSS Text tailoring layer; the Unicode tables and algorithms remain
-unchanged. `line-break: auto/loose/normal/strict/anywhere` is then resolved in
-BookCore without Android APIs. This does not yet implement per-span language
-changes, Thai dictionary breaking or cross-style text shaping.
+BookCore intersects UAX #14 line opportunities with UAX #29 grapheme
+boundaries using Unicode 17.0 data. The vendored source has one BookCore-only
+ABI-neutral wrapper, `ub_get_char_lb_class_lang`, which exposes the raw UAX #14
+class to the CSS Text tailoring layer. The Unicode tables and algorithms remain
+unchanged. The rich HTML path resolves `line-break: auto/loose/normal/strict/anywhere`
+without Android APIs. Thai dictionary segmentation remains unsupported.
 
-## English hyphenation data
+For shaping and hyphenation, both rich HTML and Flow inherit the nearest
+`lang` or `xml:lang` declaration, including on inline elements. On a single
+element `lang` takes precedence. A root without either attribute uses the
+language supplied by the caller, typically from the EPUB package. Missing
+metadata and explicitly empty or rejected tags resolve to `und`. BookCore trims
+ASCII whitespace, lowercases ASCII letters and converts underscores to hyphens.
 
-American English automatic hyphenation uses the unmodified `hyph-utf8`
-`hyph-en-us.pat.txt` and `hyph-en-us.hyp.txt` files from the CTAN 2026-02-21
-release. BookCore parses them into a process-wide immutable Liang-pattern trie;
-there is no Android text API or runtime filesystem dependency. The source files,
-license notice and SHA-256 values live under `data/hyphenation/en-us/`, and the
-notice is packaged as `bookcore-licenses/hyph-en-us.txt`.
+## Hyphenation data
 
-Only documents whose root language is `en` or an `en-*` variant use this first
-dictionary. Explicit U+00AD opportunities remain available under the CSS default
-`hyphens:manual`; `hyphens:none` suppresses them. More language dictionaries and
-per-element language switching remain profile gaps.
+CMake embeds the UTF-8 patterns and exceptions from CTAN `hyph-utf8`
+(2026-02-21). Each language's immutable Liang trie is built on first use.
+The [data inventory](../data/hyphenation/README.md) lists the upstream
+revision, checksums, minimum lengths and individual license notices. Native
+packages include the notices in `licenses/book-core/data/hyphenation/<tag>/LICENSE.txt`.
+
+CSS `hyphens: auto` selects patterns by primary language. All English tags use
+US English, all German tags use the 1996 spelling reform, and Brazilian and
+European Portuguese share a table. French, Spanish and Italian each have one
+table. Unknown and unsupported languages have no automatic hyphenation.
+
+Automatic matching skips all-uppercase words, unsupported character combinations,
+words over 256 graphemes and words containing an explicit soft hyphen (U+00AD).
+The default `hyphens: manual` honors soft hyphens. `hyphens: none` suppresses
+both manual and automatic hyphenation. Chosen breaks preserve the original
+UTF-8 source ranges for selection and annotation.
 
 ## Shared text shaping dependencies
 
@@ -444,14 +484,20 @@ the upstream direct-filesystem image fallback is never used by BookCore. Visible
 SVG text resolves the document's exact `@font-face` resources (raw SFNT/TTC,
 decoded WOFF/WOFF2, or de-obfuscated bytes) and host system faces without enabling
 upstream global system-font scanning. Loaded SVG faces and failed lookups are
-memoized only for that LunaSVG document. `plutovg/source/plutovg-blend.c` uses bilinear
+memoized only for that LunaSVG document. In `source/svggeometryelement.cpp`,
+line bounds use the minimum endpoint and absolute extent on each axis.
+This keeps reversed lines valid in opacity groups, patterns and fragment
+queries while preserving the direction of the path for dashes and markers.
+`plutovg/source/plutovg-blend.c` uses bilinear
 premultiplied-alpha sampling for transformed plain images, replacing nearest
 neighbor; untransformed fast paths and tiled textures are unchanged. The cover
-comparison exposed the jagged image text that motivated this patch. Other
-vendored LunaSVG/PlutoVG files are unmodified.
+comparison exposed the jagged image text that motivated this patch. The same
+file uses the last color at coincident gradient stops to start the following
+interval, preserving hard edges in linear and radial gradients. Other vendored
+LunaSVG/PlutoVG files are unmodified.
 
-`book/core/svg.h` exposes only host-neutral dimensions and premultiplied ARGB
-rasters. Android resolves/samples raster dependencies within the book directory;
+`book/core/svg.h` exposes host-neutral dimensions, fragment bounds and
+premultiplied ARGB rasters. Android resolves/samples raster dependencies within the book directory;
 the C++ backend parses and renders paths, transforms, gradients, clips, masks and
 viewBox/preserveAspectRatio. No AndroidSVG, browser, script execution or source
 file conversion is involved. Document probes do not decode nested images.

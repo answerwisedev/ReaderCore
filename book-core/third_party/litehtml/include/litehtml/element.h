@@ -27,6 +27,8 @@ namespace litehtml
 		typedef std::weak_ptr<element>			weak_ptr;
 	protected:
 		std::weak_ptr<element>					m_parent;
+		// Shared by every descendant up to the next explicit lang/xml:lang.
+		std::shared_ptr<const string>			m_language;
 		std::weak_ptr<document>					m_doc;
 		elements_list							m_children;
 		css_properties							m_css;
@@ -60,6 +62,7 @@ namespace litehtml
 
 		bool						is_root() const;
 		element::ptr				parent() const;
+		const string& language() const;
 		void						parent(const element::ptr& par);
 		// returns true for elements inside a table (but outside cells) that don't participate in table rendering
 		bool						is_table_skip() const;
@@ -184,6 +187,7 @@ namespace litehtml
 	inline void litehtml::element::parent(const element::ptr& par)
 	{
 		m_parent = par;
+		if (par && !m_language) m_language = par->m_language;
 	}
 
 	inline bool litehtml::element::is_positioned()	const

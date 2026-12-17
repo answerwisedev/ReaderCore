@@ -1035,6 +1035,59 @@ void litehtml::render_item_table::draw_children(uint_ptr hdc, pixel_t x, pixel_t
         caption->draw_children(hdc, pos.x, pos.y, clip, flag, zindex);
         if (flag == draw_outlines) caption->draw_outline(hdc, pos.x, pos.y, clip);
     }
+    // The grid draws rows directly, bypassing the normal render-tree walk
+    // through thead/tbody/tfoot. Paint the group below its rows, with a single
+    // positioning area even when a background crosses multiple rows.
+    if (flag == draw_block && m_grid->cols_count() > 0)
+    {
+        for (int first = 0, end; first < m_grid->rows_count(); first = end)
+        {
+            const auto group = m_grid->row(first).el_row->src_el()->parent();
+            end = first + 1;
+            while (end < m_grid->rows_count() &&
+                   m_grid->row(end).el_row->src_el()->parent() == group) ++end;
+            if (!group) continue;
+            const auto display = group->css().get_display();
+            if (display != display_table_header_group && display != display_table_row_group &&
+                display != display_table_footer_group) continue;
+            const auto* bg = group->get_background(true);
+            const auto item = m_grid->row(first).el_row->parent();
+            if (!bg || !item || group->css().get_visibility() != visibility_visible) continue;
+            const pixel_t left = m_grid->column(0).left;
+            const pixel_t top = m_grid->row(first).top;
+            const position bounds(pos.x + left, pos.y + m_grid->top_captions_height() + top,
+                m_grid->column(m_grid->cols_count() - 1).right - left,
+                m_grid->row(end - 1).bottom - top);
+            if (!bounds.does_intersect(clip)) continue;
+            auto* container = group->get_document()->container();
+            for (int i = bg->get_layers_number() - 1; i >= 0; --i)
+            {
+                background_layer layer;
+                if (!bg->get_layer(i, bounds, group.get(), item, layer)) continue;
+                if (src_el()->css().get_border_collapse() == border_collapse_collapse ||
+                    (m_border_spacing_x == 0 && m_border_spacing_y == 0))
+                {
+                    bg->draw_layer(hdc, i, layer, container);
+                    continue;
+                }
+                // Only the table's own background is visible in border spacing.
+                for (int row = first; row < end; ++row)
+                    for (int col = 0; col < m_grid->cols_count(); ++col)
+                    {
+                        const auto& cell = m_grid->cell(col, row)->el;
+                        if (!cell) continue;
+                        auto box = cell->get_draw_content_box();
+                        box += cell->get_paddings();
+                        box += cell->get_borders();
+                        box.x += pos.x;
+                        box.y += pos.y;
+                        if (!box.does_intersect(clip)) continue;
+                        layer.clip_box = box;
+                        bg->draw_layer(hdc, i, layer, container);
+                    }
+            }
+        }
+    }
     for (int row = 0; row < m_grid->rows_count(); row++)
     {
         if (flag == draw_block)

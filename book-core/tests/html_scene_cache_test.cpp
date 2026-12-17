@@ -4,6 +4,9 @@
 
 #include "book/core/html_scene_cache.h"
 #include "book/core/html_interaction.h"
+#include "book/core/html_reading.h"
+#include "book/core/svg.h"
+#include "../src/html_fixed_input.h"
 #include "../src/html_text.h"
 
 #include <algorithm>
@@ -26,7 +29,441 @@ bool rejects(Function&& function) {
     return false;
 }
 
-class ReplayPlatform final : public bookcore::html::Platform {
+// Exercise decoder validation independently of the outer checksum.
+void resign(std::vector<std::uint8_t>& bytes) {
+    std::uint64_t digest = 14695981039346656037ULL;
+    for (std::size_t i = 24; i < bytes.size(); ++i) {
+        digest ^= bytes[i];
+        digest *= 1099511628211ULL;
+    }
+    for (unsigned i = 0; i < 8; ++i)
+        bytes[16 + i] = static_cast<std::uint8_t>(digest >> (i * 8));
+}
+
+void svg_viewport() {
+    using namespace bookcore::html;
+    namespace svg = bookcore::svg;
+    Scene scene;
+    scene.width = 80;
+    scene.height = 40;
+    scene.fragmentation_breaks = {{0, FragmentationRule::Allow}, {40, FragmentationRule::Allow}};
+    // No viewBox. Absolute lengths and percentages both refer to the
+    // replaced-element box, regardless of the original or output size.
+    scene.svgs.push_back({"inline-svg:0", R"(<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+        <rect x="10" y="6" width="20" height="12" fill="#ff0000"/>
+        <rect x="50%" y="50%" width="40%" height="40%" fill="#0000ff"/>
+        </svg>)", "EPUB/p.xhtml"});
+    auto& image = scene.commands.emplace_back();
+    image.kind = CommandKind::Svg;
+    image.box = {0, 0, scene.width, scene.height};
+    image.text = scene.svgs.front().key;
+    const auto cached = deserialize_scene(serialize_scene(scene));
+    const auto& source = cached.svgs.at(0).source;
+    const auto& box = cached.commands.at(0).box;
+    const svg::Size viewport{box.width, box.height};
+    for (const int width : {40, 80, 160}) {
+        const int height = width / 2;
+        const auto raster = svg::render(source, width, height, {}, {}, viewport);
+        assert(raster.width == width && raster.height == height);
+        const auto sample = [&](int x, int y) {
+            return raster.pixels.at((y * height / 40) * width + (x * width / 80));
+        };
+        assert(sample(20, 10) == 0xffff0000);
+        assert(sample(34, 10) == 0);
+        assert(sample(50, 30) == 0xff0000ff);
+        assert(sample(76, 30) == 0);
+        if (width == 80) assert(raster.pixels == svg::render(source, width, height, {}).pixels);
+    }
+    assert(rejects([&] { svg::render(source, 80, 40, {}, {}, {0, 40}); }));
+    assert(rejects([&] { svg::render(source, 80, 40, {}, {}, {80, std::numeric_limits<float>::infinity()}); }));
+}
+
+void svg_line_bounds() {
+    namespace svg = bookcore::svg;
+    const std::string source = R"(<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">
+        <g stroke="black" stroke-width="2">
+          <line id="a" x1="10" y1="15" x2="70" y2="45"/>
+          <line id="b" x1="70" y1="15" x2="10" y2="45"/>
+          <line id="c" x1="10" y1="45" x2="70" y2="15"/>
+          <line id="d" x1="70" y1="45" x2="10" y2="15"/>
+          <line id="h" x1="70" y1="15" x2="10" y2="15"/>
+          <line id="v" x1="10" y1="45" x2="10" y2="15"/>
+        </g></svg>)";
+    constexpr std::string_view ids[] = {"a", "b", "c", "d", "h", "v"};
+    const auto boxes = svg::element_bounds(source, {80, 60}, ids);
+    assert(boxes.size() == 6);
+    const auto& first = boxes[0];
+    assert(first.x <= 10 && first.y <= 15 && first.width >= 60 && first.height >= 30);
+    for (int i = 1; i < 4; ++i) {
+        const auto& b = boxes[i];
+        assert(b.x == first.x && b.y == first.y && b.width == first.width && b.height == first.height);
+    }
+    assert(boxes[4].width >= 60 && boxes[4].height > 0);
+    assert(boxes[5].height >= 30 && boxes[5].width > 0);
+    // A reversed line with group compositing inside a paint server also
+    // requests its paint bounds, even without any fragment lookup.
+    const std::string pattern = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">
+        <defs><pattern id="p" viewBox="0 0 10 10" width="25%" height="25%">
+          <line x1="10" y1="0" x2="0" y2="10" stroke="black" opacity=".5"/>
+        </pattern></defs><rect width="80" height="60" fill="url(#p)"/></svg>)svg";
+    const auto raster = svg::render(pattern, 80, 60, {});
+    assert(std::any_of(raster.pixels.begin(), raster.pixels.end(), [](auto p) { return p != 0; }));
+}
+
+void flow_fragments() {
+    using namespace bookcore::html;
+    Scene scene;
+    scene.width = 200;
+    scene.height = 300;
+    scene.fragmentation_breaks = {{0, FragmentationRule::Allow}, {100, FragmentationRule::Force},
+                                  {200, FragmentationRule::Force}, {300, FragmentationRule::Allow}};
+    const auto paint = [&](float x, float y, float w = 8, float h = 8) {
+        auto& cmd = scene.commands.emplace_back();
+        cmd.kind = CommandKind::Fill;
+        cmd.box = {x, y, w, h};
+        cmd.color = 0xff000000;
+    };
+    paint(0, 0, 200, 100); // page background, outside the ranges
+    paint(5, 10); paint(5, 75);
+    paint(99, 0, 2, 100); // separator
+    paint(105, 10); paint(105, 79);
+    paint(108, 130); paint(8, 135);
+    paint(5, 220); paint(20, 260); paint(75, 275);
+    scene.flow_fragments = {
+        {0, 0, 1, 3, {0, 0, 95, 100}, 90},
+        {0, 1, 4, 6, {105, 0, 95, 100}, 90},
+        {1, 0, 6, 7, {105, 100, 95, 100}, 42},
+        {1, 1, 7, 8, {0, 100, 95, 100}, 44},
+        {2, 0, 8, 9, {0, 200, 200, 50}, 15, true},
+        {2, 1, 9, 11, {0, 250, 200, 50}, 87, true},
+    };
+    const auto bytes = serialize_scene(scene);
+    const auto cached = deserialize_scene(bytes);
+    assert(serialize_scene(cached) == bytes);
+    const SceneWindowIndex windows(cached);
+    const auto upper = windows.project(0, 25);
+    assert(upper.commands.size() == 4 && upper.flow_fragments.size() == 2);
+    assert(upper.flow_fragments[0].command_begin == 1 && upper.flow_fragments[0].command_end == 2);
+    assert(upper.flow_fragments[1].command_begin == 3 && upper.flow_fragments[1].command_end == 4);
+    assert(windows.project(35, 65).flow_fragments.empty());
+    const auto lower = project_scene_window(cached, 250, 300);
+    assert(lower.commands.size() == 2 && lower.flow_fragments.size() == 1);
+    const auto& part = lower.flow_fragments.front();
+    assert(part.page == 2 && part.column == 1 && part.vertical && part.used == 87);
+    assert(part.bounds == scene.flow_fragments.back().bounds);
+    assert(part.command_begin == 0 && part.command_end == 2);
+    const auto partial = project_scene_window(lower, 273, 290);
+    assert(partial.flow_fragments.size() == 1 && partial.flow_fragments[0].command_end == 1);
+    assert(serialize_scene(deserialize_scene(serialize_scene(partial))) == serialize_scene(partial));
+    assert(serialize_scene(cached) == bytes);
+
+    const auto invalid = [&](auto mutate) {
+        auto bad = scene;
+        mutate(bad.flow_fragments);
+        assert(rejects([&] { (void)serialize_scene(bad); }));
+        assert(rejects([&] { (void)project_scene_window(bad, 0, 50); }));
+    };
+    invalid([](auto& f) { f[0].command_end = f[0].command_begin; });
+    invalid([](auto& f) { f[1].command_begin = f[0].command_end - 1; });
+    invalid([](auto& f) { f.back().command_end = 12; });
+    invalid([](auto& f) { f[1].column = 0; });
+    invalid([](auto& f) { f[1].column = 64; });
+    invalid([](auto& f) { f.back().page = UINT32_MAX; });
+    invalid([](auto& f) { f[2].page = 0; });
+    invalid([](auto& f) { f[1].bounds.x = 94; });
+    invalid([](auto& f) { f[3].bounds.x = 12; });
+    invalid([](auto& f) { f[5].bounds.y = 249; });
+    invalid([](auto& f) { f[5].vertical = false; });
+    invalid([](auto& f) { f[0].bounds.width = 0; });
+    invalid([](auto& f) { f[0].bounds.height = 101; });
+    invalid([](auto& f) { f[2].bounds.y = 99; });
+    invalid([](auto& f) { f[0].bounds.x = -1; });
+    invalid([](auto& f) { f[1].bounds.width = 96; });
+    invalid([](auto& f) { f[0].used = -1; });
+    invalid([](auto& f) { f[0].used = 101; });
+    invalid([](auto& f) { f[5].used = 201; });
+    invalid([](auto& f) { f[0].used = std::numeric_limits<float>::infinity(); });
+    invalid([](auto& f) { f[1].bounds.y = std::numeric_limits<float>::quiet_NaN(); });
+
+    auto rounded = scene;
+    rounded.flow_fragments[0].used = std::nextafter(100.f, 101.f);
+    rounded.flow_fragments[4].bounds.height = std::nextafter(50.f, 51.f);
+    rounded.flow_fragments.back().used = std::nextafter(200.f, 201.f);
+    rounded.flow_fragments.back().column = 63;
+    (void)deserialize_scene(serialize_scene(rounded));
+
+    // Version 33 appends a count and 37 bytes per track. Damage the last
+    // track's index, command range and orientation in separate payloads.
+    for (const auto [offset, value] : {std::pair{4, 64}, {8, 8}, {12, 12}, {36, 2}}) {
+        auto bad = bytes;
+        bad[bad.size() - 37 + offset] = static_cast<std::uint8_t>(value);
+        resign(bad);
+        assert(rejects([&] { (void)deserialize_scene(bad); }));
+    }
+}
+
+void math_expressions() {
+    using namespace bookcore::html;
+    using Role = MathRole;
+    Scene scene;
+    scene.width = 200;
+    scene.height = 300;
+    scene.fragmentation_breaks = {{0, FragmentationRule::Allow}, {100, FragmentationRule::Force},
+                                  {200, FragmentationRule::Force}, {300, FragmentationRule::Allow}};
+    scene.fonts.push_back({1, {"serif"}, 16});
+    const auto paint = [&](CommandKind kind, Box box, std::string text = "", std::uint32_t node = 0) {
+        auto& command = scene.commands.emplace_back();
+        command.kind = kind;
+        command.box = box;
+        if (kind == CommandKind::Text) {
+            command.font = 1;
+            command.text = text;
+            command.text_baseline = box.y + box.height;
+        }
+        if (node) {
+            scene.text_nodes.push_back({node, text});
+            command.text_node = node;
+            command.source_end = static_cast<std::uint32_t>(text.size());
+        }
+    };
+    paint(CommandKind::Fill, {0, 5, 80, 1});
+    paint(CommandKind::Clip, {0, 10, 90, 80});
+    paint(CommandKind::Fill, {10, 50, 20, 1});
+    paint(CommandKind::Text, {12, 30, 8, 10}, "π", 1);
+    paint(CommandKind::Text, {12, 60, 8, 10}, "4", 2);
+    paint(CommandKind::Restore, {});
+    paint(CommandKind::Text, {20, 110, 10, 32}, "√");
+    paint(CommandKind::Fill, {30, 110, 12, 1});
+    paint(CommandKind::Text, {30, 120, 9, 16}, "8", 4);
+    paint(CommandKind::Text, {15, 104, 5, 6}, "3", 5);
+    paint(CommandKind::Text, {10, 240, 9, 16}, "x", 7);
+    scene.flow_fragments = {{0, 0, 1, 6, {0, 0, 200, 100}, 80},
+                            {1, 0, 6, 10, {0, 100, 200, 100}, 42},
+                            {2, 0, 10, 11, {0, 200, 200, 100}, 56}};
+    scene.math = {
+        {"one quarter of pi", true, true, {
+            {Role::Formula, 0, 2, 5, {10, 30, 20, 40}, 53, "eq"},
+            {Role::Fraction, 1, 2, 5, {10, 30, 20, 40}, 53, "frac"},
+            {Role::Identifier, 2, 3, 4, {12, 30, 8, 10}, 40, "num"},
+            {Role::Number, 2, 4, 5, {12, 60, 8, 10}, 70, "den"}}},
+        {"cube root", false, true, {
+            {Role::Formula, 0, 6, 10, {15, 104, 27, 38}, 136, "root"},
+            {Role::Root, 1, 6, 10, {15, 104, 27, 38}, 136, ""},
+            {Role::Number, 2, 8, 9, {30, 120, 9, 16}, 136, ""},
+            {Role::Number, 2, 9, 10, {15, 104, 5, 6}, 110, ""}}},
+        {"matrix", false, false, {
+            {Role::Formula, 0, 10, 11, {10, 240, 9, 16}, 256, ""},
+            {Role::Matrix, 1, 10, 11, {10, 240, 9, 16}, 256, ""},
+            {Role::MatrixRow, 2, 10, 11, {10, 240, 9, 16}, 256, ""},
+            {Role::MatrixCell, 3, 10, 11, {10, 240, 9, 16}, 256, ""},
+            {Role::Identifier, 4, 10, 11, {10, 240, 9, 16}, 256, ""}}},
+    };
+    scene.math[1].scale = .625f;
+    const auto bytes = serialize_scene(scene);
+    const auto cached = deserialize_scene(bytes);
+    assert(serialize_scene(cached) == bytes);
+    const SceneWindowIndex index(cached);
+    assert(index.candidate_command_count(50, 51) == 3);
+    const auto rule = index.project(50, 51);
+    assert(rule.commands.size() == 5 && rule.math.size() == 1 && rule.text_nodes.size() == 2);
+    assert(rule.commands.front().kind == CommandKind::Clip && rule.commands.back().kind == CommandKind::Restore);
+    assert(rule.math[0].display && rule.math[0].math_font && rule.math[0].alt_text == "one quarter of pi");
+    assert(rule.math[0].nodes[0].command_begin == 1 && rule.math[0].nodes[0].command_end == 4);
+    assert(rule.math[0].nodes[3].command_begin == 3 && rule.math[0].nodes[3].id == "den");
+    assert(rule.flow_fragments[0].command_begin == 0 && rule.flow_fragments[0].command_end == 5);
+    assert(serialize_scene(project_scene_window(rule, 30, 31)) == serialize_scene(rule));
+    const auto root = index.project(105, 106);
+    assert(root.math.size() == 1 && root.math[0].scale == .625f &&
+           root.commands.size() == 4 && root.commands[0].text == "√");
+    assert(root.math[0].nodes[2].command_begin == 2 && root.math[0].nodes[3].command_begin == 3);
+    assert(root.flow_fragments[0].page == 1 && root.flow_fragments[0].command_end == 4);
+    const auto both = index.project(69, 106);
+    assert(both.math.size() == 2 && both.math[1].nodes[0].command_begin == 5);
+    assert(serialize_scene(deserialize_scene(serialize_scene(both))) == serialize_scene(both));
+    assert(index.project(150, 225).math.empty() && serialize_scene(cached) == bytes);
+
+    const auto invalid = [&](auto mutate) {
+        auto bad = scene;
+        mutate(bad);
+        assert(rejects([&] { (void)serialize_scene(bad); }));
+        assert(rejects([&] { (void)project_scene_window(bad, 0, 50); }));
+    };
+    invalid([](auto& s) { s.math[0].nodes.clear(); });
+    for (float scale : {0.f, -1.f, std::nextafter(1.f, 2.f), std::numeric_limits<float>::quiet_NaN()})
+        invalid([&](auto& s) { s.math[0].scale = scale; });
+    invalid([](auto& s) { s.math[0].nodes[1].role = Role::SubSup; });
+    invalid([](auto& s) { s.math[0].nodes[3].parent = 3; });
+    invalid([](auto& s) { s.math[0].nodes[2].command_end = 5; });
+    invalid([](auto& s) { s.math[0].nodes[2].bounds.x = 90; });
+    invalid([](auto& s) { s.math[0].nodes[3].baseline = 80; });
+    invalid([](auto& s) { s.math[1].nodes[0].command_begin = 4; });
+    invalid([](auto& s) { s.math[1].nodes[2].command_begin = 9; });
+    invalid([](auto& s) { s.math[1].nodes[3].command_end = 12; });
+    invalid([](auto& s) { s.math[2].nodes[3].role = Role::Row; });
+    invalid([](auto& s) { s.math[2].nodes.back().role = static_cast<Role>(255); });
+    invalid([](auto& s) { s.commands[3].source_end = 1; });
+    invalid([](auto& s) { s.commands[3].text_node = 0; });
+    invalid([](auto& s) { s.commands[3].kind = CommandKind::Fill; });
+    invalid([](auto& s) { s.commands[6].text = "x"; });
+    invalid([](auto& s) { s.commands[7].kind = CommandKind::Text; });
+    invalid([](auto& s) { s.flow_fragments[0].command_end = 4; });
+    invalid([](auto& s) { s.math[0].alt_text.resize(65537); });
+    invalid([](auto& s) { s.math[0].nodes.resize(4097); });
+    invalid([](auto& s) {
+        auto& tree = s.math[2].nodes;
+        tree.resize(1);
+        for (unsigned i = 1; i <= 64; ++i)
+            tree.push_back({i == 64 ? Role::Identifier : Role::Row, i, 10, 11, {10, 240, 9, 16}, 256, ""});
+    });
+    auto rounded = scene;
+    rounded.math[0].nodes[3].baseline = std::nextafter(70.f, 71.f);
+    (void)deserialize_scene(serialize_scene(rounded));
+    auto plain = scene;
+    plain.math.clear();
+    const auto before = serialize_scene(plain);
+    assert(std::equal(before.begin() + 24, before.end(), bytes.begin() + 24));
+    auto bad_scale = bytes;
+    const auto first_scale = before.size() + 4 + 4 + scene.math[0].alt_text.size() + 2;
+    std::fill_n(bad_scale.begin() + first_scale, 4, 0);
+    resign(bad_scale);
+    assert(rejects([&] { (void)deserialize_scene(bad_scale); }));
+    // Independently resign malformed payloads to reach the tree decoder.
+    // Each box with an empty id occupies 37 bytes in the extension.
+    for (const auto [offset, value] : {std::pair{0, 255}, {1, 3}, {5, 11}, {9, 12}, {33, 1}}) {
+        auto bad = bytes;
+        bad[bad.size() - 37 + offset] = static_cast<std::uint8_t>(value);
+        resign(bad);
+        assert(rejects([&] { (void)deserialize_scene(bad); }));
+    }
+    auto bad_count = bytes;
+    bad_count[before.size()] = 0;
+    resign(bad_count);
+    assert(rejects([&] { (void)deserialize_scene(bad_count); }));
+
+    // With both suffixes the reading order follows the last math box.
+    // A window without a formula still has chapter-level math alternatives.
+    auto order = std::make_shared<ReadingOrder>();
+    order->nodes = {{ReadingRole::Document, 0, 0, "", "", "", ""},
+                    {ReadingRole::Math, 1, 0, "eq", "", "one quarter of pi", ""}};
+    scene.reading_order = order;
+    const auto extended = serialize_scene(scene);
+    assert(std::equal(bytes.begin() + 24, bytes.end(), extended.begin() + 24));
+    const auto rich = deserialize_scene(extended);
+    assert(rich.math.size() == 3 && rich.reading_order && *rich.reading_order == *order);
+    const auto empty = project_scene_window(rich, 150, 225);
+    assert(empty.math.empty() && empty.commands.empty() && empty.reading_order == rich.reading_order);
+    assert(serialize_scene(rich) == extended);
+    const auto copy = deserialize_scene(serialize_scene(empty));
+    assert(copy.reading_order && *copy.reading_order == *order);
+    assert(copy.text_nodes.size() == scene.text_nodes.size());
+}
+
+void reading_order_cache() {
+    using namespace bookcore::html;
+    using Role = ReadingRole;
+    Scene scene;
+    scene.width = 120;
+    scene.height = 200;
+    scene.fragmentation_breaks = {{0, FragmentationRule::Allow}, {200, FragmentationRule::Allow}};
+    scene.fonts.push_back({1, {"serif"}, 16});
+    scene.text_nodes = {{3, "π", 10, 12}, {7, "\n", 19, 20}, {9, "Return", 54, 60}};
+    for (const auto i : {0, 2}) {
+        auto& cmd = scene.commands.emplace_back();
+        cmd.kind = CommandKind::Text;
+        cmd.box = {4, i ? 148.f : 18.f, 64, 20};
+        cmd.text = scene.text_nodes[i].text;
+        cmd.font = 1;
+        cmd.text_node = scene.text_nodes[i].id;
+        cmd.source_end = static_cast<std::uint32_t>(cmd.text.size());
+        cmd.text_baseline = cmd.box.y + 16;
+    }
+    const auto bare = serialize_scene(scene);
+    scene.reading_order = std::make_shared<ReadingOrder>();
+    assert(serialize_scene(scene) == bare && !deserialize_scene(bare).reading_order);
+    assert(project_scene_window(scene, 12, 35).text_nodes.size() == 1);
+    ReadingOrder order;
+    order.nodes = {{Role::Document, 0, 0, "doc", "en", "Atlas", ""},
+                   {Role::Heading, 1, 2, "first", "el", "", ""},
+                   {Role::Text, 2, 0, "", "", "", "", {{3, 0}, {3, 2}}},
+                   {Role::Link, 1, 0, "back", "en", "", "#first"},
+                   {Role::Text, 4, 0, "", "", "", "", {{9, 0}, {9, 6}}}};
+    scene.reading_order = std::make_shared<ReadingOrder>(order);
+    const auto bytes = serialize_scene(scene);
+    assert(std::equal(bare.begin() + 24, bare.end(), bytes.begin() + 24));
+    const auto cached = deserialize_scene(bytes);
+    assert(cached.reading_order && *cached.reading_order == order && serialize_scene(cached) == bytes);
+    const SceneWindowIndex index(cached);
+    const auto first = index.project(12, 35);
+    const auto last = index.project(150, 160);
+    const auto blank = project_scene_window(first, 50, 60);
+    assert(first.commands.size() == 1 && first.commands.front().text == "π");
+    assert(last.commands.size() == 1 && last.commands.front().text == "Return");
+    assert(blank.commands.empty());
+    for (const auto* window : {&first, &last, &blank}) {
+        assert(window->reading_order == cached.reading_order);
+        const auto replay = deserialize_scene(serialize_scene(*window));
+        assert(replay.reading_order && *replay.reading_order == order);
+        const ReadingIndex reading(replay);
+        assert(reading.ranges(2) == std::vector<TextRange>{order.nodes[2].source});
+        assert(reading.ranges(4) == std::vector<TextRange>{order.nodes[4].source});
+        // The link starts outside the heading and needs a block separator.
+        assert((reading.sequence() == std::vector<ReadingStep>{{3, "π", ""}, {5, "Return", "\n"}}));
+        assert(reading.highlights(2).empty() == (window != &first));
+        assert(reading.highlights(4).empty() == (window != &last));
+        assert(replay.text_nodes.size() == scene.text_nodes.size());
+        for (std::size_t i = 0; i < scene.text_nodes.size(); ++i) {
+            const auto& a = scene.text_nodes[i];
+            const auto& b = replay.text_nodes[i];
+            assert(a.id == b.id && a.text == b.text);
+            assert(a.html_source_begin == b.html_source_begin && a.html_source_end == b.html_source_end);
+        }
+    }
+
+    const auto invalid = [&](auto change) {
+        auto copy = scene;
+        auto bad = std::make_shared<ReadingOrder>(order);
+        change(bad->nodes);
+        copy.reading_order = bad;
+        assert(rejects([&] { (void)serialize_scene(copy); }));
+        assert(rejects([&] { (void)project_scene_window(copy, 12, 35); }));
+    };
+    invalid([](auto& n) { n[2].source.end.offset = 1; });  // inside a UTF-8 scalar
+    invalid([](auto& n) { n[3].parent = 4; });
+    invalid([](auto& n) { n[4].source.start.node = 8; });
+    invalid([](auto& n) { n[0].source = n[2].source; });
+    invalid([](auto& n) { n[0].language.resize(max_reading_language + 1, 'x'); });
+    invalid([](auto& n) { n[3].href.resize(max_reading_field + 1, 'x'); });
+
+    // The tree-only trailer starts with a zero math count and a nonzero
+    // node count. Re-sign each malformed input to exercise the inner decoder.
+    const auto damage = [&](auto change) {
+        auto bad = bytes;
+        change(bad);
+        const auto size = static_cast<std::uint32_t>(bad.size() - 24);
+        for (unsigned i = 0; i < 4; ++i)
+            bad[12 + i] = static_cast<std::uint8_t>(size >> (i * 8));
+        resign(bad);
+        assert(rejects([&] { (void)deserialize_scene(bad); }));
+    };
+    const auto start = bare.size();
+    const auto root = start + 8;
+    assert(bytes[start] == 0 && bytes[start + 4] == order.nodes.size());
+    damage([&](auto& b) { b.resize(start + 4); });  // standalone zero math count
+    damage([&](auto& b) { b[start + 4] = 0; });
+    damage([&](auto& b) { b[start + 6] = 8; });     // node count over budget
+    damage([&](auto& b) { b[start + 5] = 1; });     // cannot fit the declared nodes
+    damage([&](auto& b) { b[root] = 255; });
+    damage([&](auto& b) { b[root + 1] = 1; });      // root points to itself
+    damage([&](auto& b) { b[root + 5] = 1; });      // only headings have levels
+    damage([&](auto& b) { b[root + 11] = 1; });     // id length 65539
+    damage([&](auto& b) { b[root + 16] = 129; });   // language bytes
+    damage([](auto& b) { b[b.size() - 8] = 10; });  // unresolved text source
+    damage([](auto& b) { b[b.size() - 4] = 7; });   // byte beyond end
+    damage([](auto& b) { b.pop_back(); });
+    damage([](auto& b) { b.push_back(0); });
+}
+
+class ReplayPlatform : public bookcore::html::Platform {
 public:
     std::uint32_t next_id = 100;
     std::vector<bookcore::html::FontFace> faces;
@@ -69,10 +506,169 @@ public:
     std::string read_css(const std::string&) override { return {}; }
     bookcore::html::Box image_size(const std::string&) override { return {}; }
 };
+
+// One cell per scalar, with a deliberately indivisible ffi for whole-word
+// advances. This detects incorrect slicing of a ligature at a possible break.
+class LanguagePlatform final : public ReplayPlatform {
+public:
+    using Observation = std::pair<std::string, std::string>;
+    std::vector<Observation> measured, shaped;
+    float measure(const std::string& text, std::uint32_t) override {
+        measured.emplace_back(text, languages.back());
+        return glyphs(text).x_advance;
+    }
+    std::vector<float> measure_advances(const std::string& text,
+        const std::vector<std::string>& clusters, std::uint32_t font) override {
+        if (text == "office" && clusters == std::vector<std::string>{"of", "fice"}) return {32, 16};
+        return Platform::measure_advances(text, clusters, font);
+    }
+    std::shared_ptr<const bookcore::html::ShapedText> shape(
+        const std::string& text, std::uint32_t, const std::string& language) override {
+        assert(!languages.empty() && languages.back() == language);
+        shaped.emplace_back(text, language);
+        return std::make_shared<bookcore::html::ShapedText>(glyphs(text));
+    }
+private:
+    static bookcore::html::ShapedText glyphs(const std::string& text) {
+        bookcore::html::ShapedText result;
+        result.font_size = 19;
+        bookcore::html::PositionedGlyphRun run;
+        run.font.source = "test";
+        run.source_end = static_cast<std::uint32_t>(text.size());
+        for (std::uint32_t start = 0, end = 0; start < text.size(); start = end) {
+            ++end;
+            while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) ++end;
+            const float advance = text.compare(start, end - start, "\xc2\xad") == 0 ? 0.f : 8.f;
+            run.glyphs.push_back({1, start, end, result.x_advance, 0, advance, 0});
+            result.x_advance += advance;
+        }
+        result.runs.push_back(std::move(run));
+        return result;
+    }
+};
 }
 
 int main(int argc, char** argv) {
     using namespace bookcore::html;
+    svg_viewport();
+    svg_line_bounds();
+    flow_fragments();
+    math_expressions();
+    reading_order_cache();
+
+    {
+        // Metadata and raw CSS/JS keep their node numbers but cannot produce
+        // invisible search hits or slip into a quote spanning two elements.
+        ReplayPlatform platform;
+        const auto text = "<html><head><title>SecretTitle</title><style>body{color:red}</style></head>"
+                          "<body>North<script>SecretScript</script><style>p{color:blue}</style>Bay</body></html>";
+        const auto scene = deserialize_scene(serialize_scene(layout(text, "meta.xhtml", 300, 300, platform)));
+        SceneTextIndex index(scene);
+        assert(index.find_text("color").empty() && index.find_text("Secret").empty());
+        const auto hits = index.find_text("NorthBay");
+        assert(hits.size() == 1 && hits.front().start.node == 3 && hits.front().end.node == 6);
+        assert(index.selected_text(hits.front().start, hits.front().end) == "NorthBay");
+        assert(!index.selection_geometry(hits.front().start, hits.front().end).empty());
+    }
+
+    {
+        // A fraction is a single inline object for line breaking, with two
+        // ordinary selectable DOM rows and a currentColor rule for paint.
+        ReplayPlatform platform;
+        platform.advance_per_byte = 8;
+        const auto formula = "<style>body{margin:0;font:20px/1 serif}mfrac{color:#843c27}</style>"
+            "Before <math><mfrac>\n<mn>8</mn><!-- split -->\n<mn>144</mn>\n</mfrac></math> next";
+        const auto word = [](const Scene& scene, const std::string& value) -> const Command& {
+            const auto it = std::find_if(scene.commands.begin(), scene.commands.end(), [&](const auto& c) {
+                return c.kind == CommandKind::Text && c.text == value;
+            });
+            assert(it != scene.commands.end());
+            return *it;
+        };
+        const auto verify = [&](const Scene& scene, bool wrapped) {
+            assert(scene.warnings.empty());
+            const auto& numerator = word(scene, "8");
+            const auto& denominator = word(scene, "144");
+            const auto& before = word(scene, "Before");
+            const auto& next = word(scene, "next");
+            const auto bar = std::find_if(scene.commands.begin(), scene.commands.end(), [](const auto& c) {
+                return c.kind == CommandKind::Fill && c.color == 0xff843c27;
+            });
+            assert(bar != scene.commands.end());
+            assert(bar->box.width >= denominator.box.width && bar->box.height > 0);
+            assert(numerator.box.y + numerator.box.height < bar->box.y);
+            assert(bar->box.y + bar->box.height < denominator.box.y);
+            const auto center = [](const Box& box) { return box.x + box.width / 2; };
+            // Background edges snap during paint. Check centering in layout
+            // coordinates, then verify the painted rule covers both rows.
+            assert(std::abs(center(numerator.box) - center(denominator.box)) < .01f);
+            assert(bar->box.x <= denominator.box.x);
+            assert(bar->box.x + bar->box.width >= denominator.box.x + denominator.box.width);
+            assert(numerator.text_node && denominator.text_node > numerator.text_node);
+            assert(numerator.source_begin == 0 && numerator.source_end == 1);
+            assert(denominator.source_begin == 0 && denominator.source_end == 3);
+            assert(!SceneTextIndex(scene).find_text("144").empty());
+            // This test font has an 8-unit x-height. The fraction's math axis
+            // runs through its center above the adjacent line's baseline.
+            const auto axis = next.text_baseline - 4;
+            assert(bar->box.y <= axis && axis <= bar->box.y + bar->box.height);
+            assert(next.box.x >= bar->box.x + bar->box.width);
+            if (wrapped) assert(before.box.y + before.box.height <= numerator.box.y);
+            else assert(before.text_baseline == next.text_baseline);
+        };
+        const auto wide = layout(formula, "fraction.xhtml", 300, 300, platform);
+        verify(wide, false);
+        verify(deserialize_scene(serialize_scene(wide)), false);
+        const auto narrow = layout(formula, "fraction.xhtml", 72, 300, platform);
+        verify(narrow, true);
+        verify(deserialize_scene(serialize_scene(narrow)), true);
+        const auto row = layout("<math><mfrac><mrow><mi>x</mi><mo>+</mo><mn>2</mn></mrow>"
+                                "<mtext>total</mtext></mfrac></math>", "row.xhtml", 300, 300, platform);
+        assert(row.warnings.empty());
+        assert(word(row, "x").text_baseline == word(row, "2").text_baseline);
+        assert(word(row, "+").text_baseline < word(row, "total").text_baseline);
+        for (const auto* invalid : {"<msqrt><mn>8</mn></msqrt>", "<mfrac><mn>8</mn></mfrac>",
+                                    "<mfrac linethickness='0'><mn>8</mn><mn>1</mn></mfrac>",
+                                    "<mfrac><mfrac><mn>8</mn><mn>1</mn></mfrac><mn>2</mn></mfrac>"}) {
+            const auto fallback = layout(std::string("<math>") + invalid + "</math>",
+                                         "unsupported.xhtml", 300, 300, platform);
+            assert(fallback.warnings.size() == 1 && fallback.warnings.front().starts_with("Unsupported MathML"));
+            assert(word(fallback, "8").text_node);
+        }
+    }
+
+    {
+        // A white-on-teal header must retain its group background even though
+        // the grid bypasses the normal thead/tbody/tfoot render tree walk.
+        for (const int gap : {0, 6}) {
+            ReplayPlatform platform;
+            const auto scene = layout("<!doctype html><style>body{margin:0}table{width:300px;"
+                "border-spacing:" + std::to_string(gap) + "px}thead{background:#194948;color:white}"
+                "tbody{background:#a4cce0}tfoot{background:#edc49a}</style>"
+                "<table><caption>Log</caption><thead><tr><th>Day</th><th>Time</th></tr></thead>"
+                "<tbody><tr><td>Mon</td><td>Noon</td></tr></tbody>"
+                "<tfoot><tr><td colspan='2'>End</td></tr></tfoot></table>",
+                "Text/log.xhtml", 320, 400, platform);
+            const auto fills = [&](std::uint32_t color) {
+                std::vector<Box> result;
+                for (const auto& command : scene.commands)
+                    if (command.kind == CommandKind::Fill && command.color == color)
+                        result.push_back(command.box);
+                return result;
+            };
+            const auto header = fills(0xff194948), body = fills(0xffa4cce0), footer = fills(0xffedc49a);
+            assert(header.size() == (gap ? 2u : 1u) && body.size() == header.size());
+            assert(footer.size() == 1 && header[0].y > 0);
+            assert(header[0].y + header[0].height <= body[0].y + .01f);
+            assert(body[0].y + body[0].height <= footer[0].y + .01f);
+            if (gap) assert(std::abs(header[1].x - header[0].x - header[0].width - gap) < .01f);
+            for (const auto& command : scene.commands) {
+                if (command.kind != CommandKind::Text || command.text != "Day") continue;
+                assert(command.box.y >= header[0].y - .01f);
+                assert(command.box.y + command.box.height <= header[0].y + header[0].height + .01f);
+            }
+        }
+    }
 
     {
         // EPUBs exported for Duokan may place a compatibility icon directly
@@ -153,6 +749,45 @@ int main(int argc, char** argv) {
         assert(outer.parent == 0 && inner.parent == outer.id);
         assert(outer.content_width >= 600 && inner.content_width >= 900);
         assert(nested.links.front().scroll_region == inner.id);
+    }
+    {
+        // Fixed pages cannot pan a table or an overflow box. A clipped
+        // link or media control must not respond in the blank area beside it.
+        ReplayPlatform platform;
+        platform.advance_per_byte = 10;
+        const auto fixed = detail::layout_fixed_xhtml(
+            "<style>body{margin:0}.crop{position:absolute;left:10px;top:20px;"
+            "width:40px;height:30px;overflow:hidden;padding:5px;border:2px solid}"
+            ".inner{position:absolute;left:0;top:0;width:90px;height:26px;overflow:hidden}</style>"
+            "<div class='crop'><div class='inner'><a href='#note'>InvisibleLink</a></div></div>"
+            "<div class='crop' style='top:80px'><video controls src='movie.mp4' "
+            "style='display:block;width:150px;height:40px'></video></div>"
+            "<div class='crop' style='top:140px;overflow-x:auto;white-space:nowrap'>"
+            "<a href='#start'>Initial</a><a href='#end'>Outside</a></div>"
+            "<div style='width:130px;position:absolute;top:200px'>"
+            "<table style='width:720px;table-layout:fixed'><tr><td style='width:240px'>"
+            "<a href='#first'>First</a></td><td><a href='#last'>Last</a></td></tr></table></div>",
+            "fixed.xhtml", 480, 640, platform, "en");
+        const auto check = [](const Scene& scene) {
+            assert(scene.horizontal_scroll_regions.empty());
+            SceneInteractionIndex targets(scene);
+            SceneTextIndex text(scene);
+            assert(scene.links.size() == 3 && scene.media_regions.size() == 1);
+            // Include padding, exclude the adjacent border.
+            const auto note = targets.hit_test_link(61, 32), start = targets.hit_test_link(32, 155);
+            const auto first = targets.hit_test_link(12, 212);
+            const auto movie = targets.hit_test_media(61, 95);
+            assert(note && note->href == "#note");
+            assert(!targets.hit_test_link(62, 32) && !targets.hit_test_link(100, 32));
+            assert(movie && movie->source == "movie.mp4");
+            assert(!targets.hit_test_media(62, 95) && !targets.hit_test_media(45, 124));
+            assert(start && start->href == "#start");
+            assert(!targets.hit_test_link(100, 155) && !text.hit_test(100, 155, 0));
+            assert(first && first->href == "#first");
+            assert(!targets.hit_test_link(260, 212) && !text.hit_test(260, 212, 0));
+        };
+        check(fixed);
+        check(deserialize_scene(serialize_scene(fixed)));
     }
     {
         // Position:fixed marks the entire subtree, including clip/restore,
@@ -997,6 +1632,84 @@ int main(int argc, char** argv) {
         assert(!invalid.languages.empty() && invalid.languages.back() == "und");
     }
 
+    // An explicit empty/invalid tag resets the language to unknown, and
+    // leaving a nested span restores its parent for both measure and paint.
+    {
+        LanguagePlatform platform;
+        const auto scene = layout(
+            "<html xml:lang='JA_jp'><head><style>span:lang(DE){color:#843c27}</style></head>"
+            "<body lang=' FR_ca '><div>bodyword</div><p xml:lang='it-IT'>italiano "
+            "<span lang='DE_at' xml:lang='pt'>deutsch <i>kind</i></span> "
+            "<span lang=''>empty</span> <span lang='en_'>invalid</span> "
+            "<span lang='3-GB'>numeric</span> <span lang='not valid'>bad</span> "
+            "ancora</p><div>retour</div></body></html>", "language.xhtml", 800, 600, platform, {}, "es");
+        const std::vector<LanguagePlatform::Observation> expected = {
+            {"bodyword", "fr-ca"}, {"italiano", "it-it"}, {"deutsch", "de-at"}, {"kind", "de-at"},
+            {"empty", "und"}, {"invalid", "und"}, {"numeric", "und"}, {"bad", "und"},
+            {"ancora", "it-it"}, {"retour", "fr-ca"}};
+        for (const auto& item : expected) {
+            for (const auto* actual : {&platform.measured, &platform.shaped})
+                assert(std::find(actual->begin(), actual->end(), item) != actual->end());
+        }
+        assert(platform.languages.back() == "ja-jp");
+        assert(std::any_of(scene.commands.begin(), scene.commands.end(), [](const Command& command) {
+            return command.text == "deutsch" && command.color == 0xff843c27;
+        }));
+    }
+
+    // Only the chosen break paints U+2010. Its logical address is the
+    // original soft hyphen, or an empty range at an automatic break.
+    {
+        const auto chapter = [](const std::string& body, float width) {
+            LanguagePlatform platform;
+            return layout("<html lang='ru'><style>body{margin:0;hyphens:auto}</style><body>" +
+                body + "</body></html>", "breaks.xhtml", width, 600, platform);
+        };
+        const auto verify = [](const Scene& scene, const std::string& word,
+                               const std::string& prefix, bool manual) {
+            SceneTextIndex index(scene);
+            const auto hits = index.find_text(word);
+            assert(hits.size() == 1 && index.selected_text(hits[0].start, hits[0].end) == word);
+            const auto start = hits[0].start;
+            const auto end = start.offset + static_cast<std::uint32_t>(prefix.size());
+            const auto c = std::find_if(scene.commands.begin(), scene.commands.end(), [&](const Command& c) {
+                return c.text == prefix + "‐" && c.text_node == start.node;
+            });
+            assert(c != scene.commands.end() && c->source_begin == start.offset);
+            assert(c->source_end == end + (manual ? 2 : 0));
+            assert(c->shaped_text && c->shaped_text->runs.size() == 1);
+            const auto& glyphs = c->shaped_text->runs.front().glyphs;
+            assert(glyphs.size() >= 3);
+            assert(glyphs.front().source_begin == start.offset && glyphs.front().source_end < end);
+            assert(glyphs[glyphs.size() - 2].source_end == end);
+            assert(glyphs.back().source_begin == end && glyphs.back().source_end == c->source_end);
+            const auto first_end = TextAnchor{start.node, glyphs.front().source_end};
+            const auto first = index.selection_geometry(start, first_end);
+            assert(first.size() == 1 && first.front().bounds.width == 8);
+            assert(index.selected_text(start, first_end) == prefix.substr(0, first_end.offset - start.offset));
+        };
+        const auto auto_en = chapter("A <span lang='en_US'>hyphenation</span> B", 40);
+        const auto auto_de = chapter("<div xml:lang='de'><span>Bücherregal</span></div>", 32);
+        const std::string soft = "re\xc2\xad" "construction";
+        const auto authored = chapter("<span style='hyphens:manual'>" + soft + "</span>", 32);
+        for (bool replay : {false, true}) {
+            const auto restore = [replay](const Scene& scene) {
+                return replay ? deserialize_scene(serialize_scene(scene)) : scene;
+            };
+            verify(restore(auto_en), "hyphenation", "hy", false);
+            verify(restore(auto_de), "Bücherregal", "Bü", false);
+            verify(restore(authored), soft, "re", true);
+        }
+        const auto no_auto = chapter("<div lang='en'><span lang=''>hyphenation</span>"
+            "<span style='hyphens:none'>hyphenation</span></div>", 32);
+        for (const auto& c : no_auto.commands) assert(c.text.find("‐") == std::string::npos);
+        const auto wide = chapter("<span lang='en'>office</span>", 320);
+        for (const auto& c : wide.commands) if (c.kind == CommandKind::Text) {
+            assert(c.text.find("‐") == std::string::npos);
+            assert(c.shaped_text && c.box.width == c.shaped_text->x_advance);
+        }
+    }
+
     // A fresh staged layout performs one authoritative layout and two paint
     // passes. The provisional viewport must be the exact full-scene window;
     // preview paint state must not leak into the complete display list.
@@ -1352,9 +2065,8 @@ int main(int argc, char** argv) {
 	source.commands.push_back(edge);
 
     const auto bytes = serialize_scene(source);
-    // The previous full fixture remains nearby for wire archaeology. Version
-    // 24 is frozen below by its complete payload size and FNV checksum in the
-    // header; this covers every byte without duplicating another hex literal.
+    // Version 36 retains the v34 payload without math or a reading order.
+    // The complete size and FNV checksum cover every payload byte.
     [[maybe_unused]] constexpr std::string_view wire_fixture =
         "424b5343454e45000d000000550300003fc6fa265fe09d6e0040ce4300010046010000000b00000047756964"
         "65205365726966bc0200000102000000150000004f454250532f466f6e74732f67756964652e747466000a00"
@@ -1375,15 +2087,75 @@ int main(int argc, char** argv) {
         "ff00ff0080ff0000ff010000d0400000000000000000000000000003000000000000000000102044010001004602010000001c0000006d697373696e67206f7074696f6e616c20"
         "617574686f7220666f6e74010000000c000000696e6c696e652d7376673a30180000003c7376672076696577"
         "426f783d2730203020312031272f3e120000004f454250532f546578742f612e7868746d6c";
-    static_assert(scene_cache_version == 30);
-	assert(bytes.size() == 1252);
-	constexpr std::array<std::uint8_t, 8> version_26_checksum = {
-		0xdf, 0x3d, 0x88, 0xdd, 0x42, 0x8f, 0x43, 0xf7,
+    static_assert(scene_cache_version == 36);
+	assert(bytes.size() == 1257);
+	constexpr std::array<std::uint8_t, 8> version_34_checksum = {
+		0x3d, 0x43, 0x1f, 0x10, 0x6d, 0xdd, 0x08, 0x1d,
 	};
-	assert(std::equal(version_26_checksum.begin(), version_26_checksum.end(), bytes.begin() + 16));
+	assert(std::equal(version_34_checksum.begin(), version_34_checksum.end(), bytes.begin() + 16));
     assert(bytes.size() > 24);
     auto restored = deserialize_scene(bytes);
     assert(serialize_scene(restored) == bytes);
+    assert(!restored.footnotes_in_flow);
+    {
+        auto cell = restored;
+        auto& c = cell.commands.front();
+        assert(c.shaped_text && c.shaped_text->x_advance > c.shaped_text->font_size);
+        c.box.width = c.box.height = c.shaped_text->font_size;
+        c.text_scale_x = c.box.width / c.shaped_text->x_advance;
+        assert(rejects([&] { (void)serialize_scene(cell); }));
+        c.text_axis = TextAxis::VerticalCombined;
+        const auto data = serialize_scene(cell);
+        const auto decoded = deserialize_scene(data);
+        assert(data.size() == bytes.size() + 4 && serialize_scene(decoded) == data);
+        assert(decoded.commands.front().text_axis == TextAxis::VerticalCombined &&
+               decoded.commands.front().text_scale_x == c.text_scale_x);
+        // Locate the four additional bytes using the unchanged suffix of
+        // the next command. Decoder validation also runs after re-signing.
+        auto bad = data;
+        const auto offset = std::mismatch(bytes.rbegin(), bytes.rend(), data.rbegin()).first - bytes.rbegin();
+        const auto scale_end = bad.size() - offset;
+        assert(scale_end > 28 && scale_end < bad.size());
+        std::fill_n(bad.begin() + scale_end - 4, 4, 0);
+        resign(bad);
+        assert(rejects([&] { (void)deserialize_scene(bad); }));
+        for (float scale : {0.f, -1.f, 1.f, 2.f, std::numeric_limits<float>::quiet_NaN()}) {
+            c.text_scale_x = scale;
+            assert(rejects([&] { (void)serialize_scene(cell); }));
+        }
+        c.text_axis = TextAxis::MathStretch;
+        c.box.height = 75;
+        c.box.width = 12;
+        c.text_scale_x = c.box.width / c.shaped_text->x_advance;
+        const auto stretched = serialize_scene(cell);
+        auto math = deserialize_scene(stretched);
+        assert(stretched.size() == data.size() && serialize_scene(math) == stretched);
+        assert(math.commands[0].text_axis == TextAxis::MathStretch &&
+               math.commands[0].text_scale_x == c.text_scale_x);
+        bad = stretched;
+        std::fill_n(bad.begin() + scale_end - 4, 4, 0);
+        resign(bad);
+        assert(rejects([&] { (void)deserialize_scene(bad); }));
+        c.box.width = 11;
+        assert(rejects([&] { (void)serialize_scene(cell); }));
+        c.box.width = 14;
+        auto wrong = std::make_shared<ShapedText>(*c.shaped_text);
+        c.shaped_text = wrong;
+        wrong->y_advance = 1;
+        assert(rejects([&] { (void)serialize_scene(cell); }));
+        wrong->y_advance = 0;
+        wrong->runs.front().glyphs.clear();
+        assert(rejects([&] { (void)serialize_scene(cell); }));
+        c.shaped_text.reset();
+        assert(rejects([&] { (void)serialize_scene(cell); }));
+    }
+    {
+        auto placed = restored;
+        placed.footnotes_in_flow = true;
+        const auto round_trip = deserialize_scene(serialize_scene(placed));
+        assert(round_trip.footnotes_in_flow);
+        assert(project_scene_window(round_trip, 0, 100).footnotes_in_flow);
+    }
     assert(restored.width == source.width && restored.height == source.height);
     assert(restored.fragmentation_breaks == source.fragmentation_breaks);
     assert(restored.table_fragmentation_contexts == source.table_fragmentation_contexts);
@@ -1443,13 +2215,7 @@ int main(int argc, char** argv) {
             // reader-side permission validation. Version-10 golden byte offset: 171.
             auto corrupt_font = bytes;
             corrupt_font[171] = static_cast<std::uint8_t>(flags);
-            std::uint64_t digest = 14695981039346656037ULL;
-            for (std::size_t i = 24; i < corrupt_font.size(); ++i) {
-                digest ^= corrupt_font[i];
-                digest *= 1099511628211ULL;
-            }
-            for (unsigned i = 0; i < 8; ++i)
-                corrupt_font[16+i] = static_cast<std::uint8_t>(digest >> (i*8));
+            resign(corrupt_font);
             assert(rejects([&] { (void)deserialize_scene(corrupt_font); }));
         }
     }
@@ -1609,6 +2375,29 @@ int main(int argc, char** argv) {
     const auto repeated_quote = resolve_text_quote(repeated, *quote);
     assert(repeated_quote && repeated_quote->match == TextQuoteMatch::Exact &&
            repeated_quote->range == TextRange({{41, 30}, {41, 41}}));
+
+    // Reusing a node id and byte offset can leave the exact quote intact in
+    // the wrong paragraph. Exercise real DOM splitting, reflow and BQA1 storage.
+    {
+        ReplayPlatform platform;
+        const auto chapter = [&](const std::string& body, float width) {
+            return layout("<html><body><p>引言</p>" + body + "</body></html>",
+                          "chapter.xhtml", width, 640, platform);
+        };
+        const std::string target = "<p>乙章：春天来了，江水暖了。</p>";
+        const auto original = chapter(target, 360);
+        const SceneTextIndex source(original);
+        const auto captured = source.capture_selector(source.find_text("春天来了").at(0));
+        assert(captured);
+        const auto saved = deserialize_text_quote_selector(serialize_text_quote_selector(*captured));
+        assert(saved);
+        const auto changed = chapter("<p>甲章：春天来了，花开了。</p>" + target, 720);
+        const SceneTextIndex index(changed);
+        const auto hits = index.find_text("春天来了");
+        assert(hits.size() == 2 && hits[0] == TextRange({saved->start.hint, saved->end.hint}));
+        const auto restored = index.resolve_selector(*saved);
+        assert(restored && restored->match == TextQuoteMatch::Exact && restored->range == hits[1]);
+    }
 
     const auto point = capture_text_quote(quote_scene, {{2, 6}, {2, 6}}, 12, 64);
     assert(point && point->exact.empty() && point->exact_complete);
@@ -1900,7 +2689,12 @@ int main(int argc, char** argv) {
     later.text_node = 8;
     later.source_begin = 0;
     later.source_end = 5;
+    later.shaped_text.reset();
     window_source.commands = {clip, opacity_begin, text, opacity_end, restore, later};
+    window_source.flow_fragments = {
+        {0, 0, 2, 3, {0, 0, 200, 640.25F}, 60},
+        {2, 1, 5, 6, {0, 700.25F, 200, 500}, 230},
+    };
     const auto first_window = project_scene_window(window_source, 0, 200);
     assert(first_window.width == window_source.width && first_window.height == window_source.height);
     assert(first_window.commands.size() == 5);
@@ -1920,6 +2714,30 @@ int main(int argc, char** argv) {
     assert(later_window.text_nodes.size() == 1 && later_window.text_nodes[0].id == 8);
     assert(later_window.links.size() == 1 && later_window.links[0].bounds.y == 900);
     assert(rejects([&] { (void)project_scene_window(window_source, 100, 100); }));
+    {
+        // Use half-open ink boundaries. State commands retained around the
+        // first glyph do not belong to the range, even after a second crop.
+        const auto cached = deserialize_scene(serialize_scene(window_source));
+        const SceneWindowIndex windows(cached);
+        const auto top = text.box.y, bottom = top + text.box.height;
+        assert(windows.project(0, top).flow_fragments.empty());
+        assert(windows.project(bottom, later.box.y).flow_fragments.empty());
+        const auto exact = windows.project(top, bottom);
+        assert(exact.commands.size() == 5 && exact.flow_fragments.size() == 1);
+        const auto edge = project_scene_window(exact, std::nextafter(bottom, top), bottom);
+        const auto replay = deserialize_scene(serialize_scene(edge));
+        assert(replay.flow_fragments.size() == 1 && replay.flow_fragments[0].command_begin == 2 &&
+               replay.flow_fragments[0].command_end == 3);
+        const SceneTextIndex index(replay);
+        assert(index.selected_text({7, 2}, {7, 6}) == "A中");
+        const auto boxes = index.selection_geometry({7, 3}, {7, 6});
+        assert(boxes.size() == 1 && boxes[0].bounds.y == top && boxes[0].scroll_region == 1);
+        const auto tail = deserialize_scene(serialize_scene(later_window));
+        assert(tail.flow_fragments.size() == 1 && tail.flow_fragments[0].page == 2 &&
+               tail.flow_fragments[0].column == 1 && tail.flow_fragments[0].command_begin == 0 &&
+               tail.flow_fragments[0].command_end == 1);
+        assert(SceneTextIndex(tail).selected_text({8, 0}, {8, 5}) == "later");
+    }
 
     // A retained scrolling session indexes the chapter once. A small later
     // viewport must not inspect every command even though output order and the
@@ -1927,11 +2745,14 @@ int main(int argc, char** argv) {
     Scene long_window_source;
     long_window_source.width = 320;
     long_window_source.height = 200000;
-    for (std::size_t index = 0; index < 10000; ++index) {
+    long_window_source.fragmentation_breaks.push_back({0, FragmentationRule::Allow});
+    for (std::uint32_t index = 0; index < 10000; ++index) {
         Command fill{};
         fill.kind = CommandKind::Fill;
         fill.box = {0, static_cast<float>(index * 20), 320, 12};
         long_window_source.commands.push_back(std::move(fill));
+        long_window_source.fragmentation_breaks.push_back({float((index + 1) * 20), FragmentationRule::Force});
+        long_window_source.flow_fragments.push_back({index, 0, index, index + 1, {0, float(index * 20), 320, 20}, 12});
     }
     Command fixed{};
     fixed.kind = CommandKind::Fill;
@@ -1944,6 +2765,11 @@ int main(int argc, char** argv) {
     const auto indexed_window = long_window_index.project(100000, 100120);
     assert(indexed_window.commands.size() == 7);
     assert(indexed_window.commands.back().viewport_fixed);
+    assert(indexed_window.flow_fragments.size() == 6);
+    for (std::size_t i = 0; i < indexed_window.flow_fragments.size(); ++i) {
+        const auto& f = indexed_window.flow_fragments[i];
+        assert(f.page == 5000 + i && f.command_begin == i && f.command_end == i + 1);
+    }
     assert(indexed_window.commands.front().box.y == 100000);
 
     // Stroke shadows are portable paths with their own expanded ink bounds.
@@ -1988,7 +2814,7 @@ int main(int argc, char** argv) {
 
     auto corrupt = bytes;
     auto old_version = bytes;
-    for (const auto version : {5, 6, 7, 8, 9, 10, 11, 12, 13, 14}) {
+    for (const auto version : {5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 31, 32, 33, 34, 35}) {
         old_version[8] = version;
         assert(rejects([&] { (void)deserialize_scene(old_version); }));
     }

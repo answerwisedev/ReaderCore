@@ -33,6 +33,24 @@ namespace litehtml
 
 namespace
 {
+// These text nodes participate in parsing and still occupy their original
+// DOM ids. They are never part of a chapter's selectable reading text.
+bool reading_text(const GumboNode* node)
+{
+    const auto* parent = node->parent;
+    if (!parent || parent->type != GUMBO_NODE_ELEMENT) return true;
+    switch (parent->v.element.tag)
+    {
+    case GUMBO_TAG_HEAD:
+    case GUMBO_TAG_TITLE:
+    case GUMBO_TAG_STYLE:
+    case GUMBO_TAG_SCRIPT:
+        return false;
+    default:
+        return true;
+    }
+}
+
 bool gumbo_should_cancel(void* userdata)
 {
 	auto* container = static_cast<document_container*>(userdata);
@@ -76,7 +94,8 @@ document::ptr document::createFromString(
 	const estring& str,
 	document_container* container,
 	const string& master_styles,
-	const string& user_styles )
+	const string& user_styles,
+	build_stage stage )
 {
 	auto check_cancelled = [container]() {
 		if (container) container->check_cancelled();
@@ -84,11 +103,11 @@ document::ptr document::createFromString(
 	check_cancelled();
 	// Create litehtml::document
 	document::ptr doc = make_shared<document>(container);
+	doc->m_stage = stage;
 
 	// Parse document into GumboOutput
 	GumboOutput* output = doc->parse_html(str);
 	if (!output) return nullptr;
-	if (container) container->report_layout_stage("html_parsed");
 	struct gumbo_output_deleter
 	{
 		void operator()(GumboOutput* value) const
@@ -97,6 +116,7 @@ document::ptr document::createFromString(
 		}
 	};
 	std::unique_ptr<GumboOutput, gumbo_output_deleter> owned_output(output);
+	if (container) container->report_layout_stage("html_parsed");
 	check_cancelled();
 
 	// mode must be set before doc->create_node because it is used in html_tag::set_attr
@@ -188,6 +208,11 @@ document::ptr document::createFromString(
 		doc->m_root->compute_styles();
 		check_cancelled();
 		container->report_layout_stage("computed_values_resolved");
+		if (stage == build_stage::styled_dom)
+		{
+			container->report_layout_stage("styles_computed");
+			return doc;
+		}
 		if(auto root_tag = std::dynamic_pointer_cast<html_tag>(doc->m_root))
 			root_tag->materialize_first_letters();
 		check_cancelled();
@@ -345,7 +370,8 @@ GumboOutput* document::parse_html(estring str)
 	return output;
 }
 
-void document::create_node(void* gnode, elements_list& elements, bool parseTextNode, bool process_root)
+void document::create_node(void* gnode, elements_list& elements, bool parseTextNode, bool process_root,
+	std::shared_ptr<const string> language)
 {
 	if (m_container) m_container->check_cancelled();
 	auto* node = (GumboNode*)gnode;
@@ -364,6 +390,19 @@ void document::create_node(void* gnode, elements_list& elements, bool parseTextN
 			}
 
 
+			// Children are tokenized before they are attached to their parent.
+			// Resolve locale here so segmentation and later layout see the same tag.
+			auto lang = attrs.find("lang");
+			if (lang == attrs.end()) lang = attrs.find("xml:lang");
+			if (lang != attrs.end())
+				language = std::make_shared<const string>(m_container->normalize_language(lang->second));
+			else if (!language)
+			{
+				string fallback, culture;
+				m_container->get_language(fallback, culture);
+				language = std::make_shared<const string>(m_container->normalize_language(fallback));
+			}
+
 			element::ptr ret;
 			const char* tag = gumbo_normalized_tagname(node->v.element.tag);
 			if (!strcmp(tag, "svg") && m_container)
@@ -375,6 +414,7 @@ void document::create_node(void* gnode, elements_list& elements, bool parseTextN
 					auto svg = m_container->create_svg(string(begin.data, end.data + end.length - begin.data), attrs, shared_from_this());
 					if (svg)
 					{
+						svg->m_language = language;
 						svg->set_tagName(tag);
 						for (const auto& attribute : attrs) svg->set_attr(attribute.first.c_str(), attribute.second.c_str());
 						elements.push_back(svg);
@@ -402,11 +442,12 @@ void document::create_node(void* gnode, elements_list& elements, bool parseTextN
 			}
 			if (ret)
 			{
+				ret->m_language = language;
 				elements_list child;
 				for (unsigned int i = 0; i < node->v.element.children.length; i++)
 				{
 					child.clear();
-					create_node(static_cast<GumboNode*> (node->v.element.children.data[i]), child, parseTextNode, true);
+					create_node(static_cast<GumboNode*> (node->v.element.children.data[i]), child, parseTextNode, true, language);
 					std::for_each(child.begin(), child.end(),
 						[&ret](element::ptr& el)
 						{
@@ -420,7 +461,7 @@ void document::create_node(void* gnode, elements_list& elements, bool parseTextN
 		{
 			for (unsigned int i = 0; i < node->v.element.children.length; i++)
 			{
-				create_node(static_cast<GumboNode*> (node->v.element.children.data[i]), elements, parseTextNode, true);
+				create_node(static_cast<GumboNode*> (node->v.element.children.data[i]), elements, parseTextNode, true, language);
 			}
 		}
 	}
@@ -431,14 +472,15 @@ void document::create_node(void* gnode, elements_list& elements, bool parseTextN
 		const string source = node->v.text.text;
 		const auto html_begin = static_cast<std::uint32_t>(node->v.text.start_pos.offset);
 		const auto html_end = html_begin + static_cast<std::uint32_t>(node->v.text.original_text.length);
-		m_container->register_text_node(source_node, source, html_begin, html_end);
-		if (!parseTextNode)
+		if (reading_text(node)) m_container->register_text_node(source_node, source, html_begin, html_end);
+		if (!parseTextNode || m_stage == build_stage::styled_dom)
 		{
 			elements.push_back(std::make_shared<el_text>(source.c_str(), shared_from_this(),
 				source_node, 0, static_cast<std::uint32_t>(source.size())));
 		}
 		else
 		{
+			text_language_scope scope(m_container, language ? *language : m_container->text_language());
 			std::uint32_t cursor = 0;
 			m_container->split_text(source.c_str(),
 				[this, &elements, source_node, &cursor](const char* text) {
@@ -476,7 +518,13 @@ void document::create_node(void* gnode, elements_list& elements, bool parseTextN
 		const auto source_node = m_next_text_node_id++;
 		const auto html_begin = static_cast<std::uint32_t>(node->v.text.start_pos.offset);
 		const auto html_end = html_begin + static_cast<std::uint32_t>(node->v.text.original_text.length);
-		m_container->register_text_node(source_node, str, html_begin, html_end);
+		if (reading_text(node)) m_container->register_text_node(source_node, str, html_begin, html_end);
+		if (m_stage == build_stage::styled_dom)
+		{
+			elements.push_back(std::make_shared<el_space>(str.c_str(), shared_from_this(),
+				source_node, 0, static_cast<std::uint32_t>(str.size())));
+			break;
+		}
 		for (size_t i = 0; i < str.length(); i++)
 		{
 			elements.push_back(std::make_shared<el_space>(str.substr(i, 1).c_str(), shared_from_this(),
@@ -1070,6 +1118,7 @@ void document::add_media_list(media_query_list_list::ptr list)
 
 void document::prepare_text_layout(const std::shared_ptr<element>& parent)
 {
+	text_language_scope scope(m_container, parent->language());
 	for (auto it = parent->m_children.begin(); it != parent->m_children.end(); )
 	{
 		auto child = *it;
@@ -1124,7 +1173,12 @@ void document::prepare_text_layout(const std::shared_ptr<element>& parent)
 					}
 				}
 				const bool preserve_transform = painted_clusters.size() == source_clusters.size();
-				const auto contextual_advances = preserve_transform
+				// A discretionary break can cut a ligature. Assigning the whole
+				// ligature's advance to its first piece would desynchronize layout
+				// from paint. Measure these pieces through the same contextual
+				// shaping path used to paint them; keep ordinary grapheme hints.
+				const bool split_for_hyphens = has_soft_hyphen || hyphen_policy == hyphens_auto;
+				const auto contextual_advances = preserve_transform && !split_for_hyphens
 					? m_container->text_advances(text->layout_text(), child->css().get_font(), painted_clusters,
 						child->css().get_direction())
 					: std::vector<pixel_t>{};
@@ -1399,7 +1453,7 @@ void document::append_children_from_string(element& parent, const char* str, boo
 	// Create litehtml::elements.
 	elements_list child_elements;
 	// Create elements excluding the root node
-	create_node(output->root, child_elements, true, false);
+	create_node(output->root, child_elements, true, false, parent.m_language);
 
 	// Destroy GumboOutput
 	gumbo_destroy_output(&kGumboDefaultOptions, output);

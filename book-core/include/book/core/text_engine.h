@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "book/core/math_metrics.h"
 #include "book/core/unicode_range.h"
 
 namespace bookcore::text {
@@ -139,6 +140,16 @@ public:
     [[nodiscard]] bool has_substituted_cjk() const noexcept;
     [[nodiscard]] char32_t layout_codepoint(char32_t original) const noexcept;
     [[nodiscard]] FontMetrics metrics(float font_size) const;
+    // Actual horizontal advance, including for glyphs not in the cmap.
+    // This is independent of a mathematical variant's stretch dimension.
+    [[nodiscard]] float glyph_advance(std::uint32_t glyph_id, float font_size) const;
+    // Read the font's OpenType MATH table at this face's variation settings.
+    // A face without the table returns nullopt, an empty construction and
+    // zero correction respectively. Layout owns any typographic fallbacks.
+    [[nodiscard]] std::optional<MathMetrics> math_metrics(float font_size) const;
+    [[nodiscard]] MathStretch math_stretch(std::uint32_t glyph_id, float font_size,
+                                          MathAxis axis = MathAxis::Vertical) const;
+    [[nodiscard]] float math_italic_correction(std::uint32_t glyph_id, float font_size) const;
     // Horizontal outline intersections with a baseline-relative y-down band.
     // The result can contain several disjoint stems/counters for one glyph.
     [[nodiscard]] std::vector<InkInterval> ink_intervals(

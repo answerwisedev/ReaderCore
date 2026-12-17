@@ -1,5 +1,11 @@
 #include "book/core/html_document.h"
 #include "html_fonts.h"
+#include "html_scene_limits.h"
+#include "html_fragmentation.h"
+#include "html_flow_input.h"
+#include "html_fixed_input.h"
+#include "html_page_markers.h"
+#include "html_reading_input.h"
 #include "html_text.h"
 #include "hyphenation.h"
 #include "html_paint.h"
@@ -7,7 +13,9 @@
 #include "book/core/svg.h"
 #include "book/core/bidi_engine.h"
 #include <litehtml.h>
+#include <litehtml/el_text.h>
 #include <litehtml/render_image.h>
+#include <litehtml/render_fraction.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -33,21 +41,25 @@ std::string normalize_document_language(std::string value) {
     if (begin == std::string::npos) return "und";
     const auto end = value.find_last_not_of(" \t\r\n\f");
     value = value.substr(begin, end - begin + 1);
-    if (value.empty() || value.size() > 128 || value.front() == '-' || value.back() == '-')
-        return "und";
-    bool separator = false;
-    for (auto& character : value) {
-        const auto byte = static_cast<unsigned char>(character);
-        if (character == '_') character = '-';
-        if (character == '-') {
-            if (separator) return "und";
-            separator = true;
-        } else {
-            if (!std::isalnum(byte)) return "und";
-            character = static_cast<char>(std::tolower(byte));
-            separator = false;
+    if (value.size() > 128) return "und";
+    // Bound each subtag and accept only ASCII letters in the primary tag.
+    // A missing declaration inherits, but an explicitly malformed one resets.
+    std::size_t length = 0;
+    bool primary = true;
+    for (auto& c : value) {
+        if (c == '-' || c == '_') {
+            if (length == 0 || (primary && length == 1 && value.front() != 'i' && value.front() != 'x'))
+                return "und";
+            c = '-';
+            length = 0;
+            primary = false;
+            continue;
         }
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+        if (++length > 8 || (!(c >= 'a' && c <= 'z') && (primary || c < '0' || c > '9')))
+            return "und";
     }
+    if (length == 0 || (primary && length < 2)) return "und";
     return value;
 }
 
@@ -170,6 +182,7 @@ std::string inline_footnote_text(const litehtml::element::ptr& element) {
 void collect_element_interactions(const litehtml::element::ptr& element, Scene& scene,
                                   std::unordered_set<std::string>& seen,
                                   InlineFootnotes& inline_notes,
+                                  detail::PrintPageMarkers<std::size_t>& page_markers,
                                   litehtml::position::vector& inline_scratch,
 								  std::vector<std::shared_ptr<litehtml::render_item>>& link_renderers,
 								  std::vector<std::shared_ptr<litehtml::render_item>>& media_renderers,
@@ -177,6 +190,14 @@ void collect_element_interactions(const litehtml::element::ptr& element, Scene& 
     if (!element) return;
     const auto tag_name = element->get_tagName()
 		? litehtml::lowcase(element->get_tagName()) : std::string{};
+    if (!page_markers.pending.empty()) {
+        if (const auto* text = dynamic_cast<const litehtml::el_text*>(element.get())) {
+            page_markers.attach(*text);
+        } else if (tag_name == "img" || tag_name == "svg" || tag_name == "math" ||
+                   tag_name == "aside" || tag_name == "table" || tag_name == "figure") {
+            page_markers.pending.clear();
+        }
+    }
     const bool is_anchor = tag_name == "a";
 	const bool is_media = tag_name == "audio" || tag_name == "video";
     const bool is_footnote = attribute_has_token(element, "epub:type", "footnote") ||
@@ -233,6 +254,9 @@ void collect_element_interactions(const litehtml::element::ptr& element, Scene& 
             });
             // display:none has no layout position and therefore is not a scroll target.
             if (placed) {
+                if (tag_name == "span" && (attribute_has_token(element, "epub:type", "pagebreak") ||
+                        attribute_has_token(element, "role", "doc-pagebreak")))
+                    page_markers.pending.push_back(scene.anchors.size());
                 std::string footnote_text;
                 if (is_footnote) {
                     element->get_text(footnote_text);
@@ -355,9 +379,56 @@ void collect_element_interactions(const litehtml::element::ptr& element, Scene& 
 	}
     for (const auto& child : element->children())
 		collect_element_interactions(
-			child, scene, seen, inline_notes, inline_scratch, link_renderers, media_renderers,
+			child, scene, seen, inline_notes, page_markers, inline_scratch, link_renderers, media_renderers,
 			media_source_count);
 }
+
+// A fixed page has no independently pannable subviews. Resolve interaction
+// rectangles against the same initial viewports as the display list. Cache
+// ancestor placement once per clipping renderer, not once per word.
+struct FixedClips {
+    std::unordered_map<litehtml::uint_ptr, litehtml::position> boxes;
+    std::vector<bool> added;
+
+    template<class Region>
+    void apply(std::vector<Region>& regions,
+               const std::vector<std::shared_ptr<litehtml::render_item>>& renderers,
+               float width, float height) {
+        if (regions.size() != renderers.size())
+            throw std::logic_error("HTML interaction renderer association mismatch");
+        for (std::size_t i = 0; i < regions.size(); ++i) {
+            auto& b = regions[i].bounds;
+            litehtml::position pos(b.x, b.y, b.width, b.height);
+            pos = pos.intersect({0, 0, width, height});
+            for (auto item = renderers[i]; item && !pos.empty(); item = item->parent()) {
+                if (!item->is_visible()) {
+                    pos.clear();
+                    break;
+                }
+                // Overflow clips descendants, not the element's own hit box.
+                if (item == renderers[i]) continue;
+                const auto key = reinterpret_cast<litehtml::uint_ptr>(item.get());
+                auto found = boxes.find(key);
+                if (found == boxes.end()) {
+                    // Table grids paint cells directly. Their viewport, if any,
+                    // was recorded in begin_horizontal_scroll_region.
+                    const auto display = item->css().get_display();
+                    if (item->css().get_overflow() == litehtml::overflow_visible ||
+                        display == litehtml::display_inline || display == litehtml::display_table ||
+                        display == litehtml::display_inline_table || display == litehtml::display_table_row ||
+                        display == litehtml::display_table_row_group || display == litehtml::display_table_header_group ||
+                        display == litehtml::display_table_footer_group) continue;
+                    auto padding = item->get_placement();
+                    padding += item->get_paddings();
+                    found = boxes.emplace(key, padding).first;
+                }
+                pos = pos.intersect(found->second);
+            }
+            b = box(pos);
+        }
+        std::erase_if(regions, [](const auto& r) { return r.bounds.width <= 0 || r.bounds.height <= 0; });
+    }
+};
 
 template<class Region>
 void assign_interaction_scroll_regions(std::vector<Region>& regions,
@@ -413,13 +484,17 @@ std::optional<std::string> emphasis_mark(std::string style) {
     return open ? "\u25E6" : "\u2022"; // Dot is the horizontal default.
 }
 class SvgElement final : public litehtml::html_tag {
+    std::string key;
     bookcore::svg::Size intrinsic;
     std::function<void(Box)> paint_svg;
 public:
-    SvgElement(const litehtml::document::ptr& doc, bookcore::svg::Size size, std::function<void(Box)> draw)
-        : html_tag(doc), intrinsic(size), paint_svg(std::move(draw)) {
+    SvgElement(const litehtml::document::ptr& doc, std::string id, bookcore::svg::Size size,
+               std::function<void(Box)> draw)
+        : html_tag(doc), key(std::move(id)), intrinsic(size), paint_svg(std::move(draw)) {
         m_css.set_display(litehtml::display_inline_block);
     }
+    const std::string& svg_key() const { return key; }
+    bookcore::svg::Size svg_size() const { return intrinsic; }
     bool is_replaced() const override { return true; }
     void parse_attributes() override {
         if (auto w = get_attr("width")) map_to_dimension_property(litehtml::_width_, w);
@@ -533,6 +608,7 @@ public:
     // punctuation spacing. Script-sensitive behavior can still be inferred
     // from the actual text without inventing document metadata.
     std::string document_language = "und";
+    std::string active_language = document_language;
     float width, height;
     std::map<litehtml::uint_ptr, Font> fonts;
     // Every scene font, including auxiliary emphasis faces that are not
@@ -569,6 +645,7 @@ public:
     std::size_t emphasis_mark_count = 0;
     std::unordered_set<std::string> imported;
     std::unordered_set<std::string> warning_set;
+    std::optional<FixedClips> fixed_clips;
 	std::unordered_map<litehtml::uint_ptr, std::uint32_t> horizontal_region_ids;
 	std::vector<std::uint32_t> horizontal_region_stack;
 	std::vector<std::vector<std::uint32_t>> viewport_fixed_scopes;
@@ -591,6 +668,8 @@ public:
         std::uint32_t shape_begin = 0;
         std::uint32_t shape_end = 0;
         std::string spacing_before;
+        bool conditional_hyphen = false;
+        bool replaces_soft_hyphen = false;
     } text_source;
     std::unordered_map<std::uint32_t, std::size_t> text_node_indexes;
     struct PreparedBidi {
@@ -688,6 +767,20 @@ public:
 			!std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
 			!std::isfinite(content_width) || content_width <= viewport.width)
 			throw std::invalid_argument("Invalid horizontal scroll region");
+        if (fixed_clips) {
+            // Keep one coordinate space for painting and text selection.
+            // Ordinary overflow already emits a padding clip, but wide
+            // tables otherwise have only a host-managed scroll viewport.
+            if (fixed_clips->boxes.emplace(key, viewport).second && fixed_clips->boxes.size() > 4096)
+                throw std::length_error("Horizontal scroll region limit exceeded");
+            const bool covered = !scene.commands.empty() &&
+                (scene.commands.back().kind == CommandKind::Clip ||
+                 scene.commands.back().kind == CommandKind::ClipPath) &&
+                scene.commands.back().box == box(viewport);
+            fixed_clips->added.push_back(!covered);
+            if (!covered) emit(CommandKind::Clip, box(viewport));
+            return;
+        }
 		auto found = horizontal_region_ids.find(key);
 		std::uint32_t id = 0;
 		if (found == horizontal_region_ids.end()) {
@@ -705,6 +798,12 @@ public:
 		horizontal_region_stack.push_back(id);
 	}
 	void end_horizontal_scroll_region() override {
+        if (fixed_clips) {
+            if (fixed_clips->added.empty()) throw std::logic_error("Unbalanced fixed viewport");
+            if (fixed_clips->added.back()) del_clip();
+            fixed_clips->added.pop_back();
+            return;
+        }
 		if (horizontal_region_stack.empty())
 			throw std::logic_error("Unbalanced horizontal scroll region");
 		horizontal_region_stack.pop_back();
@@ -927,7 +1026,7 @@ public:
             f != 0 && !out.text.empty()) {
             out.text_x = p.x;
             out.text_baseline = p.y + p.height - paint_fonts.at(f).descent;
-            out.shaped_text = platform.shape(out.text, f, document_language);
+            out.shaped_text = platform.shape(out.text, f, active_language);
         }
         push(std::move(out));
     }
@@ -956,7 +1055,7 @@ public:
         const auto& before = spacing_before ? *spacing_before : text_source.spacing_before;
         if (font != 0 && cjk_opening_spacing_boundary("\xE3\x80\x80", out.text) &&
             cjk_opening_spacing_boundary(before, out.text) &&
-            bookcore::html::grapheme_clusters(out.text, document_language).size() == 1) {
+            bookcore::html::grapheme_clusters(out.text, active_language).size() == 1) {
             const auto natural = platform.measure_directional(
                 out.text, font, direction == litehtml::direction_rtl);
             const auto em = platform.measure_directional(
@@ -969,15 +1068,26 @@ public:
         const bool valid_source = text_source.node != 0 && node != text_node_indexes.end() &&
             text_source.begin <= text_source.end &&
             text_source.end <= scene.text_nodes[node->second].text.size();
-        const bool exact = valid_source && painted_begin <= painted_end &&
-            painted_end <= painted_size &&
-            text_source.end - text_source.begin == painted_size;
+        const bool valid_paint = valid_source && painted_begin <= painted_end &&
+            painted_end <= painted_size;
+        const auto source_size = text_source.end - text_source.begin;
+        const bool exact = valid_paint && !text_source.conditional_hyphen && source_size == painted_size;
+        // A discretionary U+2010 has no source bytes when automatic. A visible
+        // soft hyphen represents exactly its original two bytes. Preserve the
+        // preceding clusters, even if painting splits this run for spacing.
+        const std::size_t replaced = text_source.replaces_soft_hyphen ? 2 : 0;
+        const bool hyphenated = valid_paint && text_source.conditional_hyphen &&
+            source_size >= replaced && painted_size == source_size - replaced + 3;
+        const auto source_offset = [&](std::size_t offset) {
+            if (hyphenated && offset >= painted_size - 3)
+                return offset >= painted_size ? text_source.end :
+                    text_source.end - static_cast<std::uint32_t>(replaced);
+            return text_source.begin + static_cast<std::uint32_t>(offset);
+        };
         if (valid_source) {
             out.text_node = text_source.node;
-            out.source_begin = exact ? text_source.begin + static_cast<std::uint32_t>(painted_begin) :
-                                       text_source.begin;
-            out.source_end = exact ? text_source.begin + static_cast<std::uint32_t>(painted_end) :
-                                     text_source.end;
+            out.source_begin = exact || hyphenated ? source_offset(painted_begin) : text_source.begin;
+            out.source_end = exact || hyphenated ? source_offset(painted_end) : text_source.end;
         }
         if (font != 0 && !out.text.empty()) {
             const bool complete_painted_source = valid_source && exact && painted_begin == 0 &&
@@ -985,23 +1095,23 @@ public:
             const auto shaped = complete_painted_source && text_source.shape_context
                 ? platform.shape_contextual_range_directional(
                     *text_source.shape_context, text_source.shape_begin,
-                    text_source.shape_end, font, document_language,
+                    text_source.shape_end, font, active_language,
                     direction == litehtml::direction_rtl)
                 : complete_painted_source
                 ? platform.shape_contextual_directional(
-                    out.text, font, document_language, text_source.shape_before,
+                    out.text, font, active_language, text_source.shape_before,
                     text_source.shape_after, direction == litehtml::direction_rtl)
                 : platform.shape_directional(
-                    out.text, font, document_language, direction == litehtml::direction_rtl);
+                    out.text, font, active_language, direction == litehtml::direction_rtl);
             if (shaped) {
                 auto anchored = std::make_shared<ShapedText>(*shaped);
                 for (auto& run : anchored->runs) {
-                    if (valid_source && exact) {
-                        run.source_begin += out.source_begin;
-                        run.source_end += out.source_begin;
+                    if (exact || hyphenated) {
+                        run.source_begin = source_offset(painted_begin + run.source_begin);
+                        run.source_end = source_offset(painted_begin + run.source_end);
                         for (auto& glyph : run.glyphs) {
-                            glyph.source_begin += out.source_begin;
-                            glyph.source_end += out.source_begin;
+                            glyph.source_begin = source_offset(painted_begin + glyph.source_begin);
+                            glyph.source_end = source_offset(painted_begin + glyph.source_end);
                         }
                     } else if (valid_source) {
                         run.source_begin = out.source_begin;
@@ -1038,6 +1148,10 @@ public:
         text_source.node = node;
         text_source.begin = begin;
         text_source.end = end;
+    }
+    void set_conditional_hyphen(bool replaces_soft_hyphen) override {
+        text_source.conditional_hyphen = true;
+        text_source.replaces_soft_hyphen = replaces_soft_hyphen;
     }
     void set_text_context(const litehtml::string& before,
                           const litehtml::string& after) override {
@@ -1406,10 +1520,10 @@ public:
             : platform.measure_contextual_directional(
                 text, static_cast<std::uint32_t>(font), before, after, rtl);
         const std::string run(text);
-        const bool cjk_language=document_language.rfind("zh",0)==0 ||
-            document_language.rfind("ja",0)==0 || document_language.rfind("ko",0)==0;
+        const bool cjk_language=active_language.rfind("zh",0)==0 ||
+            active_language.rfind("ja",0)==0 || active_language.rfind("ko",0)==0;
         if ((cjk_language || has_cjk_typographic_context(run)) && may_need_cjk_spacing(run)) {
-            const auto clusters=bookcore::html::grapheme_clusters(run,document_language);
+            const auto clusters=bookcore::html::grapheme_clusters(run,active_language);
             const auto full_cjk=[](const std::string& value) {
                 return value=="\xE2\x80\x98" || value=="\xE2\x80\x99" ||
                     value=="\xE2\x80\x9C" || value=="\xE2\x80\x9D" ||
@@ -1496,8 +1610,8 @@ public:
         if (values.size() != clusters.size())
             return document_container::text_advances(text, font, clusters, direction);
         const auto spacing = word_spacing.at(font);
-        const bool cjk_language=document_language.rfind("zh",0)==0 ||
-            document_language.rfind("ja",0)==0 || document_language.rfind("ko",0)==0;
+        const bool cjk_language=active_language.rfind("zh",0)==0 ||
+            active_language.rfind("ja",0)==0 || active_language.rfind("ko",0)==0;
         const bool cjk=cjk_language || has_cjk_typographic_context(text);
         bool needs_em = cjk_language && std::any_of(clusters.begin(), clusters.end(),
             [](const auto& cluster) {
@@ -1528,11 +1642,11 @@ public:
     litehtml::pixel_t text_spacing_trim(const litehtml::string& before, litehtml::uint_ptr font,
                                         const litehtml::string& after,
                                         litehtml::pixel_t before_width) override {
-        const bool cjk=document_language.rfind("zh",0)==0 || document_language.rfind("ja",0)==0 ||
-            document_language.rfind("ko",0)==0 || has_cjk_typographic_context(before) ||
+        const bool cjk=active_language.rfind("zh",0)==0 || active_language.rfind("ja",0)==0 ||
+            active_language.rfind("ko",0)==0 || has_cjk_typographic_context(before) ||
             has_cjk_typographic_context(after);
-        const bool cjk_language=document_language.rfind("zh",0)==0 ||
-            document_language.rfind("ja",0)==0 || document_language.rfind("ko",0)==0;
+        const bool cjk_language=active_language.rfind("zh",0)==0 ||
+            active_language.rfind("ja",0)==0 || active_language.rfind("ko",0)==0;
         if(!cjk || !cjk_closing_spacing_boundary(before,after,cjk_language)) return before_width;
         std::size_t start=before.empty()?0:before.size()-1;
         while(start>0 && (static_cast<unsigned char>(before[start])&0xc0)==0x80) --start;
@@ -1549,8 +1663,8 @@ public:
                                               const litehtml::string& after,
                                               litehtml::uint_ptr font,
                                               litehtml::pixel_t after_width) override {
-        const bool cjk=document_language.rfind("zh",0)==0 || document_language.rfind("ja",0)==0 ||
-            document_language.rfind("ko",0)==0 || has_cjk_typographic_context(before) ||
+        const bool cjk=active_language.rfind("zh",0)==0 || active_language.rfind("ja",0)==0 ||
+            active_language.rfind("ko",0)==0 || has_cjk_typographic_context(before) ||
             has_cjk_typographic_context(after);
         if(!cjk || !cjk_opening_spacing_boundary(before,after)) return after_width;
         std::size_t end=1;
@@ -1571,15 +1685,15 @@ public:
     litehtml::pixel_t text_line_end_trim(const litehtml::string& text, litehtml::uint_ptr font,
                                          litehtml::pixel_t width) override {
         width = std::max(0.f, width - (text.empty() ? 0.f : tracking(font)));
-        const bool cjk=document_language.rfind("zh",0)==0 || document_language.rfind("ja",0)==0 ||
-            document_language.rfind("ko",0)==0 || has_cjk_typographic_context(text);
+        const bool cjk=active_language.rfind("zh",0)==0 || active_language.rfind("ja",0)==0 ||
+            active_language.rfind("ko",0)==0 || has_cjk_typographic_context(text);
         if(!cjk || !cjk_line_end_spacing_boundary(text)) return width;
         std::size_t start=text.size()-1;
         while(start>0 && (static_cast<unsigned char>(text[start])&0xc0)==0x80) --start;
         const auto tail=text.substr(start);
         const auto em=platform.measure("\xE6\xB0\xB4",static_cast<std::uint32_t>(font));
-        const bool cjk_language=document_language.rfind("zh",0)==0 ||
-            document_language.rfind("ja",0)==0 || document_language.rfind("ko",0)==0;
+        const bool cjk_language=active_language.rfind("zh",0)==0 ||
+            active_language.rfind("ja",0)==0 || active_language.rfind("ko",0)==0;
         const bool quote=tail=="\xE2\x80\x99" || tail=="\xE2\x80\x9D";
         const auto closing=cjk_language && quote ? em :
             platform.measure(tail,static_cast<std::uint32_t>(font));
@@ -1595,7 +1709,7 @@ public:
         const auto spacing = word_spacing.at(font);
         if (spacing == 0 || word_separators(text).empty()) {
             const std::string run(text);
-            const auto clusters=bookcore::html::grapheme_clusters(run,document_language);
+            const auto clusters=bookcore::html::grapheme_clusters(run,active_language);
             // A single grapheme has no internal glyph origin to reposition.
             // Its authoritative box and contextual shape are consumed below;
             // measuring two extra advance arrays here only repeats font
@@ -1737,10 +1851,10 @@ public:
 				? platform.text_decoration_ink_range(
 					*text_source.shape_context, text_source.shape_begin,
 					text_source.shape_end, static_cast<std::uint32_t>(font),
-					document_language, direction == litehtml::direction_rtl,
+					active_language, direction == litehtml::direction_rtl,
 					lane_top - glyph_baseline, lane_bottom - glyph_baseline)
 				: platform.text_decoration_ink(
-					raw, static_cast<std::uint32_t>(font), document_language,
+					raw, static_cast<std::uint32_t>(font), active_language,
 					text_source.shape_before, text_source.shape_after,
 					direction == litehtml::direction_rtl,
 					lane_top - glyph_baseline, lane_bottom - glyph_baseline);
@@ -2395,6 +2509,9 @@ public:
             warn("Repeated or excessive CSS import skipped"); return;
         }
         text = platform.read_css(resolved);
+        // Existing hosts expose empty content for both an empty stylesheet
+        // and a failed local lookup. Do not misreport either as a network error.
+        if (text.empty()) warn("External stylesheet is empty or unavailable");
     }
     void font_face(const litehtml::css_token_vector& tokens, const std::string& from) override {
         if (++font_face_count > 256) { warn("Font face count limit reached"); return; }
@@ -2426,7 +2543,7 @@ public:
         auto dimensions = bookcore::svg::size(source);
         auto key = "inline-svg:" + std::to_string(scene.svgs.size());
         scene.svgs.push_back({key, source, base});
-        return std::make_shared<SvgElement>(doc, dimensions, [this, key](Box p) {
+        return std::make_shared<SvgElement>(doc, key, dimensions, [this, key](Box p) {
             emit(CommandKind::Svg, p, 0, 0, key);
         });
     }
@@ -2438,7 +2555,7 @@ public:
             if (lang == attributes.end()) lang = attributes.find("xml:lang");
             if (lang != attributes.end()) {
                 document_language = normalize_document_language(lang->second);
-                platform.set_language(document_language);
+                set_text_language(document_language);
             }
         }
         if (name == "audio" || name == "video") {
@@ -2490,7 +2607,9 @@ public:
                     }
                 });
         }
-        if (name == "svg" || name == "math")
+        if (name == "math" || name == "mfrac")
+            return std::make_shared<litehtml::el_math>(doc);
+        if (name == "svg")
             warn("Specialized element rendering pending: " + name);
         return nullptr;
     }
@@ -2499,15 +2618,24 @@ public:
         m.device_width = width; m.device_height = height; m.color = 8; m.resolution = 96;
     }
     void report_layout_warning(const litehtml::string& message) override { warn(message); }
+    std::string normalize_language(const std::string& value) const override {
+        return normalize_document_language(value);
+    }
+    const std::string& text_language() const override { return active_language; }
+    void set_text_language(const std::string& value) override {
+        if (value == active_language) return;
+        active_language = value;
+        platform.set_language(active_language);
+    }
     void get_language(litehtml::string& language, litehtml::string& culture) const override {
         language = document_language; culture.clear();
     }
     void split_text(const char* text, const std::function<void(const char*)>& word,
                     const std::function<void(const char*)>& space) override {
-        split_html_text(text, document_language, word, space);
+        split_html_text(text, active_language, word, space);
     }
     std::vector<unsigned char> line_breaks(const std::string& text) override {
-        return text_breaks(text, document_language);
+        return text_breaks(text, active_language);
     }
     std::vector<unsigned char> line_breaks(const std::string& text,
         litehtml::line_break mode) override {
@@ -2516,163 +2644,68 @@ public:
             mode == litehtml::line_break_strict ? LineBreakMode::Strict :
             mode == litehtml::line_break_anywhere ? LineBreakMode::Anywhere :
             LineBreakMode::Auto;
-        return text_breaks(text, document_language, mapped);
+        return text_breaks(text, active_language, mapped);
     }
     std::vector<unsigned char> break_all_line_breaks(const std::string& text) override {
-        return break_all_text_breaks(text, document_language);
+        return break_all_text_breaks(text, active_language);
     }
     std::vector<unsigned char> automatic_hyphen_breaks(const std::string& text) override {
-        return bookcore::html::automatic_hyphen_breaks(text, document_language);
+        return bookcore::html::automatic_hyphen_breaks(text, active_language);
     }
     std::vector<litehtml::string> grapheme_clusters(const litehtml::string& text) override {
-        return bookcore::html::grapheme_clusters(text, document_language);
+        return bookcore::html::grapheme_clusters(text, active_language);
     }
 };
 }
-static Scene layout_impl(
-        const std::string& source, const std::string& path, float w, float h, Platform& platform,
-        const std::string& reader_styles, const std::string& document_language,
-        const std::function<void(const Scene&)>* preview_ready = nullptr,
-        float preview_top = 0, float preview_bottom = 0,
-        const LayoutStageCallback* stage_ready = nullptr) {
-    const auto stage = [&](LayoutStage value) {
-        if (stage_ready && *stage_ready) (*stage_ready)(value);
-    };
+namespace {
+void validate_viewport(const std::string& source, float w, float h, Platform& platform,
+                       const std::string& reader_styles) {
     platform.check_cancelled();
     if (!std::isfinite(w) || !std::isfinite(h) || w <= 0 || h <= 0)
         throw std::invalid_argument("Invalid HTML viewport");
     if (!std::isfinite(platform.device_scale()) || platform.device_scale() <= 0)
         throw std::invalid_argument("Invalid HTML device scale");
-    if (source.size() > 16 * 1024 * 1024) throw std::invalid_argument("HTML source exceeds 16 MiB");
-    if (reader_styles.size() > 256 * 1024)
-        throw std::invalid_argument("Reader stylesheet exceeds 256 KiB");
-    const float first_preview_bottom = std::min(preview_bottom, preview_top + h);
-    constexpr std::size_t minimum_text_compaction_source_bytes = 4096;
-    Container container(platform, path, w, h, document_language, stage_ready,
-                        first_preview_bottom, preview_bottom,
-                        source.size() >= minimum_text_compaction_source_bytes);
-    // Reader styles are a separate cascade layer, never injected into or used
-    // to rewrite the source document. Empty preserves raw author mode.
+    if (source.size() > detail::html_source_limit) throw std::length_error("HTML source exceeds 16 MiB");
+    if (reader_styles.size() > detail::reader_style_limit)
+        throw std::length_error("Reader stylesheet exceeds 256 KiB");
+}
+}
+
+std::string detail::reading_language(const std::string& value) {
+    return normalize_document_language(value);
+}
+
+void detail::with_flow_document(const std::string& source, const std::string& path,
+                                float w, float h, Platform& platform,
+                                const std::string& reader_styles, const std::string& language,
+                                const LayoutStageCallback& stages, const FlowVisitor& visitor) {
+    validate_viewport(source, w, h, platform, reader_styles);
+    Container container(platform, path, w, h, language, &stages);
+    container.flow_columns = true;
+    // Pagination preferences belong to the book layout policy. Keep them
+    // in the UA cascade so authors and readers can explicitly select auto.
+    static const std::string flow_defaults = std::string(litehtml::flow_master_css) +
+        "\n[hidden] { display: none }"
+        "\nh1,h2,h3,h4,h5,h6,caption { break-after: avoid; break-inside: avoid }";
     auto doc = litehtml::document::createFromString(
         litehtml::estring(source, litehtml::encoding::utf_8), &container,
-        litehtml::master_css, reader_styles);
-    if (!doc) throw std::runtime_error("HTML parsing failed");
-    stage(LayoutStage::DocumentCreated);
+        flow_defaults, reader_styles, litehtml::document::build_stage::styled_dom);
+    if (!doc || !doc->root()) throw std::runtime_error("HTML parsing failed");
     platform.check_cancelled();
-    bool preview_published = false;
-    const auto root_tag = std::dynamic_pointer_cast<litehtml::html_tag>(doc->root());
-    auto preview_defer_reason = root_tag && root_tag->has_first_line_styles()
-        ? std::optional<LayoutStage>(LayoutStage::PreviewDeferredFirstLine)
-        : authoritative_preview_defer_reason(doc->root(), w, h);
-    if (preview_ready && preview_defer_reason) stage(*preview_defer_reason);
-    const bool can_publish_during_first_layout = !preview_defer_reason;
-    if (preview_ready && can_publish_during_first_layout) {
-        container.frontier_ready = [&](const std::shared_ptr<litehtml::render_item>& body,
-                                       const std::shared_ptr<litehtml::render_item>& completed,
-                                       float bottom, float body_width,
-                                       float published_bottom) {
-            platform.check_cancelled();
-            if (!body->src_el()->is_body()) {
-                const auto pending = nested_frontier_positions(body, bottom);
-                if (!pending) throw std::logic_error("Nested frontier lost its active layout stack");
-                PendingFrontier saved;
-                std::vector<std::pair<std::shared_ptr<litehtml::render_item>, bool>> future;
-                auto prefix_end = completed;
-                for (const auto& [item, position] : *pending) {
-                    saved.emplace_back(item, item->pos());
-                    item->pos() = position;
-                    bool after_prefix = false;
-                    for (const auto& child : item->children()) {
-                        if (after_prefix) {
-                            future.emplace_back(child, child->skip());
-                            child->skip(true);
-                        }
-                        if (child == prefix_end) after_prefix = true;
-                    }
-                    prefix_end = item;
-                }
-                const auto restore = [&] {
-                    for (auto& [item, skipped] : future) item->skip(skipped);
-                    for (auto& [item, position] : saved) item->pos() = position;
-                };
-                container.scene.width = w;
-                container.scene.height = std::max(h, published_bottom);
-                const litehtml::position preview_clip(
-                    0, preview_top, w, published_bottom - preview_top);
-                try {
-                    doc->draw(0, 0, 0, &preview_clip);
-                    platform.check_cancelled();
-                    container.text_paint_boundary();
-					container.coalesce_plain_text_commands();
-                    stage(LayoutStage::PreviewPaintComplete);
-                    (*preview_ready)(container.scene);
-                    preview_published = true;
-                    platform.check_cancelled();
-                    container.reset_paint_commands();
-                } catch (...) { restore(); throw; }
-                restore();
-                return;
-            }
-            auto body_position = body->pos();
-            // render_item_block::_render recalculates this position after its
-            // children return, using the margin that child-margin collapse may
-            // have just propagated into the body.  The frontier callback runs
-            // inside that child loop, so reproduce that pending final-position
-            // adjustment for the provisional draw.
-            const auto authored_margin_top =
-                body->css().get_margins().top.calc_percent(body_width);
-            body->pos().y += body->get_margins().top - authored_margin_top;
-            body->pos().width = body_width;
-            body->pos().height = bottom;
+    if (stages) stages(LayoutStage::DocumentCreated);
+    visitor(doc->root(), std::move(container.scene), container.document_language);
+}
 
-            std::vector<std::pair<std::shared_ptr<litehtml::render_item>, litehtml::position>> ancestors;
-            for (auto ancestor = body->parent(); ancestor; ancestor = ancestor->parent()) {
-                ancestors.emplace_back(ancestor, ancestor->pos());
-                if (ancestor->pos().width <= 0) ancestor->pos().width = w;
-                ancestor->pos().height = std::max(ancestor->pos().height, published_bottom);
-            }
+bool detail::inline_svg_info(const litehtml::element& element, std::string& key, Box& intrinsic) {
+    const auto* svg = dynamic_cast<const SvgElement*>(&element);
+    if (!svg) return false;
+    key = svg->svg_key();
+    const auto size = svg->svg_size();
+    intrinsic = {0, 0, size.width, size.height};
+    return true;
+}
 
-            std::vector<std::pair<std::shared_ptr<litehtml::render_item>, bool>> future;
-            bool after_completed = false;
-            for (const auto& child : body->children()) {
-                if (after_completed) {
-                    future.emplace_back(child, child->skip());
-                    child->skip(true);
-                }
-                if (child == completed) after_completed = true;
-            }
-
-            container.scene.width = w;
-            container.scene.height = std::max(h, published_bottom);
-            const litehtml::position preview_clip(
-                0, preview_top, container.scene.width, published_bottom - preview_top);
-            try {
-                doc->draw(0, 0, 0, &preview_clip);
-                platform.check_cancelled();
-                container.text_paint_boundary();
-				container.coalesce_plain_text_commands();
-                stage(LayoutStage::PreviewPaintComplete);
-                (*preview_ready)(container.scene);
-                preview_published = true;
-                platform.check_cancelled();
-                container.reset_paint_commands();
-            } catch (...) {
-                for (auto& [item, skipped] : future) item->skip(skipped);
-                for (auto& [item, position] : ancestors) item->pos() = position;
-                body->pos() = body_position;
-                throw;
-            }
-            for (auto& [item, skipped] : future) item->skip(skipped);
-            for (auto& [item, position] : ancestors) item->pos() = position;
-            body->pos() = body_position;
-        };
-    }
-    doc->render(w);
-    container.frontier_ready = {};
-    stage(LayoutStage::LayoutComplete);
-    platform.check_cancelled();
-    container.scene.width = std::max(w, doc->width());
-    container.scene.height = std::max(h, doc->height());
+static void collect_fragmentation(Container& container, const std::shared_ptr<litehtml::document>& doc) {
 	std::vector<litehtml::fragmentation_boundary> layout_breaks;
 	doc->get_fragmentation_breaks(layout_breaks);
 	if (layout_breaks.size() > 500000)
@@ -2688,17 +2721,8 @@ static Scene layout_impl(
 			? FragmentationRule::Force
 			: value.rule == litehtml::fragmentation_break_avoid
 				? FragmentationRule::Avoid : FragmentationRule::Allow;
-		const auto page_side = value.rule == litehtml::fragmentation_break_force_left
-			? FragmentationPageSide::Left
-			: value.rule == litehtml::fragmentation_break_force_right
-				? FragmentationPageSide::Right
-				: value.rule == litehtml::fragmentation_break_force_recto
-					? FragmentationPageSide::Recto
-					: value.rule == litehtml::fragmentation_break_force_verso
-						? FragmentationPageSide::Verso
-						: FragmentationPageSide::Any;
 		container.scene.fragmentation_breaks.push_back({
-			std::clamp(value.position, 0.f, container.scene.height), rule, page_side,
+			std::clamp(value.position, 0.f, container.scene.height), rule, detail::page_side(value.rule),
 		});
 	}
 	std::vector<litehtml::float_fragmentation_region> float_regions;
@@ -2823,15 +2847,167 @@ static Scene layout_impl(
 		container.register_table_fragmentation_context(
 			source.key, container.scene.table_fragmentation_contexts.back().id);
 	}
+}
+
+static Scene layout_impl(
+        const std::string& source, const std::string& path, float w, float h, Platform& platform,
+        const std::string& reader_styles, const std::string& document_language,
+        const std::function<void(const Scene&)>* preview_ready = nullptr,
+        float preview_top = 0, float preview_bottom = 0,
+        const LayoutStageCallback* stage_ready = nullptr, bool fixed = false) {
+    const auto stage = [&](LayoutStage value) {
+        if (stage_ready && *stage_ready) (*stage_ready)(value);
+    };
+    validate_viewport(source, w, h, platform, reader_styles);
+    const float first_preview_bottom = std::min(preview_bottom, preview_top + h);
+    constexpr std::size_t minimum_text_compaction_source_bytes = 4096;
+    Container container(platform, path, w, h, document_language, stage_ready,
+                        first_preview_bottom, preview_bottom,
+                        source.size() >= minimum_text_compaction_source_bytes);
+    if (fixed) container.fixed_clips.emplace();
+    // Reader styles are a separate cascade layer, never injected into or used
+    // to rewrite the source document. Empty preserves raw author mode.
+    auto doc = litehtml::document::createFromString(
+        litehtml::estring(source, litehtml::encoding::utf_8), &container,
+        litehtml::master_css, reader_styles);
+    if (!doc) throw std::runtime_error("HTML parsing failed");
+    detail::collect_reading_order(doc->root(), container.scene, platform, path);
+    stage(LayoutStage::DocumentCreated);
+    platform.check_cancelled();
+    bool preview_published = false;
+    const auto root_tag = std::dynamic_pointer_cast<litehtml::html_tag>(doc->root());
+    auto preview_defer_reason = root_tag && root_tag->has_first_line_styles()
+        ? std::optional<LayoutStage>(LayoutStage::PreviewDeferredFirstLine)
+        : authoritative_preview_defer_reason(doc->root(), w, h);
+    if (preview_ready && preview_defer_reason) stage(*preview_defer_reason);
+    const bool can_publish_during_first_layout = !preview_defer_reason;
+    if (preview_ready && can_publish_during_first_layout) {
+        container.frontier_ready = [&](const std::shared_ptr<litehtml::render_item>& body,
+                                       const std::shared_ptr<litehtml::render_item>& completed,
+                                       float bottom, float body_width,
+                                       float published_bottom) {
+            platform.check_cancelled();
+            if (!body->src_el()->is_body()) {
+                const auto pending = nested_frontier_positions(body, bottom);
+                if (!pending) throw std::logic_error("Nested frontier lost its active layout stack");
+                PendingFrontier saved;
+                std::vector<std::pair<std::shared_ptr<litehtml::render_item>, bool>> future;
+                auto prefix_end = completed;
+                for (const auto& [item, position] : *pending) {
+                    saved.emplace_back(item, item->pos());
+                    item->pos() = position;
+                    bool after_prefix = false;
+                    for (const auto& child : item->children()) {
+                        if (after_prefix) {
+                            future.emplace_back(child, child->skip());
+                            child->skip(true);
+                        }
+                        if (child == prefix_end) after_prefix = true;
+                    }
+                    prefix_end = item;
+                }
+                const auto restore = [&] {
+                    for (auto& [item, skipped] : future) item->skip(skipped);
+                    for (auto& [item, position] : saved) item->pos() = position;
+                };
+                container.scene.width = w;
+                container.scene.height = std::max(h, published_bottom);
+                const litehtml::position preview_clip(
+                    0, preview_top, w, published_bottom - preview_top);
+                try {
+                    doc->draw(0, 0, 0, &preview_clip);
+                    platform.check_cancelled();
+                    container.text_paint_boundary();
+					container.coalesce_plain_text_commands();
+                    stage(LayoutStage::PreviewPaintComplete);
+                    (*preview_ready)(container.scene);
+                    preview_published = true;
+                    platform.check_cancelled();
+                    container.reset_paint_commands();
+                } catch (...) { restore(); throw; }
+                restore();
+                return;
+            }
+            auto body_position = body->pos();
+            // render_item_block::_render recalculates this position after its
+            // children return, using the margin that child-margin collapse may
+            // have just propagated into the body.  The frontier callback runs
+            // inside that child loop, so reproduce that pending final-position
+            // adjustment for the provisional draw.
+            const auto authored_margin_top =
+                body->css().get_margins().top.calc_percent(body_width);
+            body->pos().y += body->get_margins().top - authored_margin_top;
+            body->pos().width = body_width;
+            body->pos().height = bottom;
+
+            std::vector<std::pair<std::shared_ptr<litehtml::render_item>, litehtml::position>> ancestors;
+            for (auto ancestor = body->parent(); ancestor; ancestor = ancestor->parent()) {
+                ancestors.emplace_back(ancestor, ancestor->pos());
+                if (ancestor->pos().width <= 0) ancestor->pos().width = w;
+                ancestor->pos().height = std::max(ancestor->pos().height, published_bottom);
+            }
+
+            std::vector<std::pair<std::shared_ptr<litehtml::render_item>, bool>> future;
+            bool after_completed = false;
+            for (const auto& child : body->children()) {
+                if (after_completed) {
+                    future.emplace_back(child, child->skip());
+                    child->skip(true);
+                }
+                if (child == completed) after_completed = true;
+            }
+
+            container.scene.width = w;
+            container.scene.height = std::max(h, published_bottom);
+            const litehtml::position preview_clip(
+                0, preview_top, container.scene.width, published_bottom - preview_top);
+            try {
+                doc->draw(0, 0, 0, &preview_clip);
+                platform.check_cancelled();
+                container.text_paint_boundary();
+				container.coalesce_plain_text_commands();
+                stage(LayoutStage::PreviewPaintComplete);
+                (*preview_ready)(container.scene);
+                preview_published = true;
+                platform.check_cancelled();
+                container.reset_paint_commands();
+            } catch (...) {
+                for (auto& [item, skipped] : future) item->skip(skipped);
+                for (auto& [item, position] : ancestors) item->pos() = position;
+                body->pos() = body_position;
+                throw;
+            }
+            for (auto& [item, skipped] : future) item->skip(skipped);
+            for (auto& [item, position] : ancestors) item->pos() = position;
+            body->pos() = body_position;
+        };
+    }
+    doc->render(w);
+    container.frontier_ready = {};
+    stage(LayoutStage::LayoutComplete);
+    platform.check_cancelled();
+    // A pre-paginated document has one immutable containing block.
+    // Overshoot is clipped by its page slot and never creates another page.
+    container.scene.width = fixed ? w : std::max(w, doc->width());
+    container.scene.height = fixed ? h : std::max(h, doc->height());
+    if (fixed)
+        container.scene.fragmentation_breaks = {{0, FragmentationRule::Allow}, {h, FragmentationRule::Allow}};
+    else collect_fragmentation(container, doc);
     std::unordered_set<std::string> anchor_ids;
     InlineFootnotes inline_notes(doc->root());
+    detail::PrintPageMarkers<std::size_t> page_markers;
     litehtml::position::vector inline_anchor_scratch;
 	std::vector<std::shared_ptr<litehtml::render_item>> link_renderers;
 	std::vector<std::shared_ptr<litehtml::render_item>> media_renderers;
 	std::size_t media_source_count = 0;
     collect_element_interactions(
-		doc->root(), container.scene, anchor_ids, inline_notes, inline_anchor_scratch,
+		doc->root(), container.scene, anchor_ids, inline_notes, page_markers, inline_anchor_scratch,
 		link_renderers, media_renderers, media_source_count);
+    const auto place_print_pages = [&] {
+        page_markers.place(container.scene, 0, platform, [&](std::size_t index, Box bounds) {
+            container.scene.anchors.at(index).bounds = bounds;
+        });
+    };
     stage(LayoutStage::InteractionsComplete);
     platform.check_cancelled();
     if (preview_ready && !preview_published) {
@@ -2841,6 +3017,7 @@ static Scene layout_impl(
         platform.check_cancelled();
         container.text_paint_boundary();
 		container.coalesce_plain_text_commands();
+        place_print_pages();
         stage(LayoutStage::PreviewPaintComplete);
         (*preview_ready)(container.scene);
         platform.check_cancelled();
@@ -2852,10 +3029,16 @@ static Scene layout_impl(
     container.text_paint_boundary();
 	container.coalesce_plain_text_commands();
 	container.finalize_table_fragment_edges();
-	assign_interaction_scroll_regions(
-		container.scene.links, link_renderers, container.horizontal_region_ids);
-	assign_interaction_scroll_regions(
-		container.scene.media_regions, media_renderers, container.horizontal_region_ids);
+    place_print_pages();
+    if (container.fixed_clips) {
+        container.fixed_clips->apply(container.scene.links, link_renderers, w, h);
+        container.fixed_clips->apply(container.scene.media_regions, media_renderers, w, h);
+    } else {
+        assign_interaction_scroll_regions(
+            container.scene.links, link_renderers, container.horizontal_region_ids);
+        assign_interaction_scroll_regions(
+            container.scene.media_regions, media_renderers, container.horizontal_region_ids);
+    }
     stage(LayoutStage::FullPaintComplete);
     return std::move(container.scene);
 }
@@ -2863,6 +3046,11 @@ static Scene layout_impl(
 Scene layout(const std::string& source, const std::string& path, float w, float h, Platform& platform,
              const std::string& reader_styles, const std::string& document_language) {
     return layout_impl(source, path, w, h, platform, reader_styles, document_language);
+}
+
+Scene detail::layout_fixed_xhtml(const std::string& source, const std::string& path, float w, float h,
+                                  Platform& platform, const std::string& language) {
+    return layout_impl(source, path, w, h, platform, {}, language, nullptr, 0, 0, nullptr, true);
 }
 
 Scene layout_staged(

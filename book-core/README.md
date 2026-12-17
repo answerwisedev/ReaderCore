@@ -4,6 +4,61 @@
 
 ## Module boundaries
 
+### Fixed-layout EPUB
+
+Use [epub_fixed.h](include/book/core/epub_fixed.h) for pre-paginated
+spine items. A `RenditionPlan` groups the book's pages for a viewport.
+`layout_fixed_page` lays each document out in its own coordinates.
+`FixedViewIndex` maps display positions and selections back to each source.
+See the [illustrated spread and C++ example](../conformance/fixed/README.md)
+for sizing, clipping and object lifetimes.
+
+### Reading order
+
+Override `Platform::wants_reading_order()` to collect a chapter's headings,
+links, illustration labels, language changes and text sources during layout.
+Use [ReadingIndex](include/book/core/html_reading.h) to navigate by ID,
+choose which annotations to read and map speech offsets to the original
+UTF-8 text. The [sample EPUB and host example](../conformance/reading/README.md)
+show how to highlight text after a change in type size.
+
+### EPUB media overlays
+
+[MediaOverlay and OverlayTimeline](include/book/core/epub_media_overlay.h)
+load SMIL on demand, preserve nested sequences and map between the playback
+timeline and offsets in individual recordings. These APIs also build with
+the HTML and text engines disabled. Use
+[OverlayTextIndex](include/book/core/epub_overlay_index.h) on a scene with
+reading order to locate a timed passage or seek from a text selection.
+See [The Night Post](../conformance/overlays/README.md) for playback and tests.
+
+### Experimental layout paths
+
+See [finite pages](../conformance/experiments/flow.md) for vertical text,
+ruby, horizontal illustrated pages, selection, cancellation and resuming
+from a local checkpoint. The [illustrated sample](../conformance/illustrated/README.md)
+shows line widths changing around images and captions at page boundaries.
+The [table sample](../conformance/tables/README.md) tests continuation of
+large rows, generated headings and selection in adjacent columns.
+The [footnote sample](../conformance/footnotes/README.md) exercises the
+space reserved by local citations, page-bottom continuations and return
+links. The [column gallery](../conformance/columns/README.md) compares
+sequential and balanced tracks within the same page. The [vertical samples](../conformance/vertical/README.md)
+cover inline horizontal text, punctuation, annotation and selection.
+The [MathML sample](../conformance/math/README.md) uses horizontal Flow
+to lay out inline and display equations. [`MathNavigator`](include/book/core/html_math.h)
+maps operands to UTF-8 source ranges and handles taps on formula boxes.
+
+Scene cache v36 adds optional reading order and retains formula trees,
+`TextAxis::MathStretch`, glyph scales, local note placement and column ownership.
+Rebuild older snapshots from the publication and recompile hosts against
+the new headers. The [reference painter](../examples/render/painter.cpp)
+shows how to scale a fallback delimiter around its text origin.
+
+[Rich chapter pagination](../conformance/experiments/pagination.md) covers
+the independent slicing cursor, local note continuation and standalone
+illustrations. The two original EPUB fixtures are built offline.
+
 ### Kindle publication normalization
 
 `mobi_publication.h` reconstructs MOBI, AZW and AZW3 directly into a persistent
@@ -441,6 +496,40 @@ style, notes, tombstones and synchronization remain native-shell data; BookCore
 only owns portable anchoring and range geometry. Android resolves a chapter's
 stored selectors in one native batch and caches their paint rectangles rather
 than scanning text or rebuilding geometry during every frame.
+
+### Restoring annotations after edits
+
+Reuse one `SceneTextIndex` per immutable chapter. Its first search, capture or
+resolution builds a UTF-8 stream and node offsets shared by subsequent queries.
+Geometry-only use does not allocate this copy. The standalone
+`resolve_text_quote` function constructs the stream for each call.
+
+The BQA1 format and `Hint`, `Exact`, `Context` match values are unchanged.
+A valid DOM address must agree with the saved quote and endpoint contexts.
+For a moved quote, matching context outside the selected text counts once,
+even where the two endpoint windows overlap. A tie or contradictory evidence
+returns `TextQuoteStatus::Ambiguous` from `resolve_selector_detailed` or
+`resolve_text_quote_detailed`. A missing target returns `NotFound`. Both
+produce `std::nullopt` through the original optional APIs. Preserve the saved
+selector and note in either case. Offer manual reattachment before replacing it.
+
+Keep the book and spine identity alongside the selector. BQA1 cannot detect a
+different passage that occupies the same DOM address and duplicates all saved
+text and context. A bookmark or oversized range needs nonempty context for
+recovery. Use the default capture limits unless the host has stronger evidence.
+
+To measure restoration of 512 annotations in a synthetic 2,048-paragraph
+chapter before and after inserting a paragraph with the same short quote,
+configure a Release build with `READER_CORE_BUILD_TESTS=ON` and run
+
+```sh
+cmake --build build --target book_core_text_quote_benchmark
+./build/book-core/book_core_text_quote_benchmark
+```
+
+The benchmark times the resolution loop including first-use indexing. It checks
+each returned range and exits with an error on wrong or unresolved results.
+Timing is machine-dependent and excluded from CTest.
 
 ## Current core foundation
 

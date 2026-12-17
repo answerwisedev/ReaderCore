@@ -1,435 +1,101 @@
 #include "book/core/epub_publication.h"
+#include "epub_fixed_input.h"
+#include "epub_xml.h"
+#include "utf8_validation.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <limits>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace bookcore::epub {
 namespace {
 
-[[noreturn]] void fail(const std::string& message) {
-    throw PublicationError(message);
-}
+using namespace xml;
 
-bool ascii_equal(std::string_view left, std::string_view right) {
-    if (left.size() != right.size()) return false;
-    for (std::size_t i = 0; i < left.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(left[i])) !=
-            std::tolower(static_cast<unsigned char>(right[i]))) return false;
-    }
-    return true;
-}
-
-std::string_view local_name(std::string_view name) {
-    const auto separator = name.rfind(':');
-    return separator == std::string_view::npos ? name : name.substr(separator + 1);
-}
-
-bool xml_space(char value) {
-    return value == ' ' || value == '\t' || value == '\r' || value == '\n';
-}
-
-std::vector<std::string> tokens(std::string_view value) {
-    std::vector<std::string> output;
-    for (std::size_t start = 0; start < value.size();) {
-        while (start < value.size() && xml_space(value[start])) ++start;
-        auto end = start;
-        while (end < value.size() && !xml_space(value[end])) ++end;
-        if (end > start) output.emplace_back(value.substr(start, end - start));
-        start = end;
-    }
-    return output;
-}
-
-bool has_token(const std::vector<std::string>& values, std::string_view expected) {
-    return std::any_of(values.begin(), values.end(), [&](const auto& value) {
-        return ascii_equal(value, expected);
-    });
-}
-
-void append_utf8(std::string& output, std::uint32_t scalar) {
-    if (scalar > 0x10ffff || scalar == 0 || (scalar >= 0xd800 && scalar <= 0xdfff))
-        fail("Invalid XML character reference");
-    if (scalar <= 0x7f) output.push_back(static_cast<char>(scalar));
-    else if (scalar <= 0x7ff) {
-        output.push_back(static_cast<char>(0xc0 | (scalar >> 6)));
-        output.push_back(static_cast<char>(0x80 | (scalar & 0x3f)));
-    } else if (scalar <= 0xffff) {
-        output.push_back(static_cast<char>(0xe0 | (scalar >> 12)));
-        output.push_back(static_cast<char>(0x80 | ((scalar >> 6) & 0x3f)));
-        output.push_back(static_cast<char>(0x80 | (scalar & 0x3f)));
-    } else {
-        output.push_back(static_cast<char>(0xf0 | (scalar >> 18)));
-        output.push_back(static_cast<char>(0x80 | ((scalar >> 12) & 0x3f)));
-        output.push_back(static_cast<char>(0x80 | ((scalar >> 6) & 0x3f)));
-        output.push_back(static_cast<char>(0x80 | (scalar & 0x3f)));
-    }
-}
-
-std::string decode_entities(std::string_view value) {
-    std::string output;
-    output.reserve(value.size());
-    for (std::size_t index = 0; index < value.size();) {
-        if (value[index] != '&') {
-            output.push_back(value[index++]);
-            continue;
-        }
-        const auto end = value.find(';', index + 1);
-        if (end == std::string_view::npos || end - index > 32) {
-            output.push_back(value[index++]);
-            continue;
-        }
-        const auto entity = value.substr(index + 1, end - index - 1);
-        if (entity == "amp") output.push_back('&');
-        else if (entity == "lt") output.push_back('<');
-        else if (entity == "gt") output.push_back('>');
-        else if (entity == "quot") output.push_back('"');
-        else if (entity == "apos") output.push_back('\'');
-        else if (entity == "nbsp") append_utf8(output, 0xa0);
-        else if (!entity.empty() && entity.front() == '#') {
-            std::uint32_t scalar = 0;
-            const bool hexadecimal = entity.size() > 1 &&
-                (entity[1] == 'x' || entity[1] == 'X');
-            const auto digits = entity.substr(hexadecimal ? 2 : 1);
-            const auto result = std::from_chars(
-                digits.data(), digits.data() + digits.size(), scalar,
-                hexadecimal ? 16 : 10);
-            if (digits.empty() || result.ec != std::errc{} ||
-                result.ptr != digits.data() + digits.size())
-                fail("Invalid XML character reference");
-            append_utf8(output, scalar);
-        } else {
-            // XHTML navigation documents sometimes reference a DTD entity.
-            // BookCore never fetches that DTD; preserve the literal safely.
-            output.append(value.substr(index, end - index + 1));
-        }
-        index = end + 1;
-    }
-    return output;
-}
-
-struct Attribute {
-    std::string name;
-    std::string value;
-};
-
-struct XmlContent {
-    static constexpr std::size_t text = std::numeric_limits<std::size_t>::max();
-    std::size_t child = text;
-    std::string value;
-};
-
-struct XmlNode {
-    std::string name;
-    std::vector<Attribute> attributes;
-    std::vector<std::size_t> children;
-    std::vector<XmlContent> content;
-    std::size_t source_begin = 0;
-    std::size_t start_tag_end = 0;
-    std::size_t end_tag_begin = 0;
-    std::size_t source_end = 0;
-    bool self_closing = false;
-};
-
-class XmlDocument {
+// EPUB RS 3.3 property expansion: an explicit mapping on package takes
+// precedence over a reserved prefix. XML namespace declarations are separate.
+class PackageVocabulary {
 public:
-    XmlDocument(std::string_view source, const PublicationLimits& limits)
-        : source_(source), limits_(limits) {
-        nodes_.push_back({"#document", {}, {}, {}, 0, 0, source.size(), source.size(), false});
-        stack_.push_back(0);
-        parse();
-    }
-
-    const XmlNode& node(std::size_t index) const { return nodes_.at(index); }
-    const std::vector<std::size_t>& roots() const { return nodes_.front().children; }
-
-    bool is_named(std::size_t index, std::string_view name, std::string_view uri) const {
-        const auto& qualified = node(index).name;
-        const auto separator = qualified.find(':');
-        if (local_name(qualified) != name) return false;
-        const auto key = separator == std::string::npos ? std::string("xmlns")
-            : "xmlns:" + qualified.substr(0, separator);
-        for (auto current = index; current; current = parents_.at(current)) {
-            for (const auto& item : node(current).attributes)
-                if (item.name == key) return item.value == uri;
-        }
-        return uri.empty();
-    }
-
-    std::string_view attribute(std::size_t index, std::string_view name) const {
-        for (const auto& value : node(index).attributes)
-            if (ascii_equal(value.name, name)) return value.value;
-        return {};
-    }
-
-    std::string_view attribute_local(std::size_t index, std::string_view name) const {
-        for (const auto& value : node(index).attributes)
-            if (ascii_equal(local_name(value.name), name)) return value.value;
-        return {};
-    }
-
-    std::vector<std::size_t> children(std::size_t parent, std::string_view name) const {
-        std::vector<std::size_t> output;
-        for (const auto child : node(parent).children)
-            if (ascii_equal(local_name(node(child).name), name)) output.push_back(child);
-        return output;
-    }
-
-    std::optional<std::size_t> first_child(
-        std::size_t parent, std::string_view name) const {
-        for (const auto child : node(parent).children)
-            if (ascii_equal(local_name(node(child).name), name)) return child;
-        return std::nullopt;
-    }
-
-    std::optional<std::size_t> first_descendant(
-        std::size_t parent, std::string_view name) const {
-        std::vector<std::size_t> pending{parent};
-        while (!pending.empty()) {
-            const auto current = pending.back();
-            pending.pop_back();
-            for (const auto child : node(current).children) {
-                if (ascii_equal(local_name(node(child).name), name)) return child;
-                pending.push_back(child);
-            }
-        }
-        return std::nullopt;
-    }
-
-    std::vector<std::size_t> descendants(
-        std::size_t parent, std::string_view name) const {
-        std::vector<std::size_t> output;
-        const auto visit = [&](const auto& self, std::size_t current) -> void {
-            for (const auto child : node(current).children) {
-                if (ascii_equal(local_name(node(child).name), name)) output.push_back(child);
-                self(self, child);
-            }
+    explicit PackageVocabulary(std::string_view declarations) {
+        prefixes_["rendition"] = rendition_url;
+        prefixes_["media"] = media_url;
+        const auto next = [&]() {
+            const auto token = declarations.substr(0, declarations.find_first_of(" \r\n\t"));
+            declarations.remove_prefix(token.size());
+            while (!declarations.empty() && xml_space(declarations.front()))
+                declarations.remove_prefix(1);
+            return token;
         };
-        visit(visit, parent);
-        return output;
+        declarations = trim(declarations);
+        while (!declarations.empty()) {
+            const auto key = next();
+            if (key.size() > 1 && key.back() == ':' && !declarations.empty())
+                prefixes_[key.substr(0, key.size() - 1)] = next();
+        }
     }
 
-    std::string text_content(std::size_t parent, std::size_t maximum) const {
-        std::string raw;
-        const auto append = [&](const auto& self, std::size_t current) -> void {
-            for (const auto& part : node(current).content) {
-                if (part.child != XmlContent::text) self(self, part.child);
-                else {
-                    if (part.value.size() > maximum - std::min(maximum, raw.size()))
-                        fail("EPUB navigation title exceeds limit");
-                    raw += part.value;
-                }
-            }
-        };
-        append(append, parent);
-        std::string output;
-        output.reserve(raw.size());
-        bool separated = true;
-        for (const auto value : raw) {
-            if (xml_space(value)) {
-                if (!separated) output.push_back(' ');
-                separated = true;
-            } else {
-                output.push_back(value);
-                separated = false;
-            }
-        }
-        if (!output.empty() && output.back() == ' ') output.pop_back();
-        return output;
+    std::string_view reference(std::string_view property, bool itemref, bool media = false) const {
+        property = trim(property);
+        const auto colon = property.find(':');
+        if (colon == std::string_view::npos)
+            return itemref && property.starts_with("page-spread-") ? property : std::string_view{};
+        const auto found = prefixes_.find(property.substr(0, colon));
+        if (found == prefixes_.end()) return {};
+        const auto name = property.substr(colon + 1);
+        if (media) return found->second == media_url ? name : std::string_view{};
+        if (found->second == rendition_url ||
+            (itemref && found->second == "http://idpf.org/epub/vocab/package/itemref/#" &&
+             name.starts_with("page-spread-"))) return name;
+        return {};
     }
 
 private:
-    bool starts(std::string_view value) const {
-        return source_.substr(position_, value.size()) == value;
-    }
-
-    void require_available(std::size_t count, const char* message) const {
-        if (count > source_.size() - std::min(position_, source_.size())) fail(message);
-    }
-
-    void skip_space() {
-        while (position_ < source_.size() && xml_space(source_[position_])) ++position_;
-    }
-
-    std::string parse_name() {
-        const auto begin = position_;
-        while (position_ < source_.size()) {
-            const auto value = static_cast<unsigned char>(source_[position_]);
-            if (!(std::isalnum(value) || value == '_' || value == ':' ||
-                  value == '-' || value == '.')) break;
-            ++position_;
-        }
-        if (position_ == begin) fail("Expected XML name");
-        return std::string(source_.substr(begin, position_ - begin));
-    }
-
-    void skip_until(std::string_view terminator, const char* message) {
-        const auto found = source_.find(terminator, position_);
-        if (found == std::string_view::npos) fail(message);
-        position_ = found + terminator.size();
-    }
-
-    void skip_doctype() {
-        std::size_t subset_depth = 0;
-        char quote = 0;
-        while (position_ < source_.size()) {
-            const auto value = source_[position_++];
-            if (quote) {
-                if (value == quote) quote = 0;
-            } else if (value == '\'' || value == '"') quote = value;
-            else if (value == '[') ++subset_depth;
-            else if (value == ']' && subset_depth) --subset_depth;
-            else if (value == '>' && subset_depth == 0) return;
-        }
-        fail("Unterminated XML doctype");
-    }
-
-    void append_text(std::string_view text) {
-        if (stack_.size() <= 1 || text.empty()) return;
-        auto decoded = decode_entities(text);
-        if (decoded.empty()) return;
-        auto& content = nodes_[stack_.back()].content;
-        if (!content.empty() && content.back().child == XmlContent::text)
-            content.back().value += std::move(decoded);
-        else content.push_back({XmlContent::text, std::move(decoded)});
-    }
-
-    void parse_start_tag() {
-        const auto source_begin = position_ - 1;
-        const auto name = parse_name();
-        if (nodes_.size() >= limits_.maximum_xml_nodes) fail("XML node count exceeds limit");
-        if (stack_.size() > limits_.maximum_xml_depth) fail("XML depth exceeds limit");
-        XmlNode node{name, {}, {}, {}, source_begin, 0, 0, 0, false};
-        bool self_closing = false;
-        while (true) {
-            skip_space();
-            require_available(1, "Unterminated XML start tag");
-            if (source_[position_] == '>') {
-                ++position_;
-                break;
-            }
-            if (source_[position_] == '/' && position_ + 1 < source_.size() &&
-                source_[position_ + 1] == '>') {
-                position_ += 2;
-                self_closing = true;
-                break;
-            }
-            if (node.attributes.size() >= limits_.maximum_attributes_per_node)
-                fail("XML attribute count exceeds limit");
-            auto attribute_name = parse_name();
-            skip_space();
-            require_available(1, "Invalid XML attribute");
-            if (source_[position_++] != '=') fail("Invalid XML attribute assignment");
-            skip_space();
-            require_available(1, "Invalid XML attribute value");
-            const auto quote = source_[position_++];
-            if (quote != '\'' && quote != '"') fail("XML attribute must be quoted");
-            const auto end = source_.find(quote, position_);
-            if (end == std::string_view::npos) fail("Unterminated XML attribute");
-            auto value = decode_entities(source_.substr(position_, end - position_));
-            position_ = end + 1;
-            node.attributes.push_back({std::move(attribute_name), std::move(value)});
-        }
-        node.start_tag_end = position_;
-        node.end_tag_begin = position_;
-        node.source_end = position_;
-        node.self_closing = self_closing;
-        const auto index = nodes_.size();
-        nodes_.push_back(std::move(node));
-        parents_.push_back(stack_.back());
-        nodes_[stack_.back()].children.push_back(index);
-        nodes_[stack_.back()].content.push_back({index, {}});
-        if (!self_closing) stack_.push_back(index);
-    }
-
-    void parse_close_tag() {
-        const auto end_tag_begin = position_;
-        position_ += 2;
-        skip_space();
-        const auto name = parse_name();
-        skip_space();
-        require_available(1, "Unterminated XML close tag");
-        if (source_[position_++] != '>') fail("Invalid XML close tag");
-        if (stack_.size() <= 1 || nodes_[stack_.back()].name != name)
-            fail("Mismatched XML close tag");
-        auto& node = nodes_[stack_.back()];
-        node.end_tag_begin = end_tag_begin;
-        node.source_end = position_;
-        stack_.pop_back();
-    }
-
-    void parse() {
-        if (source_.starts_with("\xEF\xBB\xBF")) position_ = 3;
-        while (position_ < source_.size()) {
-            if (source_[position_] != '<') {
-                const auto end = source_.find('<', position_);
-                const auto actual_end = end == std::string_view::npos ? source_.size() : end;
-                append_text(source_.substr(position_, actual_end - position_));
-                position_ = actual_end;
-                continue;
-            }
-            if (starts("<!--")) {
-                position_ += 4;
-                skip_until("-->", "Unterminated XML comment");
-            } else if (starts("<?")) {
-                position_ += 2;
-                skip_until("?>", "Unterminated XML processing instruction");
-            } else if (starts("<![CDATA[")) {
-                position_ += 9;
-                const auto end = source_.find("]]>", position_);
-                if (end == std::string_view::npos) fail("Unterminated XML CDATA");
-                append_text(source_.substr(position_, end - position_));
-                position_ = end + 3;
-            } else if (starts("<!DOCTYPE") || starts("<!doctype")) {
-                position_ += 9;
-                skip_doctype();
-            } else if (starts("</")) parse_close_tag();
-            else if (starts("<!")) fail("Unsupported XML declaration");
-            else {
-                ++position_;
-                parse_start_tag();
-            }
-        }
-        if (stack_.size() != 1) fail("Unterminated XML element");
-    }
-
-    std::string_view source_;
-    const PublicationLimits& limits_;
-    std::size_t position_ = 0;
-    std::vector<XmlNode> nodes_;
-    std::vector<std::size_t> parents_{0};
-    std::vector<std::size_t> stack_;
+    static constexpr std::string_view rendition_url = "http://www.idpf.org/vocab/rendition/#";
+    static constexpr std::string_view media_url = "http://www.idpf.org/epub/vocab/overlays/#";
+    std::unordered_map<std::string_view, std::string_view> prefixes_;
 };
 
-std::string read_resource(ResourceProvider& resources, std::string_view href,
-                          std::size_t maximum) {
-    const auto info = resources.describe(href);
-    if (info && info->byte_size > maximum)
-        fail("EPUB metadata resource exceeds limit: " + std::string(href));
-    std::string output;
-    output.reserve(info
-        ? std::min<std::size_t>(maximum, static_cast<std::size_t>(info->byte_size))
-        : 0);
-    bool overflow = false;
-    const auto completed = resources.read(href, [&](ResourceChunk chunk) {
-        if (chunk.size() > maximum - std::min(maximum, output.size())) {
-            overflow = true;
-            return false;
-        }
-        output.append(reinterpret_cast<const char*>(chunk.data()), chunk.size());
-        return true;
-    });
-    if (overflow) fail("EPUB metadata resource exceeds limit: " + std::string(href));
-    if (!completed) fail("Could not read EPUB metadata resource: " + std::string(href));
-    return output;
+void set_rendition(Rendition& result, std::string_view name, std::string_view value) {
+    if (name == "layout") {
+        if (value == "pre-paginated") result.layout = RenditionLayout::PrePaginated;
+        else if (value == "reflowable") result.layout = RenditionLayout::Reflowable;
+    } else if (name == "orientation") {
+        if (value == "auto") result.orientation = RenditionOrientation::Auto;
+        else if (value == "portrait") result.orientation = RenditionOrientation::Portrait;
+        else if (value == "landscape") result.orientation = RenditionOrientation::Landscape;
+    } else if (name == "spread") {
+        if (value == "auto") result.spread = RenditionSpread::Auto;
+        else if (value == "none") result.spread = RenditionSpread::None;
+        else if (value == "landscape") result.spread = RenditionSpread::Landscape;
+        // EPUB RS 3.3 §8.1.1.3 treats the deprecated portrait spread as both.
+        else if (value == "both" || value == "portrait") result.spread = RenditionSpread::Both;
+    }
+}
+
+void apply_item_overrides(SpineItem& item, const PackageVocabulary& vocabulary) {
+    // Prefer the first valid declaration per group in a malformed itemref.
+    auto& result = item.rendition;
+    for (auto it = item.properties.rbegin(); it != item.properties.rend(); ++it) {
+        const auto ref = vocabulary.reference(*it, true);
+        if (ref == "page-spread-left") result.side = PageSpread::Left;
+        else if (ref == "page-spread-right") result.side = PageSpread::Right;
+        else if (ref == "page-spread-center") result.side = PageSpread::Center;
+        else if (const auto separator = ref.find('-'); separator != std::string_view::npos)
+            set_rendition(result, ref.substr(0, separator), ref.substr(separator + 1));
+    }
+    if (result.side == PageSpread::Center) result.spread = RenditionSpread::None;
 }
 
 int hex_value(char value) {
@@ -470,7 +136,8 @@ std::optional<std::string> resolve_href(std::string_view reference,
         path.starts_with("//")) return std::nullopt;
     const bool root_absolute = path.starts_with('/');
     if (root_absolute && !clamp_to_container_root) return std::nullopt;
-    const auto decoded = decode_path(path);
+    // Base paths came from the manifest and have already been decoded.
+    const auto decoded = self_reference ? std::string(path) : decode_path(path);
     std::vector<std::string> segments;
     if (!self_reference && !root_absolute) {
         const auto base_end = base.rfind('/');
@@ -526,13 +193,69 @@ std::string title(const XmlDocument& document, std::size_t node,
     return value.empty() ? std::move(fallback) : value;
 }
 
+// One budget for all three lists and the optional NCX fallback. A short
+// relative link can expand to a long path after normalization.
+struct NavigationBudget {
+    const PublicationLimits& limits;
+    std::size_t bytes;
+    std::size_t nodes = 0;
+
+    void charge(std::size_t count) {
+        if (count > bytes) fail("EPUB navigation output exceeds limit");
+        bytes -= count;
+    }
+
+    void enter(std::size_t depth) {
+        if (depth > limits.maximum_xml_depth || ++nodes > limits.maximum_xml_nodes)
+            fail("EPUB navigation structure exceeds limit");
+    }
+
+    void finish(NavigationNode& node, std::string_view reference, std::string_view base) {
+        charge(node.title.size());
+        reference = trim(reference);
+        node.target = resolve_navigation_href(reference, base);
+        if (!node.target) return;
+        const auto split = reference.find('#');
+        const auto suffix = split == std::string_view::npos ? std::string_view{} : reference.substr(split);
+        charge(node.target->resource.size());
+        charge(node.target->fragment.size());
+        charge(node.target->resource.size());
+        charge(suffix.size());
+        node.href = node.target->resource;
+        node.href->append(suffix);
+    }
+
+    std::vector<std::string> labels(std::string_view input) {
+        if (input.size() > limits.maximum_title_bytes) fail("EPUB navigation tokens exceed limit");
+        auto values = tokens(input);
+        charge(input.size());
+        for (const auto& value : values) charge(sizeof(value));
+        return values;
+    }
+};
+
+std::string navigation_label(const XmlDocument& doc, std::size_t label,
+                             const PublicationLimits& limits) {
+    auto value = trim(doc.attribute(label, "aria-label"));
+    if (value.empty()) {
+        auto text = doc.text_content(label, limits.maximum_title_bytes);
+        if (!text.empty()) return text;
+        value = trim(doc.attribute(label, "title"));
+        if (value.empty()) {
+            if (const auto image = doc.first_descendant(label, "img"))
+                value = trim(doc.attribute(*image, "alt"));
+        }
+    }
+    if (value.size() > limits.maximum_title_bytes) fail("EPUB navigation label exceeds limit");
+    return value.empty() ? "Untitled section" : std::string(value);
+}
+
 std::vector<NavigationNode> parse_navigation_list(
     const XmlDocument& document, std::size_t list, std::string_view navigation_href,
-    const PublicationLimits& limits, std::size_t depth, std::size_t& count) {
-    if (depth > limits.maximum_xml_depth) fail("EPUB navigation depth exceeds limit");
+    NavigationBudget& budget, std::size_t depth) {
     std::vector<NavigationNode> output;
     for (const auto item : document.children(list, "li")) {
-        if (++count > limits.maximum_xml_nodes) fail("EPUB navigation node count exceeds limit");
+        budget.enter(depth);
         std::optional<std::size_t> label;
         std::optional<std::size_t> child_list;
         for (const auto child : document.node(item).children) {
@@ -541,99 +264,84 @@ std::vector<NavigationNode> parse_navigation_list(
             if (!child_list && (ascii_equal(name, "ol") || ascii_equal(name, "ul")))
                 child_list = child;
         }
-        auto children = child_list ? parse_navigation_list(
-            document, *child_list, navigation_href, limits, depth + 1, count) :
-            std::vector<NavigationNode>{};
-        if (!label && children.empty()) continue;
         NavigationNode result;
-        result.title = label ? title(document, *label, limits, "Untitled section")
-                             : "Untitled section";
-        if (label && ascii_equal(local_name(document.node(*label).name), "a")) {
-            const auto reference = document.attribute(*label, "href");
-            if (!reference.empty()) if (const auto path = resolve_href(reference, navigation_href)) {
-                const auto fragment_at = reference.find('#');
-                result.href = *path + (fragment_at == std::string_view::npos ? "" :
-                    std::string(reference.substr(fragment_at)));
-            }
-        }
-        result.children = std::move(children);
+        if (child_list) result.children = parse_navigation_list(
+            document, *child_list, navigation_href, budget, depth + 1);
+        if (!label && result.children.empty()) continue;
+        std::string_view reference;
+        if (label) {
+            result.title = navigation_label(document, *label, budget.limits);
+            result.types = budget.labels(document.epub_type(*label));
+            result.roles = budget.labels(document.attribute(*label, "role"));
+            if (ascii_equal(local_name(document.node(*label).name), "a"))
+                reference = document.attribute(*label, "href");
+        } else result.title = "Untitled section";
+        budget.finish(result, reference, navigation_href);
         output.push_back(std::move(result));
     }
     return output;
 }
 
-std::vector<NavigationNode> parse_navigation(
-    ResourceProvider& resources, std::string_view href,
-    const PublicationLimits& limits) {
-    const auto source = read_resource(resources, href, limits.maximum_navigation_bytes);
-    const XmlDocument document(source, limits);
-    std::optional<std::size_t> toc;
+void parse_navigation(ResourceProvider& resources, std::string_view href,
+                      NavigationBudget& budget, Publication& book) {
+    const auto source = read_resource(resources, href, budget.limits.maximum_navigation_bytes);
+    const XmlDocument document(source, budget.limits);
     for (const auto root : document.roots()) {
         for (const auto nav : document.descendants(root, "nav")) {
-            const auto type = document.attribute(nav, "epub:type");
-            const auto fallback_type = document.attribute(nav, "type");
-            const auto role = document.attribute(nav, "role");
-            if (has_token(tokens(type), "toc") || has_token(tokens(fallback_type), "toc") ||
-                has_token(tokens(role), "doc-toc")) {
-                toc = nav;
-                break;
+            const auto type = document.epub_type(nav);
+            const auto kinds = budget.labels(type.empty() ? document.attribute(nav, "type") : type);
+            const auto roles = budget.labels(document.attribute(nav, "role"));
+            std::vector<NavigationNode>* dest = nullptr;
+            if (has_token(kinds, "toc")) dest = &book.table_of_contents;
+            else if (has_token(kinds, "page-list")) dest = &book.page_list;
+            else if (has_token(kinds, "landmarks")) dest = &book.landmarks;
+            else if (has_token(roles, "doc-toc")) dest = &book.table_of_contents;
+            else if (has_token(roles, "doc-pagelist")) dest = &book.page_list;
+            if (!dest || !dest->empty()) continue;
+            for (const auto child : document.node(nav).children) {
+                const auto name = local_name(document.node(child).name);
+                if (ascii_equal(name, "ol") || ascii_equal(name, "ul")) {
+                    *dest = parse_navigation_list(document, child, href, budget, 1);
+                    break;
+                }
             }
         }
-        if (toc) break;
     }
-    if (!toc) return {};
-    std::optional<std::size_t> list;
-    for (const auto child : document.node(*toc).children) {
-        const auto name = local_name(document.node(child).name);
-        if (ascii_equal(name, "ol") || ascii_equal(name, "ul")) {
-            list = child;
-            break;
-        }
-    }
-    if (!list) return {};
-    std::size_t count = 0;
-    return parse_navigation_list(document, *list, href, limits, 1, count);
 }
 
 std::vector<NavigationNode> parse_ncx_points(
     const XmlDocument& document, std::size_t parent, std::string_view ncx_href,
-    const PublicationLimits& limits, std::size_t depth, std::size_t& count) {
-    if (depth > limits.maximum_xml_depth) fail("EPUB NCX depth exceeds limit");
+    NavigationBudget& budget, std::size_t depth, bool pages = false) {
     std::vector<NavigationNode> output;
-    for (const auto point : document.children(parent, "navPoint")) {
-        if (++count > limits.maximum_xml_nodes) fail("EPUB NCX node count exceeds limit");
+    for (const auto point : document.children(parent, pages ? "pageTarget" : "navPoint")) {
+        budget.enter(depth);
         NavigationNode result;
         const auto nav_label = document.first_child(point, "navLabel");
         const auto text = nav_label ? document.first_descendant(*nav_label, "text") : std::nullopt;
-        result.title = text ? title(document, *text, limits, "Untitled section") :
+        result.title = text ? title(document, *text, budget.limits, "Untitled section") :
                               "Untitled section";
-        if (const auto content = document.first_child(point, "content")) {
-            const auto reference = document.attribute(*content, "src");
-            if (!reference.empty()) if (const auto path = resolve_href(reference, ncx_href)) {
-                const auto fragment_at = reference.find('#');
-                result.href = *path + (fragment_at == std::string_view::npos ? "" :
-                    std::string(reference.substr(fragment_at)));
-            }
-        }
-        result.children = parse_ncx_points(
-            document, point, ncx_href, limits, depth + 1, count);
+        const auto content = document.first_child(point, "content");
+        budget.finish(result, content ? document.attribute(*content, "src") : std::string_view{}, ncx_href);
+        if (!pages) result.children = parse_ncx_points(document, point, ncx_href, budget, depth + 1);
         output.push_back(std::move(result));
     }
     return output;
 }
 
-std::vector<NavigationNode> parse_ncx(
-    ResourceProvider& resources, std::string_view href,
-    const PublicationLimits& limits) {
-    const auto source = read_resource(resources, href, limits.maximum_navigation_bytes);
-    const XmlDocument document(source, limits);
+void parse_ncx(ResourceProvider& resources, std::string_view href,
+               NavigationBudget& budget, Publication& book) {
+    const auto source = read_resource(resources, href, budget.limits.maximum_navigation_bytes);
+    const XmlDocument document(source, budget.limits);
     for (const auto root : document.roots()) {
-        if (const auto nav_map = document.first_descendant(root, "navMap")) {
-            std::size_t count = 0;
-            return parse_ncx_points(document, *nav_map, href, limits, 1, count);
+        if (book.table_of_contents.empty()) {
+            if (const auto map = document.first_descendant(root, "navMap"))
+                book.table_of_contents = parse_ncx_points(document, *map, href, budget, 1);
+        }
+        if (book.page_list.empty()) {
+            if (const auto pages = document.first_descendant(root, "pageList"))
+                book.page_list = parse_ncx_points(document, *pages, href, budget, 1, true);
         }
     }
-    return {};
 }
 
 struct SourcePatch {
@@ -752,7 +460,236 @@ void append_metadata_patches(const XmlDocument& document, std::string_view sourc
     }
 }
 
+// Read a decimal prefix, leaving the suffix for the caller's grammar. Use
+// the classic locale even when the host formats decimals with a comma.
+float viewport_number(std::string_view& input) {
+    auto rest = input;
+    if (rest.starts_with('+') || rest.starts_with('-')) rest.remove_prefix(1);
+    const auto digits = [](std::string_view& part) {
+        const auto original = part.size();
+        while (!part.empty() && part.front() >= '0' && part.front() <= '9')
+            part.remove_prefix(1);
+        return part.size() != original;
+    };
+    bool number = digits(rest);
+    if (rest.starts_with('.')) {
+        rest.remove_prefix(1);
+        number = digits(rest) || number;
+    }
+    if (!number) fail("Invalid fixed-layout viewport number");
+    if (rest.starts_with('e') || rest.starts_with('E')) {
+        auto exponent = rest.substr(1);
+        if (exponent.starts_with('+') || exponent.starts_with('-')) exponent.remove_prefix(1);
+        if (digits(exponent)) rest = exponent;
+    }
+    const auto length = input.size() - rest.size();
+    if (length > 64) fail("Fixed-layout viewport number exceeds limit");
+    std::istringstream stream(std::string(input.substr(0, length)));
+    stream.imbue(std::locale::classic());
+    float result = 0;
+    if (!(stream >> result) || !std::isfinite(result)) fail("Invalid fixed-layout viewport number");
+    input = rest;
+    return result;
+}
+
+FixedViewport xhtml_viewport(std::string_view content) {
+    FixedViewport size;
+    // Accept common malformed separators as well as comma-separated pairs.
+    // An invalid first definition must not be repaired by a later duplicate.
+    while (!content.empty()) {
+        const auto start = content.find_first_not_of(" \t\r\n,;");
+        if (start == std::string_view::npos) break;
+        content.remove_prefix(start);
+        const auto key = content.substr(0, content.find_first_of(" \t\r\n,;=:"));
+        content.remove_prefix(key.size());
+        while (!content.empty() && xml_space(content.front())) content.remove_prefix(1);
+        if (!content.starts_with('=') && !content.starts_with(':')) continue;
+        content.remove_prefix(1);
+        while (!content.empty() && xml_space(content.front())) content.remove_prefix(1);
+        auto value = content.substr(0, content.find_first_of(" \t\r\n,;"));
+        content.remove_prefix(value.size());
+        if (size.width == 0 && ascii_equal(key, "width")) {
+            size.width = viewport_number(value);
+            if (size.width <= 0) fail("Invalid fixed-layout viewport width");
+        } else if (size.height == 0 && ascii_equal(key, "height")) {
+            size.height = viewport_number(value);
+            if (size.height <= 0) fail("Invalid fixed-layout viewport height");
+        }
+        if (size.width > 0 && size.height > 0) return size;
+    }
+    fail("Missing fixed-layout viewport dimensions");
+}
+
+FixedViewport svg_viewport(std::string_view view_box) {
+    view_box = trim(view_box);
+    float coordinates[4]{};
+    for (unsigned i = 0; i < 4; ++i) {
+        if (i > 0) {
+            if (view_box.empty() || (!xml_space(view_box.front()) && view_box.front() != ','))
+                fail("Expected SVG viewBox separator");
+            view_box = trim(view_box);
+            if (view_box.starts_with(',')) view_box = trim(view_box.substr(1));
+        }
+        coordinates[i] = viewport_number(view_box);
+    }
+    if (!view_box.empty() || coordinates[2] <= 0 || coordinates[3] <= 0)
+        fail("Invalid SVG viewBox dimensions");
+    // min-x and min-y belong to the SVG renderer's viewBox transform.
+    return {coordinates[2], coordinates[3]};
+}
+
 }  // namespace
+
+std::optional<NavigationTarget> resolve_navigation_href(
+    std::string_view reference, std::string_view document_href) {
+    reference = trim(reference);
+    if (reference.empty()) return std::nullopt;
+    try {
+        auto resource = resolve_href(reference, document_href);
+        if (!resource || !encoding::valid_utf8(*resource)) return std::nullopt;
+        const auto hash = reference.find('#');
+        auto id = hash == std::string_view::npos ? std::string{} : decode_path(reference.substr(hash + 1));
+        if (id.find('\0') != std::string::npos || !encoding::valid_utf8(id)) return std::nullopt;
+        return NavigationTarget{std::move(*resource), std::move(id)};
+    } catch (const PublicationError&) {
+        // One malformed escape should not discard the other navigation entries.
+        return std::nullopt;
+    }
+}
+
+NavigationIndex::NavigationIndex(const Publication& publication) {
+    for (std::size_t i = 0; i < publication.spine.size(); ++i)
+        indices_[publication.spine[i].href].push_back(i);
+}
+
+std::span<const std::size_t> NavigationIndex::spine_indices(const NavigationTarget& target) const & {
+    const auto it = indices_.find(target.resource);
+    if (it == indices_.end()) return {};
+    return it->second;
+}
+
+std::optional<FixedDocumentType> fixed_document_type(std::string_view media_type) {
+    media_type = trim(media_type.substr(0, media_type.find(';')));
+    if (ascii_equal(media_type, "image/svg+xml")) return FixedDocumentType::Svg;
+    if (ascii_equal(media_type, "application/xhtml+xml")) return FixedDocumentType::Xhtml;
+    return std::nullopt;
+}
+
+FixedViewport fixed_viewport(std::string_view source, std::string_view media_type,
+                             const PublicationLimits& limits) {
+    const auto type = fixed_document_type(media_type);
+    if (!type) fail("Unsupported EPUB fixed-layout media type");
+    return detail::fixed_input(source, *type, limits, nullptr);
+}
+
+static detail::SvgAlternative svg_name(const XmlDocument& doc, std::size_t root, bool fragments = false) {
+    detail::SvgAlternative result;
+    const auto role = trim(doc.attribute(root, "role"));
+    result.hidden = role == "presentation" || role == "none" ||
+                    ascii_equal(trim(doc.attribute(root, "aria-hidden")), "true");
+    if (result.hidden) return result;
+    result.id = doc.attribute(root, "id");
+    result.language = doc.attribute(root, "xml:lang");
+    if (result.language.empty()) result.language = doc.attribute(root, "lang");
+    result.label = trim(doc.attribute(root, "aria-label"));
+    if (result.label.empty()) {
+        for (const auto kind : {"title", "desc"}) {
+            if (const auto child = doc.first_child(root, kind)) {
+                const auto value = doc.text_content(*child, 65536);
+                if (value.empty() || result.label == value) continue;
+                if (!result.label.empty()) result.label += ' ';
+                result.label += value;
+            }
+        }
+    }
+    if (!fragments) return result;
+    // Only address painted SVG content. IDs in defs, paint servers, metadata
+    // or hidden subtrees do not identify independent regions on the sheet.
+    std::unordered_set<std::string_view> ids;
+    ids.insert(result.id);
+    const auto visit = [&](auto&& self, std::size_t index, std::uint32_t parent) -> void {
+        const auto tag = local_name(doc.node(index).name);
+        if (tag != "g" && tag != "svg" && tag != "a" && tag != "use" && tag != "text" &&
+            tag != "image" && tag != "rect" && tag != "circle" && tag != "ellipse" &&
+            tag != "line" && tag != "path" && tag != "polygon" && tag != "polyline") return;
+        if (ascii_equal(trim(doc.attribute(index, "aria-hidden")), "true")) return;
+        const auto id = doc.attribute(index, "id");
+        const auto role = trim(doc.attribute(index, "role"));
+        if (!id.empty() && role != "none" && role != "presentation" && ids.insert(id).second) {
+            if (result.parts.size() >= 65535 || id.size() > 65536)
+                fail("SVG reading targets exceed limit");
+            const auto label = trim(doc.attribute(index, "aria-label"));
+            if (label.size() > 65536) fail("SVG reading label exceeds limit");
+            result.parts.push_back({std::string(id), std::string(label), parent});
+            parent = static_cast<std::uint32_t>(result.parts.size());
+        }
+        for (const auto child : doc.node(index).children) self(self, child, parent);
+    };
+    for (const auto child : doc.node(root).children) visit(visit, child, 0);
+    return result;
+}
+
+detail::SvgAlternative detail::svg_alternative(std::string_view source) {
+    PublicationLimits limits;
+    const XmlDocument doc(source, limits);
+    if (doc.roots().size() != 1) return {};
+    return svg_name(doc, doc.roots().front());
+}
+
+FixedViewport detail::fixed_input(std::string_view source, FixedDocumentType type,
+                                  const PublicationLimits& limits, std::string* normalized,
+                                  SvgAlternative* alternative) {
+    if (source.size() > limits.maximum_fixed_document_bytes)
+        fail("EPUB fixed-layout document exceeds limit");
+    const bool svg = type == FixedDocumentType::Svg;
+    const XmlDocument document(source, limits);
+    if (document.roots().size() != 1) fail("Expected one fixed-layout document root");
+    const auto root = document.roots().front();
+    // Use parsed tag positions rather than searching through ordinary
+    // text, comments, attributes and CSS. Moving the local name left and
+    // padding *inside* each tag keeps all original text offsets stable.
+    if (normalized) {
+        const auto visit = [&](auto&& self, std::size_t index) -> void {
+            const auto& n = document.node(index);
+            const auto local = local_name(n.name);
+            if (local.size() != n.name.size() && !local.empty() &&
+                (document.is_named(index, local, "http://www.w3.org/1999/xhtml") ||
+                 document.is_named(index, local, "http://www.w3.org/2000/svg") ||
+                 document.is_named(index, local, "http://www.w3.org/1998/Math/MathML"))) {
+                if (normalized->empty()) normalized->assign(source);
+                const auto replace = [&](std::size_t pos) {
+                    while (xml_space(source[pos])) ++pos;
+                    std::copy(local.begin(), local.end(), normalized->data() + pos);
+                    std::fill(normalized->data() + pos + local.size(), normalized->data() + pos + n.name.size(), ' ');
+                };
+                replace(n.source_begin + 1);
+                if (!n.self_closing) replace(n.end_tag_begin + 2);
+            }
+            for (const auto child : n.children) self(self, child);
+        };
+        visit(visit, root);
+    }
+    const auto named = [&](std::size_t index, std::string_view name) {
+        const auto uri = svg ? "http://www.w3.org/2000/svg" : "http://www.w3.org/1999/xhtml";
+        return document.is_named(index, name, uri) ||
+            (document.node(index).name == name && document.is_named(index, name, ""));
+    };
+    if (svg) {
+        if (!named(root, "svg")) fail("Expected SVG document root");
+        if (alternative) *alternative = svg_name(document, root, true);
+        return svg_viewport(document.attribute(root, "viewBox"));
+    }
+    if (!named(root, "html")) fail("Expected XHTML document root");
+    for (auto head : document.node(root).children) {
+        if (!named(head, "head")) continue;
+        for (auto meta : document.node(head).children) {
+            if (named(meta, "meta") && ascii_equal(trim(document.attribute(meta, "name")), "viewport"))
+                return xhtml_viewport(document.attribute(meta, "content"));
+        }
+        break;
+    }
+    fail("Missing EPUB fixed-layout viewport meta element");
+}
 
 Publication open_publication(ResourceProvider& resources,
                              std::string_view container_href,
@@ -789,9 +726,39 @@ Publication open_publication(ResourceProvider& resources,
 
     Publication output;
     output.package_href = package_href;
+    const PackageVocabulary vocabulary(package.attribute(*package_node, "prefix"));
     std::optional<std::size_t> metadata_node;
     if (const auto metadata = package.first_child(*package_node, "metadata")) {
         metadata_node = metadata;
+        const auto declarations = package.children(*metadata, "meta");
+        for (auto meta : declarations) {
+            const auto key = vocabulary.reference(package.attribute(meta, "property"), false, true);
+            if (key != "duration" && key != "active-class" && key != "playback-active-class" &&
+                key != "narrator") continue;
+            if (!package.is_named(meta, "meta", "http://www.idpf.org/2007/opf") &&
+                !(package.node(meta).name == "meta" && package.is_named(meta, "meta", ""))) continue;
+            const auto ref = trim(package.attribute(meta, "refines"));
+            auto& media = output.media_overlays;
+            auto value = package.text_content(meta, limits.maximum_title_bytes);
+            if (ref.empty()) {
+                if (key == "duration") media.duration = std::move(value);
+                else if (key == "active-class") media.active_class = std::move(value);
+                else if (key == "playback-active-class") media.playback_active_class = std::move(value);
+                else media.narrators.push_back(std::move(value));
+            } else if (key == "duration" && ref.starts_with('#')) {
+                // Only a same-package fragment refines a SMIL manifest item.
+                const auto target = resolve_navigation_href(ref, "package.opf");
+                if (target && !target->fragment.empty()) media.durations.emplace(target->fragment, std::move(value));
+            }
+        }
+        for (auto it = declarations.rbegin(); it != declarations.rend(); ++it) {
+            if (!package.attribute(*it, "refines").empty()) continue;
+            const auto ref = vocabulary.reference(package.attribute(*it, "property"), false);
+            if (ref != "layout" && ref != "orientation" && ref != "spread") continue;
+            if (!package.is_named(*it, "meta", "http://www.idpf.org/2007/opf") &&
+                !(package.node(*it).name == "meta" && package.is_named(*it, "meta", ""))) continue;
+            set_rendition(output.rendition, ref, package.text_content(*it, limits.maximum_title_bytes));
+        }
         const auto read_metadata = [&](std::string_view name) {
             std::vector<std::string> values;
             for (const auto node : package.children(*metadata, name)) {
@@ -884,21 +851,25 @@ Publication open_publication(ResourceProvider& resources,
         if (idref.empty() || found == manifest_by_id.end())
             fail("EPUB spine references a missing manifest item");
         const auto& manifest = output.manifest[found->second];
-        output.spine.push_back({
+        SpineItem item{
             idref, manifest.href, manifest.media_type,
             tokens(package.attribute(itemref, "properties")),
             !ascii_equal(package.attribute(itemref, "linear"), "no"),
-        });
+            output.rendition,
+        };
+        apply_item_overrides(item, vocabulary);
+        output.spine.push_back(std::move(item));
     }
     if (output.spine.empty()) fail("EPUB spine is empty");
 
     if (!options.read_navigation) return output;
 
+    NavigationBudget budget{limits, limits.maximum_navigation_output_bytes};
     const ManifestItem* navigation = nullptr;
     for (const auto& item : output.manifest)
         if (has_token(item.properties, "nav")) { navigation = &item; break; }
     if (navigation) {
-        output.table_of_contents = parse_navigation(resources, navigation->href, limits);
+        parse_navigation(resources, navigation->href, budget, output);
         output.navigation_href = navigation->href;
     }
     if (output.table_of_contents.empty()) {
@@ -914,7 +885,7 @@ Publication open_publication(ResourceProvider& resources,
                 break;
             }
         if (ncx) {
-            output.table_of_contents = parse_ncx(resources, ncx->href, limits);
+            parse_ncx(resources, ncx->href, budget, output);
             output.navigation_href = ncx->href;
         }
     }

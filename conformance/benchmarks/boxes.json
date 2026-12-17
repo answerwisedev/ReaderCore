@@ -1,0 +1,17 @@
+[
+  ["center", "horizontal-tb", "ltr", "width:50%;margin:auto;padding:0 12px", [78, 204, 12]],
+  ["align-right", "horizontal-tb", "ltr", "width:180px;margin-left:auto;margin-right:18px", [162, 180, 0]],
+  ["align-left", "horizontal-tb", "ltr", "width:180px;margin-left:12px;margin-right:auto", [12, 180, 0]],
+  ["capped", "horizontal-tb", "ltr", "max-width:60%;margin:0 auto", [72, 216, 0]],
+  ["border", "horizontal-tb", "ltr", "width:70%;box-sizing:border-box;margin:auto;padding:0 10px;border:4px solid teal", [54, 252, 14]],
+  ["minimum", "horizontal-tb", "ltr", "width:80px;min-width:180px;max-width:140px;margin:auto", [90, 180, 0]],
+  ["negative", "horizontal-tb", "ltr", "margin:0 -16px;padding:0 4px", [-16, 392, 4]],
+  ["gutter", "horizontal-tb", "ltr", "margin-left:-10px;margin-right:20px", [-10, 350, 0]],
+  ["start", "horizontal-tb", "ltr", "width:170px;margin:0 20px 0 30px", [30, 170, 0]],
+  ["rtl", "horizontal-tb", "rtl", "width:170px;margin:0 20px 0 30px;text-align:left", [170, 170, 0]],
+  ["child-rtl", "horizontal-tb", "ltr", "width:170px;margin:0 20px 0 30px;direction:rtl;text-align:left", [30, 170, 0]],
+  ["vertical-rl", "vertical-rl", "ltr", "height:50%;margin:auto 0;padding:10px 0", [80, 200, 10]],
+  ["vertical-lr", "vertical-lr", "ltr", "height:60%;margin-top:auto;margin-bottom:12px", [132, 216, 0]],
+  ["vertical-max", "vertical-rl", "ltr", "max-height:220px;margin:auto 0", [70, 220, 0]],
+  ["vertical-bleed", "vertical-lr", "ltr", "margin:-12px 0", [-12, 384, 0]]
+]

@@ -1,8 +1,13 @@
+#include "html_checkpoint.h"
 #include "book/core/html_pagination.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -22,6 +27,8 @@ constexpr float live_origin_epsilon = .5f;
 constexpr float first_footnote_gap = 8.f;
 constexpr float subsequent_footnote_gap = 4.f;
 constexpr std::size_t maximum_footnotes_per_page = 128;
+constexpr std::size_t maximum_pending_notes = 4096;
+constexpr std::size_t maximum_promoted_notes = 65536;
 
 int hexadecimal(char value) {
 	if (value >= '0' && value <= '9') return value - '0';
@@ -65,6 +72,7 @@ public:
 		std::uint32_t source_scene = 0;
 		Box bounds;
 		const std::vector<FragmentationBoundary>* breaks = nullptr;
+		float first_reference = std::numeric_limits<float>::infinity();
 	};
 
 	struct Pending {
@@ -80,10 +88,10 @@ public:
 		const std::vector<PageSourceScene>& source_scenes,
 		const std::vector<ResolvedPageFootnote>& resolved_footnotes) {
 		targets_.reserve(scene.anchors.size() + resolved_footnotes.size());
-		std::unordered_map<std::string, const Target*> targets;
+		std::unordered_map<std::string, Target*> targets;
 		targets.reserve(scene.anchors.size());
 		for (const auto& anchor : scene.anchors) {
-			if (anchor.footnote && valid_box(anchor.bounds) &&
+			if (!scene.footnotes_in_flow && anchor.footnote && valid_box(anchor.bounds) &&
 				anchor.bounds.y >= 0 && anchor.bounds.y + anchor.bounds.height <= scene.height + .01f) {
 				targets_.push_back({0, anchor.bounds, &scene.fragmentation_breaks});
 				targets.emplace(anchor.id, &targets_.back());
@@ -101,7 +109,7 @@ public:
 				found->second, order++});
 		}
 
-		std::unordered_map<std::uint64_t, const Target*> external_targets;
+		std::unordered_map<std::uint64_t, Target*> external_targets;
 		external_targets.reserve(resolved_footnotes.size());
 		for (const auto& resolved : resolved_footnotes) {
 			if (!valid_box(resolved.reference) || resolved.reference.x < -.01f ||
@@ -135,6 +143,8 @@ public:
 				return left.reference_top < right.reference_top;
 			return left.order < right.order;
 		});
+		for (const auto& entry : values_)
+			entry.target->first_reference = std::min(entry.target->first_reference, entry.reference_top);
 	}
 
 	struct Placement {
@@ -143,6 +153,30 @@ public:
 		State next_state;
 		bool forced = false;
 	};
+
+	// Checkpoints use stable target ordinals in the validated input order.
+	std::size_t ordinal(const Pending& note) const {
+		return static_cast<std::size_t>(note.target - targets_.data());
+	}
+	Pending resume(std::size_t ordinal, float y, float top) const {
+		if (ordinal >= targets_.size()) throw std::invalid_argument("Unknown footnote target");
+		const auto& target = targets_[ordinal];
+		if (target.first_reference >= top || !std::isfinite(y) ||
+			y < target.bounds.y || y >= target.bounds.y + target.bounds.height)
+			throw std::invalid_argument("Invalid footnote continuation");
+		return {&target, y};
+	}
+	void commit(const Scene& scene, PageSlice& page, std::set<float>& promoted);
+	bool valid_promotion(const Scene& scene, float end, float top);
+	void find_terminal_notes(const Scene& scene, float extent);
+	float body_end(const Scene& scene) const {
+		return terminal_ ? scene.anchors[*terminal_].bounds.y : scene.height;
+	}
+	bool fits_with_calls(const Scene& scene, float top, float available) const {
+		// The caller has already deducted repeated headers. If no call has
+		// been passed, the whole suffix can stay in its original position.
+		return terminal_ && top - .01f <= first_call_ && scene.height <= top + available;
+	}
 
 	[[nodiscard]] Placement at(const State& state, float top, float bottom,
 		float available, float destination_bottom) const {
@@ -157,15 +191,19 @@ public:
 				return candidate.reference_top < value;
 			});
 		for (; current != values_.end() && current->reference_top < bottom - .01f; ++current) {
+			// A geometric cut through a terminal noteref must enqueue the
+			// note once, on the page where its reference starts.
 			if (current->reference_top < top - .01f ||
-				current->reference_bottom > bottom + .01f ||
+				(current->reference_bottom > bottom + .01f &&
+					(!terminal_ || current->target->source_scene)) ||
 				!seen.insert(current->target).second) continue;
 			const auto& source = current->target->bounds;
 			// A note already visible in the body must not be cloned over itself.
 			if (current->target->source_scene == 0 &&
 				source.y < bottom - .01f && source.y + source.height > top + .01f) continue;
+			if (work.size() >= maximum_pending_notes)
+				throw std::length_error("HTML pending footnote limit exceeded");
 			work.push_back({current->target, source.y});
-			if (work.size() == maximum_footnotes_per_page) break;
 		}
 
 		struct SourceSlice { Box box; std::uint32_t source_scene = 0; };
@@ -260,11 +298,21 @@ private:
 	struct Candidate {
 		float reference_top = 0;
 		float reference_bottom = 0;
-		const Target* target = nullptr;
+		Target* target = nullptr;
 		std::size_t order = 0;
 	};
 	std::vector<Target> targets_;
 	std::vector<Candidate> values_;
+	struct Band {
+		std::size_t anchor;
+		std::size_t matched = 0;
+		float first_reference = std::numeric_limits<float>::infinity();
+		float last_reference = -1;
+	};
+	std::optional<std::map<float, Band>> bands_;
+	std::optional<std::size_t> terminal_;
+	float first_call_ = -1;
+	const std::map<float, Band>& bands(const Scene& scene);
 };
 
 float validate_config(const PaginationConfig& config) {
@@ -274,7 +322,8 @@ float validate_config(const PaginationConfig& config) {
 		!std::isfinite(config.minimum_fill_ratio) || config.minimum_fill_ratio < 0 ||
 		config.minimum_fill_ratio > 1 || config.maximum_pages == 0 ||
 		config.progression > PaginationConfig::Progression::RightToLeft ||
-		config.first_page_side > PaginationConfig::PhysicalSide::Right)
+		config.first_page_side > PaginationConfig::PhysicalSide::Right ||
+		config.opening_side > FragmentationPageSide::Verso)
 		throw std::invalid_argument("Invalid HTML pagination configuration");
 	const float extent = config.viewport_height - config.inset_top - config.inset_bottom;
 	if (!(extent > 0) || !std::isfinite(extent))
@@ -523,7 +572,9 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 	const FootnoteIndex* footnote_index = nullptr,
 	const FootnoteIndex::State* footnote_state = nullptr,
 	FootnoteIndex::State* next_footnote_state = nullptr) {
-	const float target = std::min(scene.height, top + extent);
+	const float body_end = footnote_index && !footnote_index->fits_with_calls(scene, top, extent)
+		? footnote_index->body_end(scene) : scene.height;
+	const float target = std::min(body_end, top + extent);
 	float bottom = target;
 	bool forced = false;
 	bool required = false;
@@ -543,8 +594,11 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 		[](float value, const FragmentationBoundary& boundary) { return value < boundary.y; });
 	// A forced author break wins even when it produces a short page. Choose
 	// the earliest one in this fragmentainer, not the last one near target.
+	// Only live stepping has a pixel-rounded origin. On a very short step
+	// that tolerance can exceed the entire search window.
+	const float origin = full_extent > 0 ? top : top + live_origin_epsilon;
 	for (auto candidate = std::upper_bound(scene.fragmentation_breaks.begin(),
-		scene.fragmentation_breaks.end(), top + live_origin_epsilon,
+		upper, origin,
 		[](float value, const FragmentationBoundary& boundary) { return value < boundary.y; });
 		candidate != upper; ++candidate) {
 		if (candidate->rule == FragmentationRule::Force) {
@@ -561,7 +615,7 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 			break;
 		}
 	}
-	bool select_boundary = target < scene.height - .01f;
+	bool select_boundary = target < body_end - .01f;
 	if (!required && !select_boundary) {
 		auto final_decorations = page_decorations_at(scene, footnote_index,
 			footnote_state,
@@ -679,66 +733,511 @@ std::optional<PaginationConfig::PhysicalSide> required_physical_side(
 	throw std::invalid_argument("Invalid HTML page-side requirement");
 }
 
+// A separate stream of notes can outlive the body, or leave a final sheet
+// containing only short notes already shown in earlier page footers.
+// Waiting until all slices are emitted to hide their originals would either
+// duplicate paint or invalidate an earlier page.
+// Detach only a verified terminal group. Check actual ink and the decoded
+// note text, allowing ordinary whitespace collapsing between paragraphs.
+void FootnoteIndex::find_terminal_notes(const Scene& scene, float extent) {
+	if (scene.commands.empty()) return;
+	bool oversized = false;
+	float last_reference = -1;
+	for (const auto& ref : values_) {
+		if (ref.target->source_scene) continue;
+		oversized |= ref.target->bounds.height > extent;
+		last_reference = ref.reference_top; // sorted by source position
+	}
+	if (last_reference < 0) return;
+	struct Note { std::size_t anchor; std::size_t matched = 0; bool referenced = false; };
+	std::map<float, Note> ordered;
+	for (std::size_t i = 0; i < scene.anchors.size(); ++i) {
+		const auto& a = scene.anchors[i];
+		if (!a.footnote) continue;
+		const auto& b = a.bounds;
+		if (a.id.starts_with(inline_footnote_id_prefix) || a.footnote_text.empty() || b.height <= .01f ||
+			!valid_box(b) || b.x < 0 || b.x + b.width > scene.width + .01f ||
+			b.y <= .01f || b.y + b.height > scene.height + .01f ||
+			!ordered.emplace(b.y, Note{i}).second) return;
+	}
+	if (ordered.empty()) return;
+	const float start = ordered.begin()->first;
+	// Adjacent short bands ending exactly at the document edge already
+	// have a committed-page path below. A trailing gap breaks that test,
+	// and a distant group may occupy a page of its own.
+	const auto& last = scene.anchors[ordered.rbegin()->second.anchor].bounds;
+	if (!oversized && last.y + last.height >= scene.height - .01f &&
+		start <= last_reference + extent + .01f) return;
+	const auto edge = std::lower_bound(scene.fragmentation_breaks.begin(),
+		scene.fragmentation_breaks.end(), start,
+		[](const auto& point, float y) { return point.y < y; });
+	if (edge == scene.fragmentation_breaks.end() || edge->y != start ||
+		edge->rule == FragmentationRule::Prohibit ||
+		std::any_of(edge, scene.fragmentation_breaks.end(),
+			[](const auto& point) { return point.rule == FragmentationRule::Force; })) return;
+	for (const auto& ref : values_) {
+		if (ref.reference_bottom > start || ref.reference_top < 0) return;
+		if (ref.target->source_scene) continue;
+		auto it = ordered.find(ref.target->bounds.y);
+		if (it == ordered.end() || it->second.referenced) return;
+		it->second.referenced = true;
+	}
+	for (const auto& media : scene.media_regions)
+		if (media.bounds.y + media.bounds.height > start) return;
+	for (const auto& region : scene.horizontal_scroll_regions)
+		if (region.viewport.y + region.viewport.height > start) return;
+	for (const auto& table : scene.table_fragmentation_contexts)
+		if (table.table_bottom > start) return;
+
+	const auto space = [](char c) {
+		return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f';
+	};
+	for (const auto& command : scene.commands) {
+		const auto& box = command.box;
+		if (command.viewport_fixed) return;
+		if (box.y + box.height <= start) continue;
+		if (!valid_box(box) || command.scroll_region ||
+			(command.kind != CommandKind::Text && command.kind != CommandKind::TextDecoration)) return;
+		auto it = ordered.upper_bound(box.y);
+		if (it == ordered.begin()) return;
+		auto& note = std::prev(it)->second;
+		const auto& anchor = scene.anchors[note.anchor];
+		const auto& band = anchor.bounds;
+		if (box.y + box.height > band.y + band.height + .01f ||
+			box.x < band.x - .01f || box.x + box.width > band.x + band.width + .01f) return;
+		if (command.kind == CommandKind::TextDecoration) continue;
+		const auto& text = anchor.footnote_text;
+		for (const char c : command.text) {
+			if (space(c)) continue;
+			while (note.matched < text.size() && space(text[note.matched])) ++note.matched;
+			if (note.matched == text.size() || text[note.matched++] != c) return;
+		}
+	}
+	float previous_end = 0;
+	for (const auto& [top, note] : ordered) {
+		const auto& a = scene.anchors[note.anchor];
+		if (!note.referenced || !note.matched || top < previous_end ||
+			a.footnote_text.find_first_not_of(" \t\r\n\f", note.matched) != std::string::npos)
+			return;
+		previous_end = top + a.bounds.height;
+	}
+	terminal_ = ordered.begin()->second.anchor;
+	// External targets can still reserve space when all local calls and
+	// notes fit together. Keep the established detached path in that case.
+	if (values_.size() == ordered.size()) first_call_ = values_.front().reference_top;
+}
+
+// A body clip can give up a strip only if an earlier page painted precisely
+// that strip. Keep a partial note, a note sharing its row or a note spanning
+// body pages in normal flow. Never change the break chosen by next_slice.
+bool whole_note_tail(const Scene& scene, const ElementAnchor& anchor,
+		float top, float bottom) {
+	const auto& box = anchor.bounds;
+	if (!anchor.footnote || anchor.id.starts_with(inline_footnote_id_prefix) ||
+		!valid_box(box) || box.x != 0 || box.width != scene.width ||
+		box.y <= top + .01f || box.y >= bottom || box.y + box.height != bottom) return false;
+	const auto edge = std::lower_bound(scene.fragmentation_breaks.begin(),
+		scene.fragmentation_breaks.end(), box.y,
+		[](const auto& boundary, float y) { return boundary.y < y; });
+	return edge != scene.fragmentation_breaks.end() && edge->y == box.y &&
+		edge->rule != FragmentationRule::Prohibit;
+}
+
+// Build this scene index only for books which actually promote full-width
+// local notes. It describes safe source bands, never candidate or future pages.
+const std::map<float, FootnoteIndex::Band>& FootnoteIndex::bands(const Scene& scene) {
+	if (bands_) return *bands_;
+	// Reject overlapping local notes, including unreferenced targets. The
+	// remaining disjoint bands can be checked in a single pass over paint.
+	std::vector<std::size_t> notes;
+	for (std::size_t i = 0; i < scene.anchors.size(); ++i)
+		if (scene.anchors[i].footnote && valid_box(scene.anchors[i].bounds))
+			notes.push_back(i);
+	std::sort(notes.begin(), notes.end(), [&](auto left, auto right) {
+		return scene.anchors[left].bounds.y < scene.anchors[right].bounds.y;
+	});
+	std::map<float, Band> bands;
+	float previous_bottom = 0;
+	for (std::size_t i = 0; i < notes.size(); ++i) {
+		const auto& box = scene.anchors[notes[i]].bounds;
+		const float end = box.y + box.height;
+		if (box.y >= previous_bottom && box.x == 0 && box.width == scene.width &&
+			(i + 1 == notes.size() || scene.anchors[notes[i + 1]].bounds.y >= end) &&
+			whole_note_tail(scene, scene.anchors[notes[i]], 0, end))
+			bands.emplace(end, Band{notes[i]});
+		previous_bottom = std::max(previous_bottom, end);
+	}
+	// A second reference on the source page relies on the in-flow note. It
+	// did not reserve another copy in the footer.
+	for (const auto& reference : values_) {
+		if (reference.target->source_scene) continue;
+		const auto& box = reference.target->bounds;
+		const auto it = bands.find(box.y + box.height);
+		if (it != bands.end()) {
+			it->second.first_reference = reference.target->first_reference;
+			it->second.last_reference = reference.reference_top;
+		}
+	}
+	const auto keep_body = [&](float top, float bottom) {
+		auto it = bands.upper_bound(top);
+		while (it != bands.end() && scene.anchors[it->second.anchor].bounds.y < bottom)
+			it = bands.erase(it);
+	};
+	for (const auto& media : scene.media_regions)
+		keep_body(media.bounds.y, media.bounds.y + media.bounds.height);
+	for (const auto& region : scene.horizontal_scroll_regions)
+		keep_body(region.viewport.y, region.viewport.y + region.viewport.height);
+	for (const auto& table : scene.table_fragmentation_contexts)
+		keep_body(table.table_top, table.table_bottom);
+	// The anchor box alone cannot establish ownership of overlapping floats,
+	// negative margins or positioned content. Accept plain, isolated text
+	// when paint is available. Retain ambiguous or decorated bands intact.
+	for (const auto& command : scene.commands) {
+		if (bands.empty()) break;
+		const auto& box = command.box;
+		if (command.viewport_fixed) {
+			bands.clear();
+			break;
+		}
+		if (!valid_box(box)) continue;
+		auto it = bands.upper_bound(box.y);
+		while (it != bands.end()) {
+			auto& band = it->second;
+			const auto& anchor = scene.anchors[band.anchor];
+			if (anchor.bounds.y >= box.y + box.height) break;
+			if (command.kind != CommandKind::Text || command.scroll_region ||
+				box.y < anchor.bounds.y || box.y + box.height > it->first ||
+				!std::string_view(anchor.footnote_text).substr(band.matched).starts_with(command.text)) {
+				it = bands.erase(it);
+				continue;
+			}
+			band.matched += command.text.size();
+			++it;
+		}
+	}
+	if (!scene.commands.empty())
+		std::erase_if(bands, [&](const auto& entry) {
+			const auto& band = entry.second;
+			return band.matched != scene.anchors[band.anchor].footnote_text.size();
+		});
+	return bands_.emplace(std::move(bands));
+}
+
+bool FootnoteIndex::valid_promotion(const Scene& scene, float end, float top) {
+	if (terminal_ || !std::isfinite(end) || end <= top || end > scene.height + .01f) return false;
+	const auto& index = bands(scene);
+	const auto it = index.find(end);
+	return it != index.end() && it->second.first_reference < top &&
+		scene.anchors[it->second.anchor].bounds.y >= top;
+}
+
+void FootnoteIndex::commit(const Scene& scene, PageSlice& page, std::set<float>& promoted) {
+	if (terminal_) {
+		if (page.source_bottom < scene.height && page.source_bottom >= body_end(scene) - .01f) {
+			page.terminal_footnotes = terminal_;
+			page.source_bottom = scene.height;
+		}
+		return;
+	}
+	// Only actual, committed rectangles can cancel later body paint. Never
+	// infer promotion from a reference, speculative break or partial slice.
+	std::set<float> additions;
+	for (const auto& note : page.footnotes) {
+		const auto& box = note.source;
+		if (note.source_scene || box.y < page.source_bottom ||
+			box.x != 0 || box.width != scene.width) continue;
+		const float end = box.y + box.height;
+		const auto& index = bands(scene);
+		const auto it = index.find(end);
+		if (it != index.end() && scene.anchors[it->second.anchor].bounds == box &&
+			!promoted.contains(end)) additions.insert(end);
+	}
+
+	float end = page.source_bottom;
+	while (promoted.contains(end)) {
+		const auto& band = bands(scene).at(end);
+		const auto& anchor = scene.anchors[band.anchor];
+		if (band.last_reference >= page.source_top - .01f ||
+			!whole_note_tail(scene, anchor, page.source_top, end)) break;
+		page.promoted_footnote_tail.push_back(band.anchor);
+		end = anchor.bounds.y;
+	}
+
+	// Forget bands as soon as any part belongs to an emitted body page.
+	// Allocate and check all changes before touching continuation state.
+	auto expire = promoted.upper_bound(page.source_bottom);
+	if (expire != promoted.end() &&
+		scene.anchors[bands(scene).at(*expire).anchor].bounds.y < page.source_bottom)
+		++expire;
+	if (promoted.size() + additions.size() > maximum_promoted_notes &&
+		static_cast<std::size_t>(std::distance(expire, promoted.end())) +
+		additions.size() > maximum_promoted_notes)
+		throw std::length_error("HTML promoted footnote limit exceeded");
+	promoted.erase(promoted.begin(), expire);
+	promoted.merge(additions);
+}
+
+using detail::Fingerprint;
+using detail::CheckpointWriter;
+using detail::CheckpointReader;
+using detail::checksum;
+
+// Identify the document and all inputs to break selection and promotion.
+// This runs once on a cursor's first checkpoint/restore, never on next().
+std::uint64_t pagination_identity(const Scene& scene, const PaginationConfig& config,
+		const std::vector<PageSourceScene>& sources,
+		const std::vector<ResolvedPageFootnote>& resolved) {
+	Fingerprint h;
+	h.number(config.viewport_height); h.number(config.inset_top); h.number(config.inset_bottom);
+	h.number(config.minimum_fill_ratio); h.integer(config.maximum_pages);
+	h.byte(static_cast<std::uint8_t>(config.progression));
+	h.byte(static_cast<std::uint8_t>(config.first_page_side));
+	if (config.opening_side != FragmentationPageSide::Any)
+		h.byte(static_cast<std::uint8_t>(config.opening_side));
+	h.number(scene.width); h.number(scene.height); h.boundaries(scene.fragmentation_breaks);
+	h.integer(scene.table_fragmentation_contexts.size());
+	for (const auto& table : scene.table_fragmentation_contexts) {
+		h.integer(table.id);
+		h.number(table.table_left); h.number(table.table_right);
+		h.number(table.table_top); h.number(table.table_bottom);
+		h.number(table.header_top); h.number(table.header_bottom);
+		h.number(table.footer_top); h.number(table.footer_bottom);
+		h.integer(table.continuation_boundaries.size());
+		for (float y : table.continuation_boundaries) h.number(y);
+		h.integer(table.edges.size());
+		for (const auto& edge : table.edges) { h.number(edge.y); h.box(edge.ink); }
+	}
+	h.integer(scene.text_nodes.size());
+	for (const auto& node : scene.text_nodes) {
+		h.integer(node.id); h.text(node.text);
+		h.integer(node.html_source_begin); h.integer(node.html_source_end);
+	}
+	h.integer(scene.commands.size());
+	for (const auto& command : scene.commands) {
+		h.byte(static_cast<std::uint8_t>(command.kind)); h.box(command.box);
+		h.byte(static_cast<std::uint8_t>(command.text_axis));
+        if (command.text_axis == TextAxis::VerticalCombined || command.text_axis == TextAxis::MathStretch)
+            h.number(command.text_scale_x);
+		h.byte(command.viewport_fixed); h.integer(command.scroll_region); h.text(command.text);
+		h.integer(command.text_node); h.integer(command.source_begin); h.integer(command.source_end);
+	}
+	h.byte(scene.footnotes_in_flow);
+	h.integer(scene.anchors.size());
+	for (const auto& anchor : scene.anchors) {
+		h.text(anchor.id); h.box(anchor.bounds); h.byte(anchor.footnote); h.text(anchor.footnote_text);
+	}
+	h.integer(scene.links.size());
+	for (const auto& link : scene.links) {
+		h.text(link.href); h.box(link.bounds); h.byte(link.footnote); h.integer(link.scroll_region);
+	}
+	h.integer(scene.horizontal_scroll_regions.size());
+	for (const auto& region : scene.horizontal_scroll_regions) h.box(region.viewport);
+	h.integer(scene.media_regions.size());
+	for (const auto& media : scene.media_regions) { h.text(media.source); h.box(media.bounds); }
+	h.integer(scene.svgs.size());
+	for (const auto& svg : scene.svgs) { h.text(svg.key); h.text(svg.source); h.text(svg.base); }
+	h.integer(sources.size());
+	for (const auto& source : sources) {
+		h.integer(source.id); h.number(source.width); h.number(source.height);
+		h.boundaries(source.fragmentation_breaks);
+	}
+	h.integer(resolved.size());
+	for (const auto& note : resolved) {
+		h.box(note.reference); h.integer(note.source_scene); h.integer(note.source_id); h.box(note.source);
+	}
+	return h.value;
+}
+
+constexpr std::uint32_t cursor_magic = 0x01475042; // BPG, version 1
+constexpr std::size_t checkpoint_bytes = 44;
+constexpr std::size_t maximum_checkpoint_bytes =
+	checkpoint_bytes + maximum_pending_notes * 8 + maximum_promoted_notes * 4;
+
 } // namespace
+
+struct PaginationCursor::Impl {
+	const Scene& scene;
+	PaginationConfig config;
+	float extent;
+	std::vector<PageSourceScene> sources;
+	std::vector<ResolvedPageFootnote> resolved;
+	FootnoteIndex notes;
+	mutable std::optional<std::uint64_t> fingerprint;
+
+	struct State {
+		float top = 0;
+		std::size_t emitted = 0;
+		bool blank = false;
+		FootnoteIndex::State footnotes;
+		std::set<float> promoted;
+	} state;
+
+	Impl(const Scene& input, const PaginationConfig& options,
+			const std::vector<PageSourceScene>& external,
+			const std::vector<ResolvedPageFootnote>& references)
+		: scene(input), config(options), extent(validate(input, options, external)),
+		  sources(external), resolved(references), notes(scene, sources, resolved) {
+		notes.find_terminal_notes(input, extent);
+		state.blank = needs_blank(scene.fragmentation_breaks.front().page_side, 0);
+	}
+
+	bool needs_blank(FragmentationPageSide side, std::size_t page) const {
+		if (!page && config.opening_side != FragmentationPageSide::Any) side = config.opening_side;
+		const auto required = required_physical_side(side, config.progression);
+		return required && physical_side_at(page, config.first_page_side) != *required;
+	}
+
+	std::uint64_t identity() const {
+		if (!fingerprint) fingerprint = pagination_identity(scene, config, sources, resolved);
+		return *fingerprint;
+	}
+};
+
+PaginationCursor::PaginationCursor(const Scene& scene, const PaginationConfig& config,
+		const std::vector<PageSourceScene>& source_scenes,
+		const std::vector<ResolvedPageFootnote>& resolved_footnotes)
+	: impl_(std::make_unique<Impl>(scene, config, source_scenes, resolved_footnotes)) {}
+
+PaginationCursor::~PaginationCursor() = default;
+PaginationCursor::PaginationCursor(PaginationCursor&&) noexcept = default;
+PaginationCursor& PaginationCursor::operator=(PaginationCursor&&) noexcept = default;
+
+std::size_t PaginationCursor::pages_emitted() const noexcept {
+	return impl_->state.emitted;
+}
+
+bool PaginationCursor::done() const noexcept {
+	const auto& state = impl_->state;
+	return !state.blank && state.top >= impl_->scene.height - .01f && state.footnotes.pending.empty();
+}
+
+std::optional<PageSlice> PaginationCursor::next() {
+	if (done()) return std::nullopt;
+	auto& [top, emitted, blank, footnotes, promoted] = impl_->state;
+	const auto& scene = impl_->scene;
+	const auto& config = impl_->config;
+	const float extent = impl_->extent;
+	if (emitted >= config.maximum_pages)
+		throw std::length_error("HTML page map exceeds configured limit");
+	if (blank) {
+		blank = false;
+		++emitted;
+		return PageSlice{top, top, false, false, {}, {}, {}, FragmentationPageSide::Any, true};
+	}
+
+	PageSlice page;
+	FootnoteIndex::State next_notes;
+	if (top < scene.height - .01f) {
+		auto headers = repeated_headers_at(scene, top, config, extent);
+		float height = 0;
+		for (const auto& header : headers) height += header.source_bottom - header.source_top;
+		page = next_slice(scene, top, config, extent - height, extent, std::move(headers),
+			&impl_->notes, &footnotes, &next_notes);
+		impl_->notes.commit(scene, page, promoted);
+	} else {
+		// The source is exhausted. Pending notes still own real tail sheets.
+		auto placement = impl_->notes.at(footnotes, scene.height,
+			scene.height, extent, config.viewport_height - config.inset_bottom);
+		if (placement.values.empty())
+			throw std::runtime_error("HTML footnote continuation made no progress");
+		page.source_top = page.source_bottom = scene.height;
+		page.forced = placement.forced;
+		page.footnotes = std::move(placement.values);
+		next_notes = std::move(placement.next_state);
+	}
+	top = page.source_bottom;
+	footnotes = std::move(next_notes);
+	++emitted;
+	blank = top < scene.height - .01f && impl_->needs_blank(page.next_page_side, emitted);
+	return page;
+}
+
+std::vector<std::uint8_t> PaginationCursor::checkpoint() const {
+	const auto& state = impl_->state;
+	CheckpointWriter writer;
+	writer.data.reserve(checkpoint_bytes + 8 * state.footnotes.pending.size() + 4 * state.promoted.size());
+	writer.word(cursor_magic);
+	writer.wide(impl_->identity());
+	writer.wide(state.emitted);
+	writer.number(state.top);
+	writer.word(state.blank);
+	writer.word(static_cast<std::uint32_t>(state.footnotes.pending.size()));
+	writer.word(static_cast<std::uint32_t>(state.promoted.size()));
+	for (const auto& note : state.footnotes.pending) {
+		const auto ordinal = impl_->notes.ordinal(note);
+		if (ordinal > std::numeric_limits<std::uint32_t>::max())
+			throw std::length_error("Footnote ordinal exceeds checkpoint format");
+		writer.word(static_cast<std::uint32_t>(ordinal));
+		writer.number(note.source_top);
+	}
+	for (const auto end : state.promoted) writer.number(end);
+	writer.wide(checksum(writer.data));
+	return std::move(writer.data);
+}
+
+void PaginationCursor::restore(std::span<const std::uint8_t> checkpoint) {
+	if (checkpoint.size() < checkpoint_bytes || checkpoint.size() > maximum_checkpoint_bytes)
+		throw std::invalid_argument("Invalid pagination checkpoint size");
+	CheckpointReader reader{checkpoint.first(checkpoint.size() - 8)};
+	if (checksum(reader.data) != CheckpointReader{checkpoint.last(8)}.wide() ||
+		reader.word() != cursor_magic || reader.wide() != impl_->identity())
+		throw std::invalid_argument("Corrupt or mismatched pagination checkpoint");
+
+	Impl::State restored;
+	const auto emitted = reader.wide();
+	const float top = reader.number();
+	const auto blank = reader.word();
+	const auto pending = reader.word();
+	const auto promoted = reader.word();
+	const auto& scene = impl_->scene;
+	if (emitted > impl_->config.maximum_pages || !std::isfinite(top) || top < 0 ||
+		(top >= impl_->notes.body_end(scene) && top < scene.height) ||
+		top > scene.height || blank > 1 || pending > maximum_pending_notes ||
+		promoted > maximum_promoted_notes || reader.data.size() != 8 * pending + 4 * promoted)
+		throw std::invalid_argument("Invalid pagination checkpoint fields");
+	restored.top = top;
+	restored.emitted = static_cast<std::size_t>(emitted);
+	restored.blank = blank != 0;
+	const bool leading_blank = impl_->needs_blank(scene.fragmentation_breaks.front().page_side, 0);
+	if (top == 0) {
+		if (pending || promoted || emitted > std::size_t(leading_blank) ||
+			restored.blank != (leading_blank && !emitted))
+			throw std::invalid_argument("Invalid initial pagination checkpoint");
+	} else {
+		if (emitted <= std::size_t(leading_blank))
+			throw std::invalid_argument("Invalid pagination checkpoint page count");
+		// A blank advances the physical page count without consuming source.
+		// Recompute both states so a missing or repeated blank is rejected.
+		const auto edge = std::lower_bound(scene.fragmentation_breaks.begin(),
+			scene.fragmentation_breaks.end(), top,
+			[](const auto& point, float y) { return point.y < y; });
+		const bool expected_blank = top < scene.height - .01f &&
+			edge != scene.fragmentation_breaks.end() && edge->y == top &&
+			edge->rule == FragmentationRule::Force && impl_->needs_blank(edge->page_side, restored.emitted);
+		if (restored.blank != expected_blank)
+			throw std::invalid_argument("Invalid pagination checkpoint parity");
+	}
+	std::unordered_set<std::uint32_t> seen;
+	for (std::size_t i = 0; i < pending; ++i) {
+		const auto ordinal = reader.word();
+		if (!seen.insert(ordinal).second) throw std::invalid_argument("Duplicate pending footnote");
+		restored.footnotes.pending.push_back(impl_->notes.resume(ordinal, reader.number(), top));
+	}
+	for (std::size_t i = 0; i < promoted; ++i) {
+		const float end = reader.number();
+		if (!impl_->notes.valid_promotion(scene, end, top) || !restored.promoted.insert(end).second)
+			throw std::invalid_argument("Invalid promoted footnote");
+	}
+	impl_->state = std::move(restored);
+}
 
 std::vector<PageSlice> paginate_continuous_scene(
 		const Scene& scene, const PaginationConfig& config,
 		const std::vector<PageSourceScene>& source_scenes,
 		const std::vector<ResolvedPageFootnote>& resolved_footnotes) {
-	const float extent = validate(scene, config, source_scenes);
-	const FootnoteIndex footnote_index(scene, source_scenes, resolved_footnotes);
-
+	PaginationCursor cursor(scene, config, source_scenes, resolved_footnotes);
 	std::vector<PageSlice> pages;
-	const auto expected_pages = std::ceil(
-		static_cast<double>(scene.height) / static_cast<double>(extent));
-	pages.reserve(static_cast<std::size_t>(std::min(
-		expected_pages, static_cast<double>(config.maximum_pages))));
-	float top = 0;
-	FootnoteIndex::State footnote_state;
-	const auto append_parity_blank = [&](FragmentationPageSide requirement, float source_y) {
-		const auto required_side = required_physical_side(requirement, config.progression);
-		if (!required_side || physical_side_at(pages.size(), config.first_page_side) ==
-			*required_side) return;
-		if (pages.size() >= config.maximum_pages)
-			throw std::length_error("HTML page map exceeds configured limit");
-		pages.push_back({source_y, source_y, false, false, {}, {}, {},
-			FragmentationPageSide::Any, true});
-	};
-	if (scene.fragmentation_breaks.front().rule == FragmentationRule::Force)
-		append_parity_blank(scene.fragmentation_breaks.front().page_side, 0);
-	while (top < scene.height - .01f) {
-		if (pages.size() >= config.maximum_pages)
-			throw std::length_error("HTML page map exceeds configured limit");
-		auto repeated_headers = repeated_headers_at(scene, top, config, extent);
-		float repeated_height = 0;
-		for (const auto& header : repeated_headers)
-			repeated_height += header.source_bottom - header.source_top;
-		FootnoteIndex::State next_footnote_state;
-		const auto page = next_slice(
-			scene, top, config, extent - repeated_height, extent,
-			std::move(repeated_headers), &footnote_index, &footnote_state,
-			&next_footnote_state);
-		pages.push_back(page);
-		top = page.source_bottom;
-		footnote_state = std::move(next_footnote_state);
-		if (top < scene.height - .01f)
-			append_parity_blank(page.next_page_side, top);
-	}
-	// A reference near the end of a resource can outlive the ordinary body
-	// fragmentainers. Continue the immutable source slices on footnote-only
-	// tail pages so no promoted content is truncated merely because the spine
-	// item has no more body boxes.
-	while (!footnote_state.pending.empty()) {
-		if (pages.size() >= config.maximum_pages)
-			throw std::length_error("HTML page map exceeds configured limit");
-		auto placement = footnote_index.at(footnote_state, scene.height,
-			scene.height, extent, config.viewport_height - config.inset_bottom);
-		if (placement.values.empty())
-			throw std::runtime_error("HTML footnote continuation made no progress");
-		pages.push_back({scene.height, scene.height, placement.forced, false, {}, {},
-			std::move(placement.values)});
-		footnote_state = std::move(placement.next_state);
-	}
+	while (auto page = cursor.next()) pages.push_back(std::move(*page));
 	return pages;
 }
 
@@ -760,7 +1259,7 @@ PageComposition compose_page(
 				(page.footnotes.empty() || std::abs(page.source_top - scene.height) >= .01f))) ||
 		(page.blank && (page.source_bottom != page.source_top ||
 			!page.repeated_table_headers.empty() || !page.repeated_table_footers.empty() ||
-			!page.footnotes.empty())) ||
+			!page.footnotes.empty() || !page.promoted_footnote_tail.empty() || page.terminal_footnotes)) ||
 		page.source_bottom > scene.height + .01f)
 		throw std::invalid_argument("Invalid HTML page slice");
 
@@ -893,16 +1392,35 @@ PageComposition compose_page(
 		body_bottom_limit = std::min(body_bottom_limit, destination.y);
 	}
 
-	const float body_height = page.source_bottom - page.source_top;
+	float body_end = page.source_bottom;
+	if (page.terminal_footnotes) {
+		const auto index = *page.terminal_footnotes;
+		if (index >= scene.anchors.size() || body_end != scene.height ||
+			!page.promoted_footnote_tail.empty() || !scene.anchors[index].footnote ||
+			!valid_box(scene.anchors[index].bounds) ||
+			scene.anchors[index].bounds.y <= page.source_top ||
+			scene.anchors[index].bounds.y >= body_end)
+			throw std::invalid_argument("Invalid terminal footnote region");
+		body_end = scene.anchors[index].bounds.y;
+	}
+	const float body_height = body_end - page.source_top;
 	if (body_top + body_height > body_bottom_limit + .01f)
 		throw std::invalid_argument("HTML page body overlaps repeated table bands");
-	if (body_height > .01f)
+	float paint_bottom = body_end;
+	for (const auto index : page.promoted_footnote_tail) {
+		if (index >= scene.anchors.size() ||
+			!whole_note_tail(scene, scene.anchors[index], page.source_top, paint_bottom))
+			throw std::invalid_argument("Invalid promoted footnote tail");
+		paint_bottom = scene.anchors[index].bounds.y;
+	}
+	const float paint_height = paint_bottom - page.source_top;
+	if (paint_height > .01f)
 		result.fragments.push_back({
 			PageFragmentKind::Body,
 			0,
 			0,
-			{0, page.source_top, scene.width, body_height},
-			{0, body_top, scene.width, body_height},
+			{0, page.source_top, scene.width, paint_height},
+			{0, body_top, scene.width, paint_height},
 			0,
 		});
 	const auto append_edge = [&](const TableFragmentationContext& table,
@@ -939,10 +1457,10 @@ PageComposition compose_page(
 			append_edge(table, page.source_top, body_top);
 		const auto ends_here = std::any_of(table.continuation_boundaries.begin(),
 			table.continuation_boundaries.end(), [&](float value) {
-				return near(value, page.source_bottom);
+				return near(value, body_end);
 			});
 		if (ends_here && !footer_ids.contains(table.id))
-			append_edge(table, page.source_bottom, body_top + body_height);
+			append_edge(table, body_end, body_top + body_height);
 	}
 	for (const auto& header : headers) {
 		result.fragments.push_back(header);
@@ -986,7 +1504,9 @@ float ContinuousPageStepIndex::step(float current_top,
 	auto begin = std::lower_bound(scene_.fragmentation_breaks.begin(),
 		scene_.fragmentation_breaks.end(), target - .005f,
 		[](const FragmentationBoundary& boundary, float value) { return boundary.y < value; });
-	auto end = std::lower_bound(scene_.fragmentation_breaks.begin(),
+	// Restrict the search to [begin, end) even if a subpixel viewport puts
+	// the rounded live origin before the nominal target.
+	auto end = std::lower_bound(begin,
 		scene_.fragmentation_breaks.end(), current_top - live_origin_epsilon,
 		[](const FragmentationBoundary& boundary, float value) { return boundary.y < value; });
 	// The last required boundary before the current viewport is the start of the

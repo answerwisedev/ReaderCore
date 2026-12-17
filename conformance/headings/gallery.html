@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<link rel="icon" href="data:,">
+<title>标题与首行 · ReaderCore</title>
+<style>
+:root{--ink:#113a3a;--muted:#42635e;--line:#cdd8ce;--teal:#105f53;--rust:#9a4524;--cream:#f4f4eb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--cream);color:var(--ink);font:15px/1.6 system-ui,"PingFang SC",sans-serif}
+.wrap{width:min(1240px,94%);margin:auto}
+header{background:#143f3e;color:white;padding:22px 0}
+header small{font:600 16px Georgia,serif;color:#ffdb99;letter-spacing:.08em}
+h1{font:600 30px/1.3 "Songti SC",Georgia,serif;margin:6px 0 0}
+h2{font-size:17px;margin:0}h3{font-size:16px;margin:0}
+.row,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.row{justify-content:space-between}
+button,a,select{cursor:pointer;text-decoration:none;color:inherit;font:inherit}
+button,select,[download]{border:1px solid var(--line);border-radius:7px;background:white;padding:6px 12px}
+button:disabled{opacity:.42;cursor:default}button[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:white}
+button:not(:disabled):hover,select:hover{border-color:var(--rust)}
+a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #d59a59;outline-offset:3px}
+[download]{background:transparent;border-color:#9abbaf}
+.actions{padding:18px 0;border-bottom:1px solid var(--line)}
+.explain{margin:15px 0 12px}.explain p{margin:3px 0;color:var(--muted)}
+.toolbar{margin:12px 0 18px}
+legend{display:inline}label{cursor:pointer}input{accent-color:var(--teal)}
+#legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--muted)}
+.swatch:before{content:"";display:inline-block;margin:0 6px 0 0;width:12px;height:12px;border:1.5px solid;border-radius:2px;vertical-align:middle}
+.swatch.heading:before,.guide.heading{border-color:#bd542b;background:#f0a35629}
+.swatch.body:before,.guide.body{border-color:#07866c;background:#36aa8530}
+#sheets{display:flex;justify-content:center;align-items:flex-start;gap:26px;margin-bottom:20px}
+article{width:var(--page);max-width:100%;min-width:0}
+.caption{margin:0 0 9px;gap:5px}article h3{color:var(--teal)}article.before h3{color:var(--rust)}
+.caption span{font-size:14px;font-variant-numeric:tabular-nums}
+.paper{display:block;background:white;border-radius:6px;overflow:hidden;position:relative;box-shadow:0 4px 16px #24453313}
+img{width:100%;display:block}
+.guide{position:absolute;pointer-events:none;border:1.5px solid;border-radius:2px;outline-offset:2px}
+.noguides .guide{display:none}
+.turn{margin-top:10px;font-size:14px;gap:6px}.turn button{background:transparent;padding:4px 10px}
+footer{border-top:1px solid var(--line);color:var(--muted);padding:16px 0 24px;font-size:14px}
+footer a{border-bottom:1px solid #718a7b}
+@media(max-width:780px){#sheets{flex-direction:column;align-items:center;gap:22px}
+ body{font-size:14px}header{padding:14px 0}h1{font-size:23px}header small{font-size:13px}
+ button,select,[download]{padding:6px 9px}.actions{padding:12px 0}.actions nav{width:100%;gap:6px}
+ .actions nav button{flex:1 1 40%}.caption{margin-bottom:6px}.turn{margin-top:8px}
+ .toolbar{gap:12px}#legend{gap:8px}.explain{margin:10px 0}}
+</style>
+</head>
+<body>
+<header><div class="wrap row">
+<div><small>ReaderCore &nbsp; / &nbsp; Flow</small><h1>标题与首行</h1></div>
+<a id="source" download></a>
+</div></header>
+<main class="wrap">
+<div class="row actions">
+<nav id="chapters" aria-label="选择样章"></nav>
+<select id="mode" aria-label="断行策略"><option value="optimized">段落优化</option><option value="greedy">逐行断行</option></select>
+</div>
+<div class="explain"><h2 id="title"></h2><p id="detail"></p></div>
+<div class="toolbar row">
+<nav aria-label="切换对照位置" id="focus">
+<button value="heading">定位标题</button><button value="body">定位正文首行</button>
+</nav>
+<div id="legend"><label><input id="show" type="checkbox" checked> 标出位置</label>
+<span class="swatch heading">标题</span><span class="swatch body" id="body-label">正文首行</span></div>
+</div>
+<div id="sheets" aria-label="渲染对照"></div>
+<footer class="row"><span>标注按原文节点的实际字框计算。点书页可打开未加标注的原图。</span>
+<nav><a href="report.json" target="_blank" rel="noopener">验收报告</a><a href="#top">回到页首</a></nav></footer>
+</main>
+<script>
+const samples=/*SAMPLES*/;
+const descriptions={
+ 'south-left':['南湾 · 横屏','长脚注仍在续排。检查“南湾”标题之后，以“风停后”开头的正文从哪一页开始。图注“北堤的灯塔”不计入正文。'],
+ 'north-right':['北堤 · 竖屏','北堤的标题后有一幅右浮图。找到正文“我在木桩旁蹲下”，再看脚注 [1] 是否跟随引用。'],
+ 'english':['绿叶柜 · 英文','The Station Gates 是分节标题。找到用 We carried 开头的段落，看看读者是否需要翻页才能读到它。'],
+ 'vertical':['海边车站 · 竖排','从右往左读。找到“小さな島”标题左侧的第一列正文，开头是“窓を開けると”。']
+};
+const get=id=>document.getElementById(id);
+const make=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
+let key='south-left',focus='heading';
+function draw(card,data,size,page){
+ const [width,height]=size;
+ card.replaceChildren();card.style.setProperty('--page',width+'px');card.dataset.page=page;
+ const title=make('div');title.className='row caption';
+ title.append(make('h3',card.className==='before'?'更新前':'更新后'));
+ const label=data.headingPage===data.bodyPage?'标题与正文同在第 '+data.headingPage+' 页':
+   '标题第 '+data.headingPage+' 页 · 正文第 '+data.bodyPage+' 页';
+ title.append(make('span',label));
+ const link=make('a');link.className='paper';link.target='_blank';link.rel='noopener';
+ link.href=data.stem+'/'+page+'.png';link.style.aspectRatio=width+'/'+height;
+ const image=new Image();image.src=link.href;image.alt=data.title+' · 第 '+page+' 页';link.append(image);
+ for(const [type,number,box] of [['heading',data.headingPage,data.titleBox],['body',data.bodyPage,data.lineBox]]){
+  if(number!==page)continue;
+  const marker=make('span');marker.className='guide '+type;
+  const [x,y,w,h]=box;
+  Object.assign(marker.style,{left:100*x/width+'%',top:100*y/height+'%',width:100*w/width+'%',height:100*h/height+'%'});
+  link.append(marker);
+ }
+ const controls=make('div');controls.className='row turn';
+ function turn(text,offset){
+  const button=make('button',text);button.disabled=page+offset<data.low||page+offset>data.high;
+  button.onclick=()=>{draw(card,data,size,page+offset);markFocus(null)};
+  return button;
+ }
+ controls.append(turn('前一页',-1),make('span','第 '+page+' 页 · 全章 '+data.pages+' 页'),turn('后一页',1));
+ card.append(title,link,controls);
+}
+function markFocus(value){
+ for(const b of get('focus').children)b.setAttribute('aria-pressed',b.value===value);
+}
+function refresh(){
+ const mode=get('mode').value,fixture=samples.current[key],chapter=fixture[mode],desc=descriptions[key];
+ get('title').textContent=chapter.title+'  ·  '+fixture.size.join(' × ');
+ get('detail').textContent=desc[1];
+ get('body-label').textContent=key==='vertical'?'正文首列':'正文首行';
+ get('focus').lastElementChild.textContent='定位'+get('body-label').textContent;
+ get('source').href='sources/'+fixture.source;
+ get('source').textContent=fixture.source.endsWith('.epub')?'下载 EPUB':'下载 XHTML';
+ get('sheets').replaceChildren();
+ for(const [version,editions] of Object.entries(samples)){
+  const data=editions[key][mode];
+  const card=make('article');card.className=version;
+  draw(card,data,editions[key].size,focus==='body'?data.bodyPage:data.headingPage);
+  get('sheets').append(card);
+ }
+ for(const b of get('chapters').children)b.setAttribute('aria-pressed',key===b.value);
+ markFocus(focus);
+}
+for(const [name,info] of Object.entries(descriptions)){
+ const b=make('button',info[0]);b.value=name;b.onclick=()=>{key=name;focus='heading';refresh()};
+ get('chapters').append(b);
+}
+for(const b of get('focus').children)b.onclick=()=>{focus=b.value;refresh()};
+get('show').onchange=()=>get('sheets').classList.toggle('noguides',!get('show').checked);
+get('mode').onchange=refresh;refresh();
+</script>
+</body>
+</html>

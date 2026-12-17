@@ -5,8 +5,10 @@
 
 namespace bookcore::html {
 
-// UTF-8 byte-indexed opportunities. A nonzero value at byte i means a word
-// may be broken after that byte and a language-appropriate hyphen painted.
+// One byte per original UTF-8 byte. A nonzero value at i means an automatic
+// hyphen may be painted after the complete grapheme ending at i. The language
+// is a BCP 47 tag. Unknown primary languages and invalid UTF-8 yield all zeros.
+// The caller handles explicit U+00AD opportunities and CSS hyphens policy.
 std::vector<unsigned char> automatic_hyphen_breaks(
     const std::string& text, const std::string& language);
 

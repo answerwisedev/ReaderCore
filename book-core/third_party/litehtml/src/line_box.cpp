@@ -931,6 +931,7 @@ std::list< std::unique_ptr<litehtml::line_box_item> > litehtml::line_box::finish
 			const auto text=item_text(lbi.get());
 			if(!text.empty())
 			{
+				text_language_scope scope(container, lbi->get_el()->src_el()->language());
 				const auto metrics=container->text_line_metrics(
 					text,lbi->get_el()->css().get_font(),css_fm);
 				if(metrics.first+metrics.second>0)

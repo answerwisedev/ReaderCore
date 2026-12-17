@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>追踪原书页码 · ReaderCore</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f8f2;color:#103542;font:15px/1.6 system-ui,sans-serif}
+main{width:min(100% - 40px,1340px);margin:auto}
+header,nav,section,footer,figcaption,.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}
+header{font-size:14px;padding:16px 0;border-bottom:1px solid #c1d0cb}
+a{color:inherit;text-underline-offset:4px}
+b{font:700 19px Georgia,serif;margin-right:10px}
+h1{font:clamp(26px,3.6vw,42px)/1.13 Georgia,serif;letter-spacing:-.03em;margin:0}
+section{padding:21px 0}
+nav{background:#e2ece6;border-radius:12px;padding:10px}
+label{white-space:nowrap;color:#415f64;font-size:14px}
+button,select{font:inherit;color:inherit;border-radius:7px;min-height:40px;cursor:pointer;border:1px solid #b3cbc4;background:#fff;padding:5px 11px}
+select{margin-left:7px}
+button[aria-pressed=true]{background:#103d44;color:white;border-color:#103d44}
+button:focus-visible,select:focus-visible{outline:3px solid #c05a2a;outline-offset:2px}
+#summary{padding:18px 0 12px;text-align:center;color:#496264}
+mark{padding:0 6px;background:#fff0af;font:20px Georgia,serif;color:#583d19}
+#pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:auto;width:min(100%,var(--size))}
+figure{margin:0;background:white;box-shadow:0 3px 14px #0d43401a}
+figcaption{padding:12px 16px;background:#fffdf7;border-bottom:1px solid #dee6de}
+figcaption span{font-size:14px;color:#436266}
+figcaption strong{font-variant-numeric:tabular-nums;color:#aa4624}
+img{display:block;width:100%;height:auto}
+footer{font-size:13px;color:#4c6367;margin:25px 0;padding-top:15px;border-top:1px solid #c1d0cb}
+@media (max-width:740px){main{width:calc(100% - 24px)}header,section{padding:12px 0}header{font-size:12px}b{font-size:16px;margin-right:4px}.controls{gap:6px}button,select{font-size:14px;padding:4px 8px}#pair{grid-template-columns:1fr;width:min(100%,var(--one))}nav{padding:10px 8px}#summary{font-size:14px;text-align:left}}
+</style>
+<main>
+<header><span><b>ReaderCore</b> / EPUB 导航</span><a id="book" download>下载样书 ↗</a></header>
+<section><h1 lang="en">Morning notes</h1><span>《The Long Way Home》后记</span></section>
+<nav aria-label="定位原文">
+<div class="controls" id="places">
+<button data-key="morning">章节开头</button>
+<button data-key="détour">子目录</button>
+<button data-key="folio-7">原书第 7 页</button>
+</div>
+<div class="controls">
+<label>视口<select id="size"><option value="360">360 × 500</option><option value="640">640 × 500</option></select></label>
+<label>字号<select id="font"><option>18</option><option>26</option></select></label>
+</div>
+</nav>
+<div id="summary">跟随原文 <mark lang="en" id="word"></mark>　改变字号或视口，查看同一处文字在本章中的页码。</div>
+<div id="pair" aria-live="polite" aria-atomic="true">
+<figure id="litehtml"><figcaption><span>连续排版 · litehtml</span><strong></strong></figcaption><img alt=""></figure>
+<figure id="flow"><figcaption><span>分页排版 · Flow</span><strong></strong></figcaption><img alt=""></figure>
+</div>
+<footer><span>书页来自参考渲染器，黄色标记显示跳转后的原文。图像随窗口等比缩放。</span><div class="controls"><a href="spread.png">查看前文双页插画</a><a download href="report.json">下载报告</a></div></footer>
+</main>
+<script>
+const data=/*DATA*/;
+const get=id=>document.getElementById(id);
+const words={morning:'Morning','détour':'Beyond','folio-7':data.word};
+let key='folio-7';
+get('book').href=data.book;
+function render(){
+ const width=Number(get('size').value),font=Number(get('font').value);
+ get('word').textContent=words[key];
+ get('pair').style.setProperty('--size',2*width+20+'px');
+ get('pair').style.setProperty('--one',width+'px');
+ for(const btn of get('places').children)btn.setAttribute('aria-pressed',btn.dataset.key===key);
+ for(const target of get('pair').children){
+   const p=data.profiles.find(p=>p.engine===target.id&&p.width===width&&p.fontSize===font);
+   const title='第 '+p.physicalPages[key]+' / '+p.pageCount+' 页';
+   target.querySelector('strong').textContent=title;
+   const img=target.querySelector('img');
+   img.src=p.destinations[key].path;img.alt=p.engine+'，'+title+'，高亮 '+words[key];
+   img.width=width;img.height=p.height;
+ }
+}
+for(const btn of get('places').children)btn.onclick=()=>{key=btn.dataset.key;render()};
+get('font').onchange=get('size').onchange=render;
+render();
+</script>
+</html>

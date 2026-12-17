@@ -1,10 +1,12 @@
 #include "book/core/html_interaction.h"
+#include "utf8_validation.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <string_view>
 #include <stdexcept>
 #include <tuple>
@@ -24,6 +26,60 @@ Box unite(const Box& left, const Box& value) {
     const auto r = std::max(right(left), right(value));
     const auto b = std::max(bottom(left), bottom(value));
     return {x, y, r - x, b - y};
+}
+
+Box caret_box(const TextClusterGeometry& cluster, bool end) {
+    const auto& box = cluster.bounds;
+    const bool trailing = end != cluster.right_to_left;
+    if (cluster.vertical) return {box.x, trailing ? bottom(box) : box.y, box.width, 0.f};
+    return {trailing ? right(box) : box.x, box.y, 0.f, box.height};
+}
+
+TextGeometry geometry(const TextClusterGeometry& cluster, Box bounds) {
+    return {bounds, cluster.scroll_region, cluster.vertical, cluster.flow_fragment, cluster.combined_cell};
+}
+
+TextHit make_hit(const TextClusterGeometry& cluster, float x, float y, float distance) {
+    const auto& b = cluster.bounds;
+    const bool trailing = cluster.vertical ? y > b.y + b.height / 2 : x > b.x + b.width / 2;
+    const bool end = trailing != cluster.right_to_left;
+    return {end ? cluster.end : cluster.begin, cluster.begin, cluster.end,
+            caret_box(cluster, end), b, cluster.right_to_left, distance, cluster.scroll_region, cluster.flow_fragment};
+}
+
+std::vector<TextGeometry> merge_selections(std::vector<TextGeometry> selected) {
+    // Sort and merge in inline/block coordinates for both writing directions.
+    const auto transpose = [](TextGeometry& item) {
+        if (!item.vertical) return;
+        std::swap(item.bounds.x, item.bounds.y);
+        std::swap(item.bounds.width, item.bounds.height);
+    };
+    for (auto& item : selected) transpose(item);
+    std::sort(selected.begin(), selected.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.flow_fragment, a.vertical, a.combined_cell, a.bounds.y, a.scroll_region, a.bounds.x) <
+               std::tie(b.flow_fragment, b.vertical, b.combined_cell, b.bounds.y, b.scroll_region, b.bounds.x);
+    });
+    std::vector<TextGeometry> merged;
+    for (const auto& item : selected) {
+        if (!merged.empty()) {
+            auto& prev = merged.back();
+            // Adjacent tracks and consecutive vertical pages can touch.
+            // Horizontal combinations in separate vertical lines can
+            // also touch, but each line has its own inline progression.
+            if (prev.flow_fragment == item.flow_fragment && prev.combined_cell == item.combined_cell &&
+                prev.vertical == item.vertical && prev.scroll_region == item.scroll_region &&
+                std::abs(prev.bounds.y - item.bounds.y) <= .5f &&
+                std::abs(bottom(prev.bounds) - bottom(item.bounds)) <= .5f &&
+                item.bounds.x <= right(prev.bounds) + 1.f &&
+                prev.bounds.x <= right(item.bounds) + 1.f) {
+                prev.bounds = unite(prev.bounds, item.bounds);
+                continue;
+            }
+        }
+        merged.push_back(item);
+    }
+    for (auto& item : merged) transpose(item);
+    return merged;
 }
 
 std::optional<Box> intersect(const Box& left, const Box& value) {
@@ -61,6 +117,7 @@ struct FlatText {
     };
     std::string text;
     std::vector<Node> nodes;
+    bool ordered = true;
 
     explicit FlatText(const Scene& scene) {
         std::size_t size = 0;
@@ -68,16 +125,20 @@ struct FlatText {
         text.reserve(size);
         nodes.reserve(scene.text_nodes.size());
         for (const auto& node : scene.text_nodes) {
+            if (!nodes.empty() && node.id < nodes.back().source->id) ordered = false;
             nodes.push_back({&node, text.size()});
             text += node.text;
         }
     }
 
     [[nodiscard]] std::optional<std::size_t> offset(TextAnchor anchor) const {
-        const auto found = std::find_if(nodes.begin(), nodes.end(), [&](const Node& node) {
-            return node.source->id == anchor.node;
-        });
-        if (found == nodes.end() || anchor.offset > found->source->text.size() ||
+        const auto found = ordered
+            ? std::lower_bound(nodes.begin(), nodes.end(), anchor.node,
+                [](const Node& node, std::uint32_t id) { return node.source->id < id; })
+            : std::find_if(nodes.begin(), nodes.end(),
+                [&](const Node& node) { return node.source->id == anchor.node; });
+        if (found == nodes.end() || found->source->id != anchor.node ||
+            anchor.offset > found->source->text.size() ||
             !utf8_boundary(found->source->text, anchor.offset)) return std::nullopt;
         return found->begin + anchor.offset;
     }
@@ -95,6 +156,10 @@ struct FlatText {
             found->source->id, static_cast<std::uint32_t>(offset - found->begin)};
         return std::nullopt;
     }
+
+    [[nodiscard]] std::optional<TextQuoteSelector> capture(
+        TextRange range, std::size_t context_bytes, std::size_t exact_bytes) const;
+    [[nodiscard]] TextQuoteResult resolve(const TextQuoteSelector& selector) const;
 };
 
 std::size_t utf8_prefix_begin(std::string_view text, std::size_t finish, std::size_t maximum) {
@@ -104,7 +169,7 @@ std::size_t utf8_prefix_begin(std::string_view text, std::size_t finish, std::si
 }
 
 std::size_t utf8_suffix_end(std::string_view text, std::size_t begin, std::size_t maximum) {
-    auto finish = std::min(text.size(), begin + maximum);
+    auto finish = begin + std::min(maximum, text.size() - begin);
     while (finish > begin && !utf8_boundary(text, finish)) --finish;
     return finish;
 }
@@ -117,24 +182,31 @@ bool matches_suffix(std::string_view text, std::size_t offset, std::string_view 
     return suffix.size() <= text.size() - offset && text.substr(offset, suffix.size()) == suffix;
 }
 
-std::size_t distance(std::size_t left, std::size_t right) {
-    return left > right ? left - right : right - left;
-}
-
-struct PointCandidate {
-    std::size_t offset = 0;
+// Keep constant space even if a short quote occurs throughout the chapter.
+// A stale DOM position or encounter order must never break a context tie.
+struct BestOffset {
+    std::optional<std::size_t> offset;
     std::size_t score = 0;
-    std::size_t hint_distance = 0;
+    bool tied = false;
+
+    void consider(std::size_t position, std::size_t value) {
+        if (!offset || value > score) {
+            offset = position;
+            score = value;
+            tied = false;
+        } else if (value == score) {
+            tied = true;
+        }
+    }
 };
 
-std::optional<PointCandidate> resolve_point(const FlatText& flat,
-                                             const TextPointSelector& selector) {
-    const auto hint = flat.offset(selector.hint);
-    if (selector.prefix.empty() && selector.suffix.empty()) {
-        if (!hint) return std::nullopt;
-        return PointCandidate{*hint, 0, 0};
-    }
-    std::optional<PointCandidate> best;
+bool has_context(const TextPointSelector& point) {
+    return !point.prefix.empty() || !point.suffix.empty();
+}
+
+BestOffset resolve_point(const FlatText& flat, const TextPointSelector& selector) {
+    BestOffset best;
+    if (!has_context(selector)) return best;
     for (std::size_t offset = 0; offset <= flat.text.size(); ++offset) {
         if (!utf8_boundary(flat.text, offset)) continue;
         const bool prefix = !selector.prefix.empty() &&
@@ -143,15 +215,10 @@ std::optional<PointCandidate> resolve_point(const FlatText& flat,
             matches_suffix(flat.text, offset, selector.suffix);
         // Requiring one complete side is resilient to an edit immediately on
         // the other side while preventing weak partial-context false matches.
-        if ((!selector.prefix.empty() || !selector.suffix.empty()) && !prefix && !suffix) continue;
+        if (!prefix && !suffix) continue;
         const auto score = (prefix ? selector.prefix.size() : 0) +
             (suffix ? selector.suffix.size() : 0);
-        const auto hint_distance = hint ? distance(offset, *hint) : 0;
-        const PointCandidate candidate{offset, score, hint_distance};
-        if (!best || candidate.score > best->score ||
-            (candidate.score == best->score && candidate.hint_distance < best->hint_distance) ||
-            (candidate.score == best->score && candidate.hint_distance == best->hint_distance &&
-             candidate.offset < best->offset)) best = candidate;
+        best.consider(offset, score);
     }
     return best;
 }
@@ -164,41 +231,96 @@ bool point_context_matches(const FlatText& flat, std::size_t offset,
 
 std::size_t quote_context_score(const FlatText& flat, std::size_t begin, std::size_t end,
                                 const TextQuoteSelector& selector) {
-    return (matches_prefix(flat.text, begin, selector.start.prefix) ?
-                selector.start.prefix.size() : 0) +
-        (matches_suffix(flat.text, begin, selector.start.suffix) ?
-                selector.start.suffix.size() : 0) +
-        (matches_prefix(flat.text, end, selector.end.prefix) ?
-                selector.end.prefix.size() : 0) +
-        (matches_suffix(flat.text, end, selector.end.suffix) ?
-                selector.end.suffix.size() : 0);
+    // The inner windows may overlap the entire quote and part of the outer
+    // windows. Count each byte of surrounding evidence only once.
+    const auto length = end - begin;
+    auto left = matches_prefix(flat.text, begin, selector.start.prefix)
+        ? selector.start.prefix.size() : 0;
+    auto right = matches_suffix(flat.text, end, selector.end.suffix)
+        ? selector.end.suffix.size() : 0;
+    if (selector.end.prefix.size() > length + left &&
+        matches_prefix(flat.text, end, selector.end.prefix))
+        left = selector.end.prefix.size() - length;
+    if (selector.start.suffix.size() > length + right &&
+        matches_suffix(flat.text, begin, selector.start.suffix))
+        right = selector.start.suffix.size() - length;
+    return left + right;
+}
+
+bool verified_hint(const FlatText& flat, std::size_t begin, std::size_t end,
+                   const TextQuoteSelector& selector) {
+    if (begin > end || !point_context_matches(flat, begin, selector.start) ||
+        !point_context_matches(flat, end, selector.end)) return false;
+    if (!selector.exact_complete || selector.exact.empty()) {
+        if (!has_context(selector.start) || !has_context(selector.end)) return false;
+        return selector.exact_complete ? begin == end : begin < end;
+    }
+    // Inner windows can simply repeat the quote. With no outside evidence,
+    // check uniqueness unless the selection still covers the entire chapter.
+    if (selector.start.prefix.empty() && selector.end.suffix.empty() &&
+        selector.exact.size() != flat.text.size()) return false;
+    return end - begin == selector.exact.size() &&
+        flat.text.compare(begin, selector.exact.size(), selector.exact) == 0;
+}
+
+BestOffset resolve_exact(const FlatText& flat, const TextQuoteSelector& selector) {
+    const auto& text = flat.text;
+    const auto& quote = selector.exact;
+    // A long, unique outer window plus a fully verified quote proves a
+    // unique best match without visiting every copy of a common short phrase.
+    const bool after = selector.end.suffix.size() >= selector.start.prefix.size();
+    const auto& window = after ? selector.end.suffix : selector.start.prefix;
+    if (window.size() > quote.size()) {
+        const auto at = text.find(window);
+        if (at != std::string::npos && (!after || at >= quote.size())) {
+            const auto begin = after ? at - quote.size() : at + window.size();
+            if (quote.size() <= text.size() - begin &&
+                verified_hint(flat, begin, begin + quote.size(), selector) &&
+                text.find(window, at + 1) == std::string::npos)
+                return {begin, selector.start.prefix.size() + selector.end.suffix.size(), false};
+        }
+    }
+
+    BestOffset best;
+    for (auto pos = text.find(quote); pos != std::string::npos; pos = text.find(quote, pos + 1)) {
+        const auto end = pos + quote.size();
+        if (utf8_boundary(text, pos) && utf8_boundary(text, end))
+            best.consider(pos, quote_context_score(flat, pos, end, selector));
+    }
+    return best;
+}
+
+// An edited selection can leave just one exact occurrence elsewhere. If the
+// outer contexts still identify a disjoint range, neither is safe to draw.
+bool conflicting_context(std::string_view text, std::size_t begin, std::size_t end,
+                         const TextQuoteSelector& selector,
+                         std::optional<std::size_t> hinted_begin,
+                         std::optional<std::size_t> hinted_end) {
+    const auto& prefix = selector.start.prefix;
+    const auto& suffix = selector.end.suffix;
+    if (prefix.empty() || suffix.empty()) return false;
+    if (hinted_begin && hinted_end && *hinted_begin <= *hinted_end &&
+        (*hinted_end <= begin || *hinted_begin >= end) &&
+        matches_prefix(text, *hinted_begin, prefix) && matches_suffix(text, *hinted_end, suffix))
+        return true;
+    if (matches_prefix(text, begin, prefix) && matches_suffix(text, end, suffix)) return false;
+
+    // Node IDs may have changed too. Look for a unique ordered pair.
+    const auto first = text.find(prefix);
+    if (first == std::string_view::npos) return false;
+    const auto start = first + prefix.size();
+    const auto finish = text.find(suffix, start);
+    if (finish == std::string_view::npos || (start < end && finish > begin)) return false;
+    // There is exactly one ordered pair if no other prefix fits before this
+    // suffix and no other suffix follows this prefix. Include overlapping hits.
+    return text.find(prefix, first + 1) > finish - prefix.size() &&
+        text.find(suffix, finish + 1) == std::string_view::npos;
 }
 
 constexpr std::size_t max_serialized_context = 4096;
 constexpr std::size_t max_serialized_exact = 64 * 1024;
 
-bool valid_utf8(std::string_view text) {
-    for (std::size_t index = 0; index < text.size();) {
-        const auto first = static_cast<unsigned char>(text[index]);
-        std::size_t length = 0;
-        std::uint32_t value = 0;
-        if (first <= 0x7fU) { length = 1; value = first; }
-        else if (first >= 0xc2U && first <= 0xdfU) { length = 2; value = first & 0x1fU; }
-        else if (first >= 0xe0U && first <= 0xefU) { length = 3; value = first & 0x0fU; }
-        else if (first >= 0xf0U && first <= 0xf4U) { length = 4; value = first & 0x07U; }
-        else return false;
-        if (index + length > text.size()) return false;
-        for (std::size_t part = 1; part < length; ++part) {
-            const auto byte = static_cast<unsigned char>(text[index + part]);
-            if ((byte & 0xc0U) != 0x80U) return false;
-            value = (value << 6U) | (byte & 0x3fU);
-        }
-        if ((length == 3 && value < 0x800U) || (length == 4 && value < 0x10000U) ||
-            (value >= 0xd800U && value <= 0xdfffU) || value > 0x10ffffU) return false;
-        index += length;
-    }
-    return true;
-}
+using bookcore::encoding::valid_utf8;
 
 void append_u32(std::vector<std::uint8_t>& output, std::uint32_t value) {
     for (unsigned shift = 0; shift < 32; shift += 8)
@@ -273,6 +395,13 @@ struct SceneTextIndex::Impl {
         return static_cast<std::uint64_t>(anchor.node) << 32U | anchor.offset;
     }
 
+    // Geometry-only sessions need no second copy of the chapter. Publish the
+    // immutable stream once, including when multiple readers query this index.
+    const FlatText& flat_text(const Scene& scene) {
+        std::call_once(flat_once, [&] { flat.emplace(scene); });
+        return *flat;
+    }
+
     [[nodiscard]] std::size_t lower_bound(float top) const {
         return static_cast<std::size_t>(std::lower_bound(
             by_top.begin(), by_top.end(), top,
@@ -294,17 +423,52 @@ struct SceneTextIndex::Impl {
 
     std::vector<TextClusterGeometry> clusters;
     std::vector<std::size_t> by_top;
+    // Reading order can ask for each DOM leaf once, independently of its
+    // painting position. Build a compact index only for those queries.
+    std::once_flag source_once;
+    std::vector<std::size_t> by_source;
     float max_height = 0;
     std::unordered_map<std::uint64_t, std::size_t> first_by_begin;
     std::unordered_map<std::uint64_t, std::size_t> first_by_end;
     std::unordered_map<std::uint32_t, const TextNode*> nodes;
     std::vector<const TextNode*> ordered_nodes;
+    std::once_flag flat_once;
+    std::optional<FlatText> flat;
 };
 
 SceneTextIndex::SceneTextIndex(const Scene& scene)
     : scene_(scene), impl_(std::make_unique<Impl>(scene)) {}
 
 SceneTextIndex::~SceneTextIndex() = default;
+
+std::vector<TextRange> SceneTextIndex::painted_ranges(Box clip) const {
+    if (!(clip.width > 0 && clip.height > 0)) return {};
+    std::vector<TextRange> ranges;
+    const auto first = impl_->lower_bound(clip.y - impl_->max_height);
+    for (auto i = first; i < impl_->by_top.size(); ++i) {
+        const auto& c = impl_->clusters[impl_->by_top[i]];
+        if (c.bounds.y >= bottom(clip)) break;
+        if (bottom(c.bounds) <= clip.y || right(c.bounds) <= clip.x || c.bounds.x >= right(clip)) continue;
+        ranges.push_back({c.begin, c.end});
+    }
+    std::sort(ranges.begin(), ranges.end(), [](const auto& a, const auto& b) {
+        return before(a.start, b.start);
+    });
+    std::size_t written = 0;
+    for (const auto& r : ranges) {
+        if (written) {
+            auto& last = ranges[written - 1];
+            if (!before(last.end, r.start) ||
+                selected_text(last.end, r.start).find_first_not_of(" \t\r\n\f") == std::string::npos) {
+                if (before(last.end, r.end)) last.end = r.end;
+                continue;
+            }
+        }
+        ranges[written++] = r;
+    }
+    ranges.resize(written);
+    return ranges;
+}
 
 std::optional<TextHit> SceneTextIndex::hit_test(
     float x, float y, float max_distance,
@@ -324,16 +488,7 @@ std::optional<TextHit> SceneTextIndex::hit_test(
         }
     }
     if (!nearest || nearest_distance > max_distance) return std::nullopt;
-    const auto midpoint = nearest->bounds.x + nearest->bounds.width / 2.f;
-    const bool physical_left = x <= midpoint;
-    const bool choose_begin = nearest->right_to_left ? !physical_left : physical_left;
-    const auto anchor = choose_begin ? nearest->begin : nearest->end;
-    const auto caret_x = choose_begin == nearest->right_to_left ?
-        right(nearest->bounds) : nearest->bounds.x;
-    return TextHit{anchor, nearest->begin, nearest->end,
-                   {caret_x, nearest->bounds.y, 0.f, nearest->bounds.height},
-                   nearest->bounds, nearest->right_to_left, nearest_distance,
-                   nearest->scroll_region};
+    return make_hit(*nearest, x, y, nearest_distance);
 }
 
 std::optional<TextGeometry> SceneTextIndex::caret_geometry(
@@ -352,8 +507,7 @@ std::optional<TextGeometry> SceneTextIndex::caret_geometry(
             const auto found = impl_->first_by_end.find(Impl::anchor_key(end));
             if (found != impl_->first_by_end.end()) {
                 const auto& cluster = impl_->clusters[found->second];
-                const auto x = cluster.right_to_left ? cluster.bounds.x : right(cluster.bounds);
-                return TextGeometry{{x, cluster.bounds.y, 0.f, cluster.bounds.height}, cluster.scroll_region};
+                return geometry(cluster, caret_box(cluster, true));
             }
             break; // Do not skip nonempty, unpainted source text.
         }
@@ -373,10 +527,7 @@ std::optional<TextGeometry> SceneTextIndex::caret_geometry(
             !utf8_boundary(node->second->text, anchor.offset)) return std::nullopt;
         for (const auto& cluster : impl_->clusters) {
             if (!before(cluster.begin, anchor) || !before(anchor, cluster.end)) continue;
-            const auto x = prefer_trailing_edge != cluster.right_to_left ?
-                right(cluster.bounds) : cluster.bounds.x;
-            return TextGeometry{{x, cluster.bounds.y, 0.f, cluster.bounds.height},
-                                cluster.scroll_region};
+            return geometry(cluster, caret_box(cluster, prefer_trailing_edge));
         }
         return std::nullopt;
     }
@@ -384,9 +535,7 @@ std::optional<TextGeometry> SceneTextIndex::caret_geometry(
         preferred_match->second : fallback_match->second;
     const auto& cluster = impl_->clusters[index];
     const bool at_begin = cluster.begin == anchor;
-    const auto x = at_begin == cluster.right_to_left ? right(cluster.bounds) : cluster.bounds.x;
-    return TextGeometry{{x, cluster.bounds.y, 0.f, cluster.bounds.height},
-                        cluster.scroll_region};
+    return geometry(cluster, caret_box(cluster, !at_begin));
 }
 
 std::vector<TextGeometry> SceneTextIndex::selection_geometry(
@@ -397,38 +546,37 @@ std::vector<TextGeometry> SceneTextIndex::selection_geometry(
     if (start.node == 0 || end.node == 0) return {};
     if (before(end, start)) std::swap(start, end);
     if (start == end) return {};
-    const auto first = impl_->lower_bound(vertical_top - impl_->max_height);
     std::vector<TextGeometry> selected;
+    if (start.node == end.node && std::isinf(vertical_top) && vertical_top < 0 &&
+        std::isinf(vertical_bottom) && vertical_bottom > 0) {
+        const auto& clusters = impl_->clusters;
+        const auto source = [&](std::size_t i) { return clusters[i].begin.node; };
+        auto& order = impl_->by_source;
+        std::call_once(impl_->source_once, [&] {
+            order.resize(clusters.size());
+            for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+            const auto less = [&](auto a, auto b) { return source(a) < source(b); };
+            if (!std::is_sorted(order.begin(), order.end(), less))
+                std::stable_sort(order.begin(), order.end(), less);
+        });
+        const auto first = std::lower_bound(order.begin(), order.end(), start.node,
+            [&](auto i, auto id) { return source(i) < id; });
+        for (auto it = first; it != order.end() && source(*it) == start.node; ++it) {
+            const auto& cluster = clusters[*it];
+            if (overlaps(cluster.begin, cluster.end, start, end))
+                selected.push_back(geometry(cluster, cluster.bounds));
+        }
+        return merge_selections(std::move(selected));
+    }
+    const auto first = impl_->lower_bound(vertical_top - impl_->max_height);
     for (auto position = first; position < impl_->by_top.size(); ++position) {
         const auto& cluster = impl_->clusters[impl_->by_top[position]];
         if (cluster.bounds.y >= vertical_bottom) break;
         if (bottom(cluster.bounds) <= vertical_top) continue;
         if (overlaps(cluster.begin, cluster.end, start, end))
-            selected.push_back({cluster.bounds, cluster.scroll_region});
+            selected.push_back(geometry(cluster, cluster.bounds));
     }
-    std::sort(selected.begin(), selected.end(), [](const TextGeometry& left,
-                                                    const TextGeometry& value) {
-        if (std::abs(left.bounds.y - value.bounds.y) > .5f)
-            return left.bounds.y < value.bounds.y;
-        if (left.scroll_region != value.scroll_region)
-            return left.scroll_region < value.scroll_region;
-        return left.bounds.x < value.bounds.x;
-    });
-    std::vector<TextGeometry> merged;
-    for (const auto& geometry : selected) {
-        if (!merged.empty()) {
-            auto& previous = merged.back();
-            const bool same_line = previous.scroll_region == geometry.scroll_region &&
-                std::abs(previous.bounds.y - geometry.bounds.y) <= .5f &&
-                std::abs(bottom(previous.bounds) - bottom(geometry.bounds)) <= .5f;
-            if (same_line && geometry.bounds.x <= right(previous.bounds) + 1.f) {
-                previous.bounds = unite(previous.bounds, geometry.bounds);
-                continue;
-            }
-        }
-        merged.push_back(geometry);
-    }
-    return merged;
+    return merge_selections(std::move(selected));
 }
 
 std::string SceneTextIndex::selected_text(TextAnchor start, TextAnchor end) const {
@@ -442,8 +590,10 @@ std::string SceneTextIndex::selected_text(TextAnchor start, TextAnchor end) cons
         !utf8_boundary(start_node->second->text, start.offset) ||
         !utf8_boundary(end_node->second->text, end.offset)) return {};
     std::string result;
-    for (const auto* node : impl_->ordered_nodes) {
-        if (node->id < start.node || node->id > end.node) continue;
+    const auto first = std::lower_bound(impl_->ordered_nodes.begin(), impl_->ordered_nodes.end(),
+        start.node, [](const auto* node, auto id) { return node->id < id; });
+    for (auto it = first; it != impl_->ordered_nodes.end() && (*it)->id <= end.node; ++it) {
+        const auto* node = *it;
         const auto begin = node->id == start.node ? start.offset : 0U;
         const auto finish = node->id == end.node ? end.offset :
             static_cast<std::uint32_t>(node->text.size());
@@ -474,12 +624,6 @@ std::string SceneTextIndex::text_context(TextAnchor anchor, std::size_t maximum_
 
 namespace {
 
-struct SearchText {
-    std::string value;
-    std::vector<std::size_t> source_begin;
-    std::vector<std::size_t> source_end;
-};
-
 [[nodiscard]] bool ascii_search_space(unsigned char value) noexcept {
     return value == ' ' || value == '\t' || value == '\r' || value == '\n' ||
         value == '\f';
@@ -490,61 +634,101 @@ struct SearchText {
         static_cast<unsigned char>(value + ('a' - 'A')) : value;
 }
 
-[[nodiscard]] SearchText normalize_search_text(std::string_view source) {
-    SearchText result;
-    result.value.reserve(source.size());
-    result.source_begin.reserve(source.size());
-    result.source_end.reserve(source.size());
-    for (std::size_t index = 0; index < source.size();) {
-        const auto value = static_cast<unsigned char>(source[index]);
-        if (ascii_search_space(value)) {
-            const auto begin = index;
-            while (index < source.size() &&
-                   ascii_search_space(static_cast<unsigned char>(source[index]))) ++index;
-            if (!result.value.empty() && index < source.size()) {
-                result.value.push_back(' ');
-                result.source_begin.push_back(begin);
-                result.source_end.push_back(index);
-            }
+// Stream normalized bytes and their original boundaries. U+00AD can be
+// invisible or painted as a discretionary hyphen. Neither case changes the
+// publication spelling or the source bytes returned by a successful search.
+template<class Emit>
+void search_bytes(std::string_view source, Emit emit) {
+    bool started = false;
+    std::size_t gap = std::string_view::npos;
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        const auto value = static_cast<unsigned char>(source[i]);
+        if (value == 0xC2 && i + 1 < source.size() &&
+            static_cast<unsigned char>(source[i + 1]) == 0xAD) {
+            ++i;
             continue;
         }
-        result.value.push_back(static_cast<char>(ascii_search_fold(value)));
-        result.source_begin.push_back(index);
-        result.source_end.push_back(index + 1);
-        ++index;
+        if (ascii_search_space(value)) {
+            if (started && gap == std::string_view::npos) gap = i;
+            continue;
+        }
+        if (gap != std::string_view::npos) {
+            if (!emit(' ', gap, i)) return;
+            gap = std::string_view::npos;
+        }
+        if (!emit(static_cast<char>(ascii_search_fold(value)), i, i + 1)) return;
+        started = true;
     }
-    return result;
-}
-
-[[nodiscard]] std::string normalize_search_query(std::string_view query) {
-    return normalize_search_text(query).value;
 }
 
 } // namespace
 
+template<class Emit>
+void SceneTextIndex::visit_matches(std::string_view query, Emit emit) const {
+    if (query.empty() || query.size() > 4 * 1024 ||
+        !valid_utf8(query)) return;
+    std::string needle;
+    search_bytes(query, [&](char value, std::size_t, std::size_t) {
+        needle.push_back(value);
+        return true;
+    });
+    if (needle.empty()) return;
+
+    // KMP keeps only one query's worth of source positions, including when a
+    // match crosses a text node, a collapsed whitespace run or a soft hyphen.
+    std::vector<std::size_t> failure(needle.size()), starts(needle.size());
+    for (std::size_t i = 1, n = 0; i < needle.size(); ++i) {
+        while (n && needle[i] != needle[n]) n = failure[n - 1];
+        if (needle[i] == needle[n]) ++n;
+        failure[i] = n;
+    }
+    const auto& flat = impl_->flat_text(scene_);
+    std::size_t seen = 0, count = 0;
+    search_bytes(flat.text, [&](char value, std::size_t begin, std::size_t end) {
+        starts[seen] = begin;
+        if (++seen == starts.size()) seen = 0;
+        while (count && value != needle[count]) count = failure[count - 1];
+        if (value == needle[count]) ++count;
+        if (count == needle.size()) {
+            const auto from = flat.anchor(starts[seen]);
+            const auto to = flat.anchor(end);
+            if (from && to && *from != *to && !emit(TextRange{*from, *to})) return false;
+            count = 0; // Non-overlapping matches.
+        }
+        return true;
+    });
+}
+
 std::vector<TextRange> SceneTextIndex::find_text(
     std::string_view query, std::size_t maximum_results) const {
-    if (maximum_results == 0 || query.empty() || query.size() > 4 * 1024 ||
-        !valid_utf8(query)) return {};
-    const FlatText flat(scene_);
-    const auto normalized = normalize_search_text(flat.text);
-    const auto needle = normalize_search_query(query);
-    if (needle.empty() || normalized.value.empty()) return {};
+    if (!maximum_results) return {};
     std::vector<TextRange> result;
     result.reserve(std::min<std::size_t>(maximum_results, 32));
-    auto position = normalized.value.find(needle);
-    while (position != std::string::npos && result.size() < maximum_results) {
-        const auto last = position + needle.size() - 1;
-        if (last < normalized.source_end.size()) {
-            const auto source_begin = normalized.source_begin[position];
-            const auto source_end = normalized.source_end[last];
-            const auto start = flat.anchor(source_begin);
-            const auto end = flat.anchor(source_end);
-            if (start && end && *start != *end) result.push_back({*start, *end});
-        }
-        position = normalized.value.find(needle, position + needle.size());
-    }
+    visit_matches(query, [&](TextRange hit) {
+        result.push_back(hit);
+        return result.size() < maximum_results;
+    });
     return result;
+}
+
+std::size_t SceneTextIndex::count_text(std::string_view query) const {
+    std::size_t total = 0;
+    visit_matches(query, [&](TextRange) { ++total; return true; });
+    return total;
+}
+
+std::optional<TextRange> SceneTextIndex::text_occurrence(
+    std::string_view query, std::size_t occurrence) const {
+    std::optional<TextRange> match;
+    visit_matches(query, [&](TextRange hit) {
+        if (occurrence) {
+            --occurrence;
+            return true;
+        }
+        match = hit;
+        return false;
+    });
+    return match;
 }
 
 std::optional<TextRange> SceneTextIndex::word_range(
@@ -554,12 +738,17 @@ std::optional<TextRange> SceneTextIndex::word_range(
 
 std::optional<TextQuoteSelector> SceneTextIndex::capture_selector(
     TextRange range, std::size_t context_bytes, std::size_t exact_bytes) const {
-    return capture_text_quote(scene_, range, context_bytes, exact_bytes);
+    return impl_->flat_text(scene_).capture(range, context_bytes, exact_bytes);
 }
 
 std::optional<TextQuoteResolution> SceneTextIndex::resolve_selector(
     const TextQuoteSelector& selector) const {
-    return resolve_text_quote(scene_, selector);
+    return resolve_selector_detailed(selector).resolution;
+}
+
+TextQuoteResult SceneTextIndex::resolve_selector_detailed(
+    const TextQuoteSelector& selector) const {
+    return impl_->flat_text(scene_).resolve(selector);
 }
 
 std::size_t SceneTextIndex::cluster_count() const noexcept {
@@ -761,7 +950,9 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
     std::vector<TextClusterGeometry> result;
     struct ClipScope { Box bounds; std::uint32_t region; };
     std::vector<ClipScope> clips;
-    for (const auto& command : scene.commands) {
+    std::size_t fragment = 0;
+    for (std::size_t index = 0; index < scene.commands.size(); ++index) {
+        const auto& command = scene.commands[index];
         if (command.kind == CommandKind::Clip || command.kind == CommandKind::ClipPath) {
             clips.push_back({command.box, command.scroll_region});
             continue;
@@ -772,6 +963,10 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
         }
         if (command.kind != CommandKind::Text || command.text_node == 0 ||
             command.source_begin >= command.source_end) continue;
+        while (fragment < scene.flow_fragments.size() && index >= scene.flow_fragments[fragment].command_end)
+            ++fragment;
+        const auto owner = fragment < scene.flow_fragments.size() &&
+            index >= scene.flow_fragments[fragment].command_begin ? static_cast<std::uint32_t>(fragment + 1) : 0u;
         // Viewport clips belong to parent coordinates. Baking their X limit
         // into child source clusters would lose text that scrolling can reveal.
         // Hosts project retained geometry through the horizontal ancestors.
@@ -789,12 +984,21 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
             }
             source_clip = Box{left, top, std::max(0.f, right_edge-left), std::max(0.f, bottom_edge-top)};
         }
-        if (!command.shaped_text || command.shaped_text->runs.empty()) {
+        // A combined cell advances down the parent line, but its own
+        // glyphs, caret and selection run horizontally in physical space.
+        const bool combined = command.text_axis == TextAxis::VerticalCombined;
+        const auto cell = combined ? static_cast<std::uint32_t>(index + 1) : 0u;
+        const bool vertical = command.text_axis == TextAxis::VerticalSideways ||
+                              command.text_axis == TextAxis::VerticalUpright;
+        // A stretched delimiter has one source cluster even if the
+        // font construction consists of multiple overlapping parts.
+        if (command.text_axis == TextAxis::VerticalUpright || command.text_axis == TextAxis::MathStretch ||
+            !command.shaped_text || command.shaped_text->runs.empty()) {
             auto bounds = std::optional<Box>(command.box);
             if (source_clip) bounds = intersect(*bounds, *source_clip);
             if (bounds) result.push_back({{command.text_node, command.source_begin},
                                           {command.text_node, command.source_end}, *bounds, false,
-                                          command.scroll_region});
+                                          command.scroll_region, vertical, owner, cell});
             continue;
         }
         std::unordered_map<ClusterKey, std::size_t, ClusterKeyHash> indexes;
@@ -805,13 +1009,25 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
                     glyph.source_begin < command.source_begin ||
                     glyph.source_end > command.source_end) continue;
                 has_source_glyph = true;
-                const auto start = command.box.x + glyph.x;
-                const auto finish = start + glyph.x_advance;
+                // Bidi controls and joiners carry source bytes but add no
+                // horizontal area. A synthetic hit target would cover the
+                // following digit or extend the base cluster into its cell.
+                if (glyph.x_advance == 0 && (combined || (!vertical && !command.box.width) ||
+                    (command.text_axis == TextAxis::VerticalSideways && command.box.height == 0))) continue;
+                const auto start = combined ? command.text_x + glyph.x * command.text_scale_x :
+                    (vertical ? command.box.y : command.box.x) + glyph.x;
+                const auto finish = start + (combined ? glyph.x_advance * command.text_scale_x : glyph.x_advance);
                 Box bounds{std::min(start, finish), command.box.y,
                            std::abs(finish - start), command.box.height};
                 // Combining marks can have zero advance. They still belong to
                 // the base cluster; preserve a finite caret target meanwhile.
                 if (bounds.width == 0) bounds.width = 1.f / 64.f;
+                if (vertical) bounds = {command.box.x, bounds.x, command.box.width, bounds.width};
+                if (combined) {
+                    const auto clipped = intersect(bounds, command.box);
+                    if (!clipped) continue;
+                    bounds = *clipped;
+                }
                 if (source_clip) {
                     const auto clipped = intersect(bounds, *source_clip);
                     if (!clipped) continue;
@@ -823,13 +1039,13 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
                 if (found == indexes.end()) {
                     indexes.emplace(key, result.size());
                     result.push_back({{key.node, key.begin}, {key.node, key.end},
-                                      bounds, key.rtl, command.scroll_region});
+                                      bounds, key.rtl, command.scroll_region, vertical, owner, cell});
                 } else {
                     result[found->second].bounds = unite(result[found->second].bounds, bounds);
                 }
             }
         }
-        if (command.text_offset_x != 0 && indexes.size() == 1) {
+        if (!combined && command.text_offset_x != 0 && indexes.size() == 1) {
             const auto& entry = *indexes.begin();
             if (entry.first.begin == command.source_begin && entry.first.end == command.source_end) {
                 auto bounds = std::optional<Box>(command.box);
@@ -844,7 +1060,7 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
             if (source_clip) bounds = intersect(*bounds, *source_clip);
             if (bounds) result.push_back({{command.text_node, command.source_begin},
                                           {command.text_node, command.source_end}, *bounds, false,
-                                          command.scroll_region});
+                                          command.scroll_region, vertical, owner, cell});
         }
     }
     return result;
@@ -865,139 +1081,103 @@ std::optional<TextHit> hit_test_text(const Scene& scene, float x, float y,
         }
     }
     if (!nearest || nearest_distance > max_distance) return std::nullopt;
-    const auto midpoint = nearest->bounds.x + nearest->bounds.width / 2.f;
-    const bool physical_left = x <= midpoint;
-    const bool choose_begin = nearest->right_to_left ? !physical_left : physical_left;
-    const auto anchor = choose_begin ? nearest->begin : nearest->end;
-    const auto caret_x = choose_begin == nearest->right_to_left ?
-        right(nearest->bounds) : nearest->bounds.x;
-    return TextHit{anchor, nearest->begin, nearest->end,
-                   {caret_x, nearest->bounds.y, 0.f, nearest->bounds.height},
-                   nearest->bounds, nearest->right_to_left, nearest_distance,
-                   nearest->scroll_region};
+    return make_hit(*nearest, x, y, nearest_distance);
 }
 
 std::vector<Box> selection_boxes(const Scene& scene, TextAnchor start, TextAnchor end) {
     if (start.node == 0 || end.node == 0) return {};
     if (before(end, start)) std::swap(start, end);
     if (start == end) return {};
-    std::vector<Box> boxes;
+    std::vector<TextGeometry> selected;
     for (const auto& cluster : text_clusters(scene)) {
-        if (overlaps(cluster.begin, cluster.end, start, end)) boxes.push_back(cluster.bounds);
+        if (overlaps(cluster.begin, cluster.end, start, end))
+            selected.push_back(geometry(cluster, cluster.bounds));
     }
-    std::sort(boxes.begin(), boxes.end(), [](const Box& left, const Box& value) {
-        if (std::abs(left.y - value.y) > .5f) return left.y < value.y;
-        return left.x < value.x;
-    });
-    std::vector<Box> merged;
-    for (const auto& box : boxes) {
-        if (!merged.empty()) {
-            auto& previous = merged.back();
-            const bool same_line = std::abs(previous.y - box.y) <= .5f &&
-                std::abs(bottom(previous) - bottom(box)) <= .5f;
-            if (same_line && box.x <= right(previous) + 1.f) {
-                previous = unite(previous, box);
-                continue;
-            }
-        }
-        merged.push_back(box);
-    }
-    return merged;
+    std::vector<Box> boxes;
+    for (const auto& item : merge_selections(std::move(selected))) boxes.push_back(item.bounds);
+    return boxes;
 }
 
-std::optional<TextQuoteSelector> capture_text_quote(
-    const Scene& scene, TextRange range, std::size_t context_bytes,
-    std::size_t exact_bytes) {
-    const FlatText flat(scene);
-    const auto begin = flat.offset(range.start);
-    const auto end = flat.offset(range.end);
+namespace {
+
+std::optional<TextQuoteSelector> FlatText::capture(
+    TextRange range, std::size_t context_bytes, std::size_t exact_bytes) const {
+    const auto begin = offset(range.start);
+    const auto end = offset(range.end);
     if (!begin || !end || *end < *begin) return std::nullopt;
 
-    const auto point = [&](TextAnchor hint, std::size_t offset) {
-        const auto prefix_begin = utf8_prefix_begin(flat.text, offset, context_bytes);
-        const auto suffix_end = utf8_suffix_end(flat.text, offset, context_bytes);
+    const auto point = [&](TextAnchor hint, std::size_t at) {
+        const auto prefix_begin = utf8_prefix_begin(text, at, context_bytes);
+        const auto suffix_end = utf8_suffix_end(text, at, context_bytes);
         return TextPointSelector{
             hint,
-            flat.text.substr(prefix_begin, offset - prefix_begin),
-            flat.text.substr(offset, suffix_end - offset),
+            text.substr(prefix_begin, at - prefix_begin),
+            text.substr(at, suffix_end - at),
         };
     };
     TextQuoteSelector selector;
     selector.start = point(range.start, *begin);
     selector.end = point(range.end, *end);
     selector.exact_complete = *end - *begin <= exact_bytes;
-    if (selector.exact_complete) selector.exact = flat.text.substr(*begin, *end - *begin);
+    if (selector.exact_complete) selector.exact = text.substr(*begin, *end - *begin);
     return selector;
+}
+
+TextQuoteResult FlatText::resolve(const TextQuoteSelector& selector) const {
+    const auto resolved = [](TextRange range, TextQuoteMatch match) {
+        return TextQuoteResult{TextQuoteStatus::Resolved, TextQuoteResolution{range, match}};
+    };
+    const TextQuoteResult ambiguous{TextQuoteStatus::Ambiguous, std::nullopt};
+    const auto hinted_begin = offset(selector.start.hint);
+    const auto hinted_end = offset(selector.end.hint);
+    const bool point = selector.exact_complete && selector.exact.empty();
+    if (hinted_begin && hinted_end && verified_hint(*this, *hinted_begin, *hinted_end, selector))
+        return resolved({selector.start.hint, selector.end.hint}, TextQuoteMatch::Hint);
+
+    if (selector.exact_complete && !point) {
+        const auto best = resolve_exact(*this, selector);
+        // Never splice independent endpoints to bypass an ambiguous quote.
+        if (best.tied) return ambiguous;
+        if (best.offset) {
+            const auto finish = *best.offset + selector.exact.size();
+            if (conflicting_context(text, *best.offset, finish, selector, hinted_begin, hinted_end))
+                return ambiguous;
+            const auto start = anchor(*best.offset);
+            const auto end = anchor(finish);
+            if (!start || !end) return {};
+            return resolved({*start, *end}, TextQuoteMatch::Exact);
+        }
+    }
+
+    const auto start = resolve_point(*this, selector.start);
+    if (start.tied) return ambiguous;
+    if (!start.offset) return {};
+    const auto end = point ? start : resolve_point(*this, selector.end);
+    if (end.tied) return ambiguous;
+    // A deleted highlight must not silently become a zero-width bookmark.
+    if (!end.offset || (!point && *end.offset <= *start.offset)) return {};
+    const auto start_anchor = anchor(*start.offset);
+    const auto end_anchor = anchor(*end.offset);
+    if (!start_anchor || !end_anchor) return {};
+    return resolved({*start_anchor, *end_anchor}, TextQuoteMatch::Context);
+}
+
+} // namespace
+
+std::optional<TextQuoteSelector> capture_text_quote(
+    const Scene& scene, TextRange range, std::size_t context_bytes,
+    std::size_t exact_bytes) {
+    return FlatText(scene).capture(range, context_bytes, exact_bytes);
 }
 
 std::optional<TextQuoteResolution> resolve_text_quote(
     const Scene& scene, const TextQuoteSelector& selector) {
-    const FlatText flat(scene);
-    const auto hinted_begin = flat.offset(selector.start.hint);
-    const auto hinted_end = flat.offset(selector.end.hint);
-    if (hinted_begin && hinted_end && *hinted_begin <= *hinted_end) {
-        bool verified = false;
-        if (selector.exact_complete) {
-            verified = *hinted_end - *hinted_begin == selector.exact.size() &&
-                flat.text.compare(*hinted_begin, selector.exact.size(), selector.exact) == 0;
-            if (selector.exact.empty()) {
-                verified = *hinted_begin == *hinted_end &&
-                    point_context_matches(flat, *hinted_begin, selector.start);
-            }
-        } else {
-            verified = point_context_matches(flat, *hinted_begin, selector.start) &&
-                point_context_matches(flat, *hinted_end, selector.end);
-        }
-        if (verified) return TextQuoteResolution{
-            {selector.start.hint, selector.end.hint}, TextQuoteMatch::Hint};
-    }
+    return resolve_text_quote_detailed(scene, selector).resolution;
+}
 
-    if (selector.exact_complete && !selector.exact.empty()) {
-        struct QuoteCandidate {
-            std::size_t begin = 0;
-            std::size_t end = 0;
-            std::size_t score = 0;
-            std::size_t hint_distance = 0;
-        };
-        std::optional<QuoteCandidate> best;
-        auto position = flat.text.find(selector.exact);
-        while (position != std::string::npos) {
-            const auto end = position + selector.exact.size();
-            if (utf8_boundary(flat.text, position) && utf8_boundary(flat.text, end)) {
-                const auto score = quote_context_score(flat, position, end, selector);
-                const auto hint_distance =
-                    (hinted_begin ? distance(position, *hinted_begin) : 0) +
-                    (hinted_end ? distance(end, *hinted_end) : 0);
-                const QuoteCandidate candidate{position, end, score, hint_distance};
-                if (!best || candidate.score > best->score ||
-                    (candidate.score == best->score &&
-                     candidate.hint_distance < best->hint_distance) ||
-                    (candidate.score == best->score &&
-                     candidate.hint_distance == best->hint_distance &&
-                     candidate.begin < best->begin)) best = candidate;
-            }
-            position = flat.text.find(selector.exact, position + 1);
-        }
-        if (best) {
-            const auto start = flat.anchor(best->begin);
-            const auto end = flat.anchor(best->end);
-            if (start && end) return TextQuoteResolution{{*start, *end}, TextQuoteMatch::Exact};
-        }
-    }
-
-    const auto start = resolve_point(flat, selector.start);
-    if (!start) return std::nullopt;
-    if (selector.exact_complete && selector.exact.empty()) {
-        const auto anchor = flat.anchor(start->offset);
-        if (!anchor) return std::nullopt;
-        return TextQuoteResolution{{*anchor, *anchor}, TextQuoteMatch::Context};
-    }
-    const auto end = resolve_point(flat, selector.end);
-    if (!end || end->offset < start->offset) return std::nullopt;
-    const auto start_anchor = flat.anchor(start->offset);
-    const auto end_anchor = flat.anchor(end->offset);
-    if (!start_anchor || !end_anchor) return std::nullopt;
-    return TextQuoteResolution{{*start_anchor, *end_anchor}, TextQuoteMatch::Context};
+TextQuoteResult resolve_text_quote_detailed(
+    const Scene& scene, const TextQuoteSelector& selector) {
+    return FlatText(scene).resolve(selector);
 }
 
 std::vector<std::uint8_t> serialize_text_quote_selector(

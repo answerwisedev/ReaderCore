@@ -1,0 +1,57 @@
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("fonts/SourceSerif4-Regular.otf");
+}
+html, body, h1, p { margin: 0; padding: 0; }
+body {
+  position: relative;
+  width: 480px;
+  height: 640px;
+  overflow: hidden;
+  font: 20px/1.35 "Source Serif 4", serif;
+  color: #fdf0cf;
+}
+img, h1, p { position: absolute; left: 0; top: 0; }
+img { display: block; width: 480px; height: 640px; max-width: none; }
+h1 { font: normal 42px/1.15 "Source Serif 4", serif; }
+a { color: inherit; text-decoration: none; }
+.label { font-size: 13px; line-height: 18px; letter-spacing: 2px; }
+.cover { text-align: center; }
+.cover h1, .cover p { width: 480px; }
+.cover .label { top: 47px; color: #edb47b; }
+#title { top: 80px; }
+.cover .sub { top: 525px; font-size: 23px; }
+.cover .by { top: 573px; font-size: 13px; letter-spacing: 2px; color: #edb47b; }
+.panorama img { width: 960px; }
+.east img { left: -480px; }
+.panorama h1, .panorama p { left: 36px; width: 408px; }
+.panorama .label { top: 32px; color: #1d5559; }
+.panorama h1 { top: 56px; color: #123e48; }
+.east .label, .east h1 { text-align: right; }
+.copy { top: 486px; word-spacing: 1px; }
+.foot { top: 590px; font-size: 14px; line-height: 18px; letter-spacing: 1px; color: #ffba85; }
+.west .foot, .field .foot { text-align: right; }
+.field { color: #103a42; }
+.field h1, .field p { left: 40px; width: 400px; }
+.field .label { top: 37px; color: #a04834; }
+.field h1 { top: 73px; }
+#field { top: 147px; }
+.field .answer { top: 255px; }
+.field .foot { color: #a04834; }
+.home { width: 640px; height: 480px; overflow: visible; }
+/* The painted disc extends 74px past the edge of the authored page. */
+.moon {
+  position: absolute;
+  left: 586px;
+  top: 30px;
+  width: 128px;
+  height: 128px;
+  border-radius: 64px;
+  background: #ff7756;
+}
+.home img { width: 640px; height: 480px; }
+.home p, .home h1 { left: 40px; width: 560px; }
+.home .label { top: 34px; color: #ffc07e; }
+.home h1 { top: 65px; }
+#home { top: 344px; }
+.home .foot { top: 431px; }

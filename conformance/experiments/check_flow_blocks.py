@@ -1,0 +1,424 @@
+"""Verify inline SVG plates, HTML lists, and preformatted blocks in Flow."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import zipfile
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+PLATE = ROOT / 'publication/plate.xhtml'
+ORTHO = ROOT / 'multilingual/ja-vertical-ruby.xhtml'
+JP_FONT = ROOT / 'experiments/fonts/FieldJP-Regular.otf'
+LEDGER_BUILDER = ROOT / 'tables/publication.py'
+
+
+def require(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+def inside(outer, inner, tol=0.02):
+    return (outer['x'] - tol <= inner['x'] and
+            inner['x'] + inner['width'] <= outer['x'] + outer['width'] + tol and
+            outer['y'] - tol <= inner['y'] and
+            inner['y'] + inner['height'] <= outer['y'] + outer['height'] + tol)
+
+
+def run_render(exe, source, folder, name, width, height, *extra):
+    report = folder / f'{name}.json'
+    png = folder / f'{name}.png'
+    cmd = [str(exe), str(source), '--width', str(width), '--height', str(height),
+           '--output', str(png), '--json', str(report), *extra]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f'reader-render failed ({res.returncode}): {res.stderr.strip()}')
+    return json.loads(report.read_text(encoding='utf-8'))
+
+
+def check_plate(exe, folder):
+    quote = folder / 'plate.quote'
+    ref = run_render(exe, PLATE, folder, 'plate-ref', 390, 640,
+                     '--writing-mode', 'horizontal-tb',
+                     '--highlight', 'Reading the tide', '--save-quote', str(quote))
+    selection = ref['selection']
+    require(selection['text'] == 'Reading the tide', ('bad plate quote', selection))
+
+    for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
+        d = run_render(exe, PLATE, folder, f'plate-{mode}', 390, 640,
+                       '--writing-mode', mode, '--resume', '--cache-replay',
+                       '--load-quote', str(quote))
+        require(not d['warnings'] and d['missingGlyphs'] == 0, (mode, d['warnings'], d['missingGlyphs']))
+        require(len(d['pages']) == 3 and d['flowResumes'] == 2 and d['cacheBytes'] > 0, (mode, len(d['pages'])))
+        require(d['selection'] == selection and d['highlights'], (mode, d['selection']))
+        require(len(d['images']) == 1, ('missing inline svg in plate', mode, d['images']))
+        img = d['images'][0]
+        require(img['src'].startswith('inline-svg:'), ('expected inline-svg key', img))
+        require(abs(img['width'] - 216) < 0.05 and abs(img['height'] - 240) < 0.05, ('svg size', mode, img))
+        require(int(img['y'] // 640) == 1, ('svg must sit on page 2', mode, img))
+
+
+def check_epub_nav(exe, folder):
+    books = folder / 'books'
+    subprocess.run([sys.executable, str(LEDGER_BUILDER), str(books)], check=True, capture_output=True)
+    epub = books / 'north-bank-ledger.epub'
+    unpacked = folder / 'unpacked'
+    with zipfile.ZipFile(epub) as zf:
+        zf.extractall(unpacked)
+    nav = unpacked / 'EPUB/nav.xhtml'
+
+    quote = folder / 'nav.quote'
+    ref = run_render(exe, nav, folder, 'nav-ref', 390, 640,
+                     '--writing-mode', 'horizontal-tb',
+                     '--highlight', 'SIL Open Font License', '--save-quote', str(quote))
+    selection = ref['selection']
+    require(selection['text'] == 'SIL Open Font License', ('bad nav quote', selection))
+    expected_source = ''.join(
+        ''.join(t['text'] for t in sorted((t for t in ref['text'] if t['node'] != 0),
+                                          key=lambda t: (t['node'], t['begin']))).split()
+    )
+
+    cases = [
+        ('horizontal-tb', 390, 640, False, []),
+        ('vertical-rl', 390, 640, False, []),
+        ('vertical-lr', 390, 640, False, []),
+        ('horizontal-tb', 640, 520, False, ['--columns', '2', '--column-fill', 'balance']),
+        ('vertical-rl', 390, 640, True, ['--continuous']),
+    ]
+    for idx, (mode, w, h, scroll, extra) in enumerate(cases):
+        d = run_render(exe, nav, folder, f'nav-{idx}-{mode}', w, h,
+                       '--writing-mode', mode, '--resume', '--cache-replay',
+                       '--load-quote', str(quote), *extra)
+        require(not d['warnings'] and d['missingGlyphs'] == 0, (idx, d['warnings'], d['missingGlyphs']))
+        require(d['selection'] == selection and d['highlights'], (idx, d['selection']))
+        require(d['flowResumes'] == (0 if scroll else len(d['pages']) - 1), (idx, d['flowResumes']))
+        # Generated markers ('1.', '2.') must have node=0 and never pollute source copy.
+        markers = [t['text'] for t in d['text'] if t['node'] == 0]
+        require('1.' in markers and '2.' in markers, ('missing toc markers', idx, markers))
+        require(len(d['links']) == 2, ('missing toc links', idx, d['links']))
+        painted = ''.join(
+            ''.join(t['text'] for t in sorted((t for t in d['text'] if t['node'] != 0),
+                                              key=lambda t: (t['node'], t['begin']))).split()
+        )
+        require(painted == expected_source, ('nav source mismatch', idx, len(painted), len(expected_source)))
+
+
+def check_rich_blocks(exe, folder):
+    doc = folder / 'blocks.xhtml'
+    doc.write_text('''<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>Blocks</title><style>
+  html, body, p, pre, ul, ol, li, dl, dt, dd, figure, figcaption { margin: 0; padding: 0; }
+  body { padding: 16px; font: 16px/22px serif; color: #1c2f2d; }
+  ul, ol { padding-left: 36px; margin-bottom: 10px; }
+  .vpad { padding-top: 32px; }
+  pre { margin: 8px 0; padding: 6px; border-left: 2px solid #2b6a61; }
+  .preline { white-space: pre-line; margin: 6px 0; }
+  .badge { float: right; margin: 0 0 6px 10px; }
+</style></head>
+<body>
+<nav hidden="hidden"><ol><li>HiddenLandmark</li></ol></nav>
+<svg class="badge" xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <circle cx="24" cy="24" r="20" fill="#ed7236"/>
+</svg>
+<p>Inline icon <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><rect width="14" height="14" fill="#194948"/></svg> and <code>inline code</code>.</p>
+<ol start="4" class="vpad">
+  <li>Fourth item with <a href="#term">jump</a>
+    <ul style="list-style-type:square"><li>Nested square bullet</li></ul>
+  </li>
+  <li value="9"><p>Ninth item opening paragraph.</p><p>Second paragraph has no repeated marker.</p></li>
+</ol>
+<ol style="list-style-type:lower-roman" reversed="reversed">
+  <li>Roman two</li>
+  <li>Roman one</li>
+</ol>
+<dl><dt id="term">Tide pole</dt><dd>Graduated timber at the landing.</dd></dl>
+<pre>  fn read_tide(level: f64) -&gt; bool {
+\tlevel &gt; 1.50
+  }
+
+  // Long unbroken token wraps cleanly:
+  ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ</pre>
+<p class="preline">   Line alpha   spaced
+   Line beta</p>
+</body></html>''', encoding='utf-8')
+
+    quote = folder / 'blocks.quote'
+    ref = run_render(exe, doc, folder, 'blocks-ref', 320, 420,
+                     '--writing-mode', 'horizontal-tb',
+                     '--highlight', 'Graduated timber', '--save-quote', str(quote))
+    selection = ref['selection']
+    require(selection['text'] == 'Graduated timber', ('bad blocks quote', selection))
+    expected_source = ''.join(
+        ''.join(t['text'] for t in sorted((t for t in ref['text'] if t['node'] != 0),
+                                          key=lambda t: (t['node'], t['begin']))).split()
+    )
+
+    for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
+        for scroll in (False, True):
+            extra = ['--continuous'] if scroll else []
+            d = run_render(exe, doc, folder, f'blocks-{mode}-{"scroll" if scroll else "paged"}',
+                           320, 360, '--writing-mode', mode, '--resume', '--cache-replay',
+                           '--load-quote', str(quote), *extra)
+            require(not d['warnings'] and d['missingGlyphs'] == 0, (mode, scroll, d['warnings'], d['missingGlyphs']))
+            require(d['selection'] == selection and d['highlights'], (mode, scroll))
+            require(len(d['images']) == 2, ('missing inline+floating svg', mode, d['images']))
+            markers = [t['text'] for t in d['text'] if t['node'] == 0]
+            for expected_marker in ('4.', '9.', 'ii.', 'i.'):
+                require(expected_marker in markers, ('missing marker', mode, expected_marker, markers))
+            require(any(m in ('\u25AA', '\u25A0', '\u2022', '-') for m in markers),
+                    ('missing square bullet marker', mode, markers))
+            require(all(t['text'] != 'HiddenLandmark' for t in d['text']), 'hidden nav rendered')
+            for t in d['text']:
+                require(t['x'] >= -0.02 and t['y'] >= -0.02, ('negative coord', mode, t))
+                require(t['x'] + t['width'] <= d['sceneWidth'] + 0.02 and
+                        t['y'] + t['height'] <= d['sceneHeight'] + 0.02, ('overflow', mode, t))
+            painted = ''.join(
+                ''.join(t['text'] for t in sorted((t for t in d['text'] if t['node'] != 0),
+                                                  key=lambda t: (t['node'], t['begin']))).split()
+            )
+            require(painted == expected_source, ('blocks source mismatch', mode, scroll))
+
+    # Negative checks: position:absolute and list-style-image must reject explicitly.
+    for name, body in [
+        ('positioned', '<p style="position:absolute;top:0;left:0">Absolute</p>'),
+        ('listimg', '<ul style="list-style-image:url(dot.png)"><li>Item</li></ul>'),
+    ]:
+        bad = folder / f'{name}.xhtml'
+        bad.write_text(f'<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>',
+                       encoding='utf-8')
+        res = subprocess.run([str(exe), str(bad), '--writing-mode', 'auto', '--width', '300', '--height', '400',
+                              '--output', str(folder / f'{name}.png')], capture_output=True, text=True)
+        require(res.returncode != 0, f'{name} was not explicitly rejected')
+
+
+def check_orthogonal_and_multifig(exe, folder):
+    # Orthogonal vertical-rl block inside horizontal-tb body (ja-vertical-ruby.xhtml).
+    quote = folder / 'ortho.quote'
+    d = run_render(exe, ORTHO, folder, 'ortho-auto', 390, 640,
+                   '--font', str(JP_FONT), '--writing-mode', 'auto',
+                   '--resume', '--cache-replay',
+                   '--highlight', '青い海が見えた', '--save-quote', str(quote))
+    require(not d['warnings'] and d['missingGlyphs'] == 0, ('ortho warnings/missing', d['warnings'], d['missingGlyphs']))
+    require(d['writingMode'] == 'horizontal-tb' and d['cacheBytes'] > 0, ('ortho mode', d['writingMode']))
+    axes = {t['axis'] for t in d['text']}
+    require('horizontal' in axes and 'upright' in axes, ('expected mixed axes', axes))
+    require(d['selection']['text'] == '青い海が見えた' and d['highlights'], ('ortho quote', d['selection']))
+
+    # Opposite column progression inside a vertical-lr document. The original
+    # vertical-rl ruby paragraph must retain its own columns and quote.
+    for scroll in (False, True):
+        mixed = run_render(exe, ORTHO, folder, f'mixed-{scroll}', 390, 640,
+                           '--font', str(JP_FONT), '--writing-mode', 'vertical-lr',
+                           '--cache-replay', '--resume', '--load-quote', str(quote),
+                           *(['--continuous'] if scroll else []))
+        require(not mixed['warnings'] and mixed['missingGlyphs'] == 0, 'missing vertical ruby')
+        require(mixed['selection'] == d['selection'] and mixed['highlights'], 'vertical quote changed')
+        region = next(a for a in mixed['anchors'] if a['id'] == 'vertical')
+        require(all(inside(region, rect) for rect in mixed['highlights']), 'selection escaped block')
+        require(mixed['writingMode'] == 'vertical-lr' and mixed['cacheBytes'], 'wrong mixed mode')
+
+    # Multi-image figure with two inline SVGs + shared figcaption.
+    mfig = folder / 'multifig.xhtml'
+    mfig.write_text('''<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>Diptych</title><style>
+  html, body, p, figure, figcaption { margin: 0; padding: 0; }
+  body { padding: 12px; font: 16px/22px serif; }
+  figure { margin: 8px 0; }
+  svg { display: block; margin: 4px auto; }
+  figcaption { text-align: center; padding-top: 6px; }
+</style></head>
+<body>
+<p>Before the diptych.</p>
+<figure id="diptych">
+  <svg id="img1" xmlns="http://www.w3.org/2000/svg" width="160" height="140" viewBox="0 0 160 140">
+    <rect width="160" height="140" fill="#f9e6be"/><circle cx="80" cy="70" r="40" fill="#ed7236"/>
+  </svg>
+  <svg id="img2" xmlns="http://www.w3.org/2000/svg" width="160" height="140" viewBox="0 0 160 140">
+    <rect width="160" height="140" fill="#21675f"/><circle cx="80" cy="70" r="40" fill="#f9e6be"/>
+  </svg>
+  <figcaption>Fig. 2. Sunrise and ebb tide.</figcaption>
+</figure>
+<p>After the diptych.</p>
+</body></html>''', encoding='utf-8')
+    for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
+        md = run_render(exe, mfig, folder, f'mfig-{mode}', 260, 260,
+                        '--writing-mode', mode, '--resume', '--cache-replay')
+        require(not md['warnings'] and md['missingGlyphs'] == 0, (mode, md['warnings'], md['missingGlyphs']))
+        require(len(md['images']) == 2, ('expected 2 images in diptych', mode, md['images']))
+        a, b = md['images']
+        require(a['width'] > 0 and b['width'] > 0, (mode, a, b))
+        if mode == 'horizontal-tb':
+            require(a['y'] + a['height'] <= b['y'] + 0.05, ('horizontal stack order', a, b))
+        elif mode == 'vertical-rl':
+            require(b['x'] + b['width'] <= a['x'] + 0.05, ('vrl stack order', a, b))
+        else:
+            require(a['x'] + a['width'] <= b['x'] + 0.05, ('vlr stack order', a, b))
+
+
+def check_backgrounds_decorations_and_tables(exe, folder):
+    doc = folder / 'rich-flow.xhtml'
+    doc.write_text('''<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>Typography</title><style>
+  html, body, p, div, table { margin: 0; padding: 0; }
+  body { padding: 12px; font: 16px/24px serif; }
+  .callout { background: #eef4ff; border-left: 3px solid #2b579a; padding: 8px; margin-bottom: 10px; }
+  .note { background: #fff9db; padding: 4px; margin-top: 6px; }
+  .hl { background: #ffe082; }
+  .u { text-decoration: underline; text-decoration-color: #1565c0; }
+  .s { text-decoration: line-through; text-decoration-color: #c62828; }
+  .o { text-decoration: overline; text-decoration-color: #2e7d32; }
+  .nw { white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; direction: rtl; }
+  td { border: 1px solid #666; padding: 4px; }
+  caption { caption-side: bottom; padding-top: 4px; font-size: 14px; }
+</style></head>
+<body>
+<div class="callout">
+  <p>A <span class="hl u">highlighted link</span> with <span class="s">removed</span> and <span class="o">overlined</span> text.</p>
+  <p class="note">Keep <span class="nw">Bay Bridge</span> unbroken on one line.</p>
+</div>
+<table>
+  <caption>Table 1. Bottom caption on an RTL table.</caption>
+  <tr><td id="r1c1">First</td><td id="r1c2">Second</td></tr>
+</table>
+</body></html>''', encoding='utf-8')
+    d = run_render(exe, doc, folder, 'rich-flow-h', 320, 360,
+                   '--writing-mode', 'horizontal-tb', '--resume', '--cache-replay')
+    require(not d['warnings'] and d['missingGlyphs'] == 0, ('rich-flow warnings', d['warnings'], d['missingGlyphs']))
+
+    vdoc = folder / 'rich-flow-v.xhtml'
+    vdoc.write_text('''<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="ja">
+<head><title>Vertical</title><style>
+  html { writing-mode: vertical-rl; }
+  body, p, div { margin: 0; padding: 0; font: 16px/26px serif; }
+  body { padding: 12px; }
+  .box { background: #f3f7f0; border-top: 2px solid #2e7d32; padding: 6px; }
+  .u { text-decoration: underline; text-decoration-color: #1565c0; }
+  .hl { background: #ffe082; }
+</style></head>
+<body>
+<div class="box"><p><span class="u">春の朝</span>に<span class="hl">青い海</span>が見えた。</p></div>
+</body></html>''', encoding='utf-8')
+    vd = run_render(exe, vdoc, folder, 'rich-flow-v', 300, 260,
+                    '--font', str(JP_FONT), '--writing-mode', 'auto', '--resume', '--cache-replay')
+    require(not vd['warnings'] and vd['missingGlyphs'] == 0, ('rich-flow-v', vd['warnings'], vd['missingGlyphs']))
+    require(vd['writingMode'] == 'vertical-rl', ('rich-flow-v mode', vd['writingMode']))
+
+
+def check_phase4_advanced(exe, folder):
+    # 1. Vertical MathML (inline + display) and vertical Arabic bidi.
+    math_sample = ROOT / 'math/field.xhtml'
+    for mode in ('vertical-rl', 'vertical-lr'):
+        md = run_render(exe, math_sample, folder, f'math-{mode}', 360, 420,
+                        '--writing-mode', mode, '--resume', '--cache-replay')
+        require(not md['warnings'] and md['missingGlyphs'] == 0, (mode, md['warnings'], md['missingGlyphs']))
+        require(md['writingMode'] == mode and md['flowResumes'] == len(md['pages']) - 1, (mode, md['flowResumes']))
+
+    ar_sample = ROOT / 'multilingual/ar-numbers.xhtml'
+    ar_font = ROOT / 'multilingual/fonts/ReaderTestArabic-Regular.ttf'
+    latin_font = ROOT / 'fonts/SourceSerif4-Regular.otf'
+    ard = run_render(exe, ar_sample, folder, 'ar-vrl', 360, 420,
+                     '--font', str(latin_font), '--font', str(ar_font),
+                     '--writing-mode', 'vertical-rl', '--resume', '--cache-replay')
+    require(not ard['warnings'] and ard['missingGlyphs'] == 0, ('ar-vrl', ard['warnings'], ard['missingGlyphs']))
+    require(ard['writingMode'] == 'vertical-rl' and ard['flowResumes'] == len(ard['pages']) - 1, ('ar-vrl', ard))
+
+    # 2. Multi-page orthogonal block splitting across pages.
+    ortho_doc = folder / 'ortho-split.xhtml'
+    paras = ''.join(f'<p>Paragraph {i} inside a tall orthogonal container.</p>' for i in range(1, 15))
+    ortho_doc.write_text(f'''<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>OrthoSplit</title><style>
+  body, p, div {{ margin: 0; padding: 0; font: 15px/22px serif; }}
+  body {{ padding: 10px; }}
+  .vblock {{ writing-mode: vertical-rl; height: 150px; border: 1px solid #446; padding: 6px; background: #f6f8fc; }}
+</style></head>
+<body><p>Before orthogonal section.</p><div class="vblock">{paras}</div><p>After orthogonal section.</p></body></html>''',
+                         encoding='utf-8')
+    od = run_render(exe, ortho_doc, folder, 'ortho-split', 240, 220,
+                    '--writing-mode', 'horizontal-tb', '--resume', '--cache-replay')
+    require(not od['warnings'] and od['missingGlyphs'] == 0, ('ortho-split', od['warnings'], od['missingGlyphs']))
+    require(len(od['pages']) >= 3 and od['flowResumes'] == len(od['pages']) - 1, ('ortho-split pages', len(od['pages'])))
+
+    # 3. CJK justification + word-break (keep-all / break-all) + line-break.
+    cjk_doc = folder / 'cjk-typo.xhtml'
+    cjk_doc.write_text('''<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="ja">
+<head><title>CJK</title><style>
+  body, p { margin: 0; padding: 0; font: 16px/24px serif; }
+  body { padding: 12px; }
+  p.j { text-align: justify; margin-bottom: 8px; }
+  p.ka { word-break: keep-all; margin-bottom: 8px; }
+  p.ba { word-break: break-all; }
+</style></head>
+<body>
+<p class="j">春の朝に青い海が見えた。春の朝に青い海が見えた。春の朝に青い海が見えた。春の朝に青い海が見えた。</p>
+<p class="ka">春の朝に 青い海が 見えた。</p>
+<p class="ba">ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789</p>
+</body></html>''', encoding='utf-8')
+    cd = run_render(exe, cjk_doc, folder, 'cjk-typo', 240, 320,
+                    '--font', str(latin_font), '--font', str(JP_FONT),
+                    '--writing-mode', 'horizontal-tb', '--resume', '--cache-replay')
+    require(not cd['warnings'] and cd['missingGlyphs'] == 0, ('cjk-typo', cd['warnings'], cd['missingGlyphs']))
+
+    # 4. Complex multi-block floating sidebars with borders, lists, competing floats, clear & leading caption.
+    flt_doc = folder / 'complex-floats.xhtml'
+    flt_doc.write_text('''<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>Floats</title><style>
+  body, p, aside, div, h3, ul, li, figure, figcaption { margin: 0; padding: 0; font: 15px/21px serif; }
+  body { padding: 14px; }
+  aside.card { float: right; width: 42%; box-sizing: border-box; padding: 8px;
+               border: 2px solid #2b579a; background: #eef4ff; margin: 0 0 8px 10px; }
+  aside.card h3 { font-size: 16px; margin-bottom: 4px; }
+  aside.card ul { padding-left: 18px; margin-top: 4px; }
+  div.pull { float: left; width: 32%; box-sizing: border-box; padding: 6px;
+             border-left: 3px solid #c62828; background: #fff8e1; margin: 0 10px 8px 0; }
+  p.prose { text-align: justify; margin-bottom: 8px; }
+  p.cleared { clear: both; margin-top: 6px; }
+  figure { margin: 8px 0; padding: 6px; border: 1px solid #555; }
+  figcaption { font-size: 13px; margin-bottom: 4px; }
+</style></head>
+<body>
+<aside class="card">
+  <h3>Field Notes</h3>
+  <p>Measured at low water.</p>
+  <ul><li>North pier</li><li>South shoal</li></ul>
+</aside>
+<div class="pull"><p>Competing left callout box.</p></div>
+<p class="prose">Prose channels cleanly between the left pull-quote and the right multi-block sidebar, widening smoothly as each float finishes along the page edge.</p>
+<p class="cleared">Cleared paragraph starts cleanly below both floats.</p>
+<figure>
+  <figcaption>Figure 1. Leading caption above an inline SVG plate.</figcaption>
+  <svg xmlns="http://www.w3.org/2000/svg" width="140" height="60" viewBox="0 0 140 60">
+    <rect width="140" height="60" fill="#2e7d32"/>
+  </svg>
+</figure>
+</body></html>''', encoding='utf-8')
+    for mode in ('horizontal-tb', 'vertical-rl'):
+        fd = run_render(exe, flt_doc, folder, f'cfloat-{mode}', 360, 320,
+                        '--writing-mode', mode, '--resume', '--cache-replay')
+        require(not fd['warnings'] and fd['missingGlyphs'] == 0, (mode, fd['warnings'], fd['missingGlyphs']))
+        require(fd['flowResumes'] == len(fd['pages']) - 1, (mode, fd['flowResumes']))
+
+
+def main():
+    exe = Path(sys.argv[1]).resolve()
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        check_plate(exe, folder)
+        check_epub_nav(exe, folder)
+        check_rich_blocks(exe, folder)
+        check_orthogonal_and_multifig(exe, folder)
+        check_backgrounds_decorations_and_tables(exe, folder)
+        check_phase4_advanced(exe, folder)
+        print('Checked inline SVG plates, EPUB nav lists, preformatted blocks, orthogonal flows, multi-image figures, backgrounds, decorations, tables, vertical MathML/bidi, CJK justification, and multi-block floats')
+
+
+if __name__ == '__main__':
+    main()

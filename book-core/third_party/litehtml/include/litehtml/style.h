@@ -34,6 +34,9 @@ namespace litehtml
 	{
 		bool m_important = false;
 		bool m_has_var   = false; // css_token_vector, parsing is delayed because of var()
+		// Syntax still needed after var() substitution in a canonical cascade slot.
+		enum class pending_syntax : unsigned char { normal, column_shorthand, legacy_combine };
+		pending_syntax m_syntax = pending_syntax::normal;
 
 		property_value() {}
 		template<class T> property_value(const T& val, bool important, bool has_var = false)

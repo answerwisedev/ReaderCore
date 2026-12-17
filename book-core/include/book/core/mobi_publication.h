@@ -1,5 +1,9 @@
 #pragma once
 
+#if defined(BOOKCORE_ENABLE_MOBI) && !BOOKCORE_ENABLE_MOBI
+#error "MOBI extraction is disabled. Guard this include and its callers with #if BOOKCORE_ENABLE_MOBI."
+#else
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -52,3 +56,5 @@ struct ExtractionResult {
     const ExtractionLimits& limits = {});
 
 }  // namespace bookcore::mobi
+
+#endif

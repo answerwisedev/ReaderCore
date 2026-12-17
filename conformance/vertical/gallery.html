@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReaderCore · 竖排样页</title>
+<style>
+:root{color:#153733;background:#f3f2ec;font:16px/1.65 system-ui,sans-serif;--jade:#096558;--line:#cbd2ca}
+*{box-sizing:border-box}
+body{max-width:1088px;margin:auto;padding:22px clamp(14px,4vw,52px) 36px}
+header,nav,figcaption,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line);padding-bottom:12px;font-weight:650;letter-spacing:.04em}
+header span{font-size:13px;color:#55716a}
+h1{font:550 clamp(26px,4vw,37px)/1.2 Georgia,serif;margin:24px 0 10px}
+p{margin:0;color:#445852}
+button,select{color:inherit;background:none;font:inherit;cursor:pointer;border:1px solid var(--line);border-radius:6px;padding:.35em .65em}
+button:hover,select:hover{background:#e5ece6}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #b65134;outline-offset:3px}
+button[aria-pressed=true]{background:var(--jade);border-color:var(--jade);color:#fff}
+#language{font-size:14px;border:none}
+nav{margin:20px 0 10px}
+nav div{display:flex;gap:5px}
+select{background:white}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,3vw,34px)}
+figure{margin:0;min-width:0}
+figcaption{padding:10px 0}
+a{font-size:14px;color:var(--jade);text-underline-offset:4px}
+img{display:block;width:100%;background:white;box-shadow:0 1px 4px #23392e20}
+footer{font-size:14px;margin-top:22px;border-top:1px solid var(--line);padding-top:14px}
+@media(max-width:690px){main{grid-template-columns:1fr}figure:last-child{grid-row:1}nav{align-items:stretch}nav div{width:100%}nav button{flex:1}select{width:100%}header span{display:none}}
+</style>
+<header>ReaderCore <span>BOOKCORE　/　FLOW</span><button id="language" lang="en">English</button></header>
+<h1 id="title"></h1>
+<p id="lead"></p>
+<nav>
+<div><button id="zh" lang="zh-Hans" aria-pressed="true">潮线手记</button><button id="ja" lang="ja" aria-pressed="false">海辺の駅</button></div>
+<select id="mode"><option value="vertical-rl"></option><option value="vertical-lr"></option><option value="horizontal-tb"></option></select>
+</nav>
+<main>
+<figure><figcaption><strong></strong><a download></a></figcaption><img alt=""></figure>
+<figure><figcaption><strong></strong><a download></a></figcaption><img alt=""></figure>
+</main>
+<footer><p aria-live="polite" id="note"></p><a href="report.json">JSON</a></footer>
+<script>
+const el = id => document.getElementById(id)
+let book = 'zh', en = false
+function update() {
+  const mode = el('mode').value
+  const text = (zh,eng) => en ? eng : zh
+  document.documentElement.lang = text('zh-Hans','en')
+  el('language').lang = text('en','zh-Hans')
+  el('language').textContent = text('English','简体中文')
+  document.title = 'ReaderCore · ' + (el('title').textContent = text('竖排中的数字与标点','Numbers and punctuation in vertical text'))
+  el('lead').textContent = text('两页使用相同的内核、正文和字体。切换书名与书写方向，比较出版样式对字形和断行的影响。',
+    'Both pages use the same engine, text and fonts. Change the book or writing direction to compare the effect of publisher styles.')
+  el('mode').setAttribute('aria-label',text('书写方向','Writing direction'))
+  const modes = text(['竖排 · 自右向左','竖排 · 自左向右','横排'],['Vertical · right to left','Vertical · left to right','Horizontal'])
+  Array.from(el('mode').options).forEach((opt,i)=>opt.textContent=modes[i])
+  for (const key of ['zh','ja']) el(key).setAttribute('aria-pressed',String(key===book))
+  document.querySelectorAll('figure').forEach((fig,i)=>{
+    const base = book + (i ? '-styled' : '-plain')
+    const label = i ? text('出版样式','Publisher styles') : text('保留全宽标点','Full-width punctuation')
+    fig.querySelector('strong').textContent=label
+    const a=fig.querySelector('a')
+    a.href=base+'.epub'
+    a.textContent=text('下载 EPUB','Save EPUB')
+    a.setAttribute('aria-label',label+' · '+a.textContent)
+    const img=fig.querySelector('img')
+    img.src=base+'-'+mode+'.png'
+    img.alt=el(book).textContent+' · '+label+' · '+modes[el('mode').selectedIndex]
+  })
+  el('note').textContent=mode==='horizontal-tb' ?
+    text('横排时，红色数字和字母恢复自然宽度。日文样页还能对照注音在正文上方与下方的位置。',
+    'In horizontal writing the red runs return to natural width. In Japanese, look above and below the base text for readings.') :
+    book==='zh' ? text('看北堤的出发时间和照片编号。出版样式让每组红字横向读，书名旁的相邻引号也靠得更近。',
+      'Check the time and photo ID. With publisher styles the red groups read horizontally and the nested quotes sit closer together.') :
+    text('看日期、发车时间和车票编号。“海辺”的读音在右侧，“防波堤”的读音在出版样式中移到左侧。',
+      'Check the date, departure time and ticket ID. The readings of 海辺 stay on the right. Those of 防波堤 move to the left.')
+}
+for (const key of ['zh','ja']) el(key).onclick=()=>{book=key;update()}
+el('language').onclick=()=>{en=!en;update()}
+el('mode').onchange=update
+update()
+</script>
+</html>

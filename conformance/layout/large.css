@@ -1,0 +1,3 @@
+/* Larger body copy with the publisher's figure and headline dimensions. */
+body { font-size:26px; line-height:38px; }
+figcaption { font-size:19px; line-height:28px; }

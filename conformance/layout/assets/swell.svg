@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32" viewBox="0 0 48 32">
+  <title>A sun over three waves</title>
+  <circle cx="24" cy="11" r="10" fill="#d65c39"/>
+  <path d="M0 16q6-5 12 0t12 0 12 0 12 0v16H0z" fill="#f8f5ec"/>
+  <path d="M1 16q6-4 12 0t11 0 11 0 12 0M1 22q6-4 12 0t11 0 11 0 12 0M1 28q6-4 12 0t11 0 11 0 12 0" fill="none" stroke="#115954" stroke-width="2.5"/>
+</svg>

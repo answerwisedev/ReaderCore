@@ -7,42 +7,46 @@ option(BOOKCORE_BUILD_HTML "Build the isolated continuous HTML/CSS backend" ON)
 option(BOOKCORE_BUILD_TEXT "Build the shared HarfBuzz/FreeType text engine" ON)
 option(BOOKCORE_BUILD_BIDI "Build the shared Unicode bidi/script engine" ON)
 
-# Kindle/Mobipocket parsing stays isolated as a third-party C target. BookCore
-# exposes the stable publication-directory API and does not compile the old
-# command-line tools or their Android-specific JNI entry point.
-add_library(bookcore_mobi STATIC
-    third_party/libmobi/src/buffer.c
-    third_party/libmobi/src/compression.c
-    third_party/libmobi/src/debug.c
-    third_party/libmobi/src/encryption.c
-    third_party/libmobi/src/index.c
-    third_party/libmobi/src/memory.c
-    third_party/libmobi/src/meta.c
-    third_party/libmobi/src/miniz.c
-    third_party/libmobi/src/opf.c
-    third_party/libmobi/src/parse_rawml.c
-    third_party/libmobi/src/randombytes.c
-    third_party/libmobi/src/read.c
-    third_party/libmobi/src/sha1.c
-    third_party/libmobi/src/structure.c
-    third_party/libmobi/src/util.c
-    third_party/libmobi/src/write.c
-    third_party/libmobi/src/xmlwriter.c
-)
-target_include_directories(bookcore_mobi PUBLIC third_party/libmobi/src)
-target_compile_definitions(bookcore_mobi PRIVATE
-    USE_XMLWRITER=1
-    # Keep Kindle font decompression self-contained and portable. libmobi
-    # already vendors miniz; without this define util.c expects a host zlib
-    # symbol that is not part of BookCore's deliberately prefixed inflater.
-    USE_MINIZ=1
-)
-set_target_properties(bookcore_mobi PROPERTIES POSITION_INDEPENDENT_CODE ON
-    C_VISIBILITY_PRESET hidden)
-if (MSVC)
-    target_compile_options(bookcore_mobi PRIVATE /w)
-else()
-    target_compile_options(bookcore_mobi PRIVATE -w)
+option(BOOKCORE_ENABLE_MOBI "Build MOBI/AZW/AZW3 extraction with the bundled libmobi" ON)
+
+if (BOOKCORE_ENABLE_MOBI)
+    # Kindle/Mobipocket parsing stays isolated as a third-party C target. BookCore
+    # exposes the stable publication-directory API and does not compile the old
+    # command-line tools or their Android-specific JNI entry point.
+    add_library(bookcore_mobi STATIC
+        third_party/libmobi/src/buffer.c
+        third_party/libmobi/src/compression.c
+        third_party/libmobi/src/debug.c
+        third_party/libmobi/src/encryption.c
+        third_party/libmobi/src/index.c
+        third_party/libmobi/src/memory.c
+        third_party/libmobi/src/meta.c
+        third_party/libmobi/src/miniz.c
+        third_party/libmobi/src/opf.c
+        third_party/libmobi/src/parse_rawml.c
+        third_party/libmobi/src/randombytes.c
+        third_party/libmobi/src/read.c
+        third_party/libmobi/src/sha1.c
+        third_party/libmobi/src/structure.c
+        third_party/libmobi/src/util.c
+        third_party/libmobi/src/write.c
+        third_party/libmobi/src/xmlwriter.c
+    )
+    target_include_directories(bookcore_mobi PUBLIC third_party/libmobi/src)
+    target_compile_definitions(bookcore_mobi PRIVATE
+        USE_XMLWRITER=1
+        # Keep Kindle font decompression self-contained and portable. libmobi
+        # already vendors miniz; without this define util.c expects a host zlib
+        # symbol that is not part of BookCore's deliberately prefixed inflater.
+        USE_MINIZ=1
+    )
+    set_target_properties(bookcore_mobi PROPERTIES POSITION_INDEPENDENT_CODE ON
+        C_VISIBILITY_PRESET hidden)
+    if (MSVC)
+        target_compile_options(bookcore_mobi PRIVATE /w)
+    else()
+        target_compile_options(bookcore_mobi PRIVATE -w)
+    endif()
 endif()
 
 # Decode WOFF into one host-neutral SFNT buffer before either shaping or
@@ -142,18 +146,36 @@ if (BOOKCORE_BUILD_HTML)
 endif()
 
 if (BOOKCORE_BUILD_HTML)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/hyphenation/en-us/hyph-en-us.pat.txt"
-        BOOKCORE_HYPH_EN_US_PATTERNS)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/hyphenation/en-us/hyph-en-us.hyp.txt"
-        BOOKCORE_HYPH_EN_US_EXCEPTIONS)
+    # Keep the vendored UTF-8 byte stream independent of the compiler's source
+    # code page and limits on individual string literals. No host tool required.
+    function(bookcore_hyphen_bytes path output)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+        file(READ "${path}" bytes HEX)
+        string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
+        string(REPLACE "0x0a," "0x0a,\n" bytes "${bytes}")
+        set(${output} "${bytes}" PARENT_SCOPE)
+    endfunction()
+
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    configure_file(src/hyphenation_patterns.cpp.in
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/hyphenation_patterns.cpp" @ONLY)
+    set(bookcore_hyphen_sources "")
+    foreach(language IN ITEMS en-us de-1996 es fr it pt)
+        set(prefix "${CMAKE_CURRENT_SOURCE_DIR}/data/hyphenation/${language}/hyph-${language}")
+        bookcore_hyphen_bytes("${prefix}.pat.txt" BOOKCORE_HYPH_PATTERNS)
+        set(BOOKCORE_HYPH_EXCEPTIONS "")
+        if(language STREQUAL "en-us" OR language STREQUAL "pt")
+            bookcore_hyphen_bytes("${prefix}.hyp.txt" BOOKCORE_HYPH_EXCEPTIONS)
+        endif()
+        string(REPLACE "-" "_" BOOKCORE_HYPH_ID "${language}")
+        set(output "${CMAKE_CURRENT_BINARY_DIR}/generated/hyphenation_${BOOKCORE_HYPH_ID}.cpp")
+        configure_file(src/hyphenation_patterns.cpp.in "${output}" @ONLY)
+        list(APPEND bookcore_hyphen_sources "${output}")
+    endforeach()
 endif()
 
 add_library(book_core STATIC
     src/epub_publication.cpp
-    src/mobi_publication.cpp
+    src/epub_media_overlay.cpp
+    src/epub_overlay_timeline.cpp
     src/font_woff.cpp
     src/font_woff2.cpp
     src/font_obfuscation.cpp
@@ -162,6 +184,7 @@ add_library(book_core STATIC
     src/font_metrics.cpp
     src/plain_text.cpp
     src/plain_text_alignment.cpp
+    src/reader_core_c.cpp
 )
 
 target_include_directories(book_core
@@ -171,9 +194,42 @@ target_include_directories(book_core
 
 target_compile_features(book_core PUBLIC cxx_std_20)
 target_include_directories(book_core PRIVATE third_party/woff2/src)
-target_link_libraries(book_core PRIVATE bookcore_zlib bookcore_woff2 bookcore_mobi)
+target_link_libraries(book_core PRIVATE bookcore_zlib bookcore_woff2)
+target_compile_definitions(book_core PUBLIC BOOKCORE_ENABLE_MOBI=$<BOOL:${BOOKCORE_ENABLE_MOBI}>)
+target_compile_definitions(book_core PRIVATE
+    BOOKCORE_BUILD_HTML=$<BOOL:${BOOKCORE_BUILD_HTML}>
+    BOOKCORE_BUILD_TEXT=$<BOOL:${BOOKCORE_BUILD_TEXT}>
+    BOOKCORE_BUILD_BIDI=$<BOOL:${BOOKCORE_BUILD_BIDI}>
+)
+if (BOOKCORE_ENABLE_MOBI)
+    target_sources(book_core PRIVATE src/mobi_publication.cpp)
+    target_link_libraries(book_core PRIVATE bookcore_mobi)
+endif()
 if (BOOKCORE_BUILD_HTML)
-    target_sources(book_core PRIVATE src/html_document.cpp src/html_scene_cache.cpp src/html_pagination.cpp src/html_interaction.cpp src/html_fonts.cpp src/html_text.cpp src/html_paint.cpp src/html_gradient.cpp src/hyphenation.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/hyphenation_patterns.cpp" src/svg.cpp)
+    target_sources(book_core PRIVATE src/epub_fixed.cpp src/epub_svg_styles.cpp src/epub_overlay_index.cpp src/html_reading.cpp src/html_reading_dom.cpp)
+    if (BOOKCORE_BUILD_TEXT AND BOOKCORE_BUILD_BIDI)
+        target_sources(book_core PRIVATE
+            src/html_flow.cpp
+            src/html_flow_checkpoint.cpp
+            src/html_flow_columns.cpp
+            src/html_flow_deferred.cpp
+            src/html_flow_dom.cpp
+            src/html_flow_float_box.cpp
+            src/html_flow_keep.cpp
+            src/html_flow_list.cpp
+            src/html_flow_math.cpp
+            src/html_flow_math_dom.cpp
+            src/html_flow_notes.cpp
+            src/html_flow_orthogonal.cpp
+            src/html_flow_table.cpp
+            src/html_flow_table_dom.cpp
+            src/html_flow_typography.cpp
+            src/html_flow_vertical.cpp
+            src/html_layout.cpp
+            src/html_paragraph.cpp
+        )
+    endif()
+    target_sources(book_core PRIVATE src/html_document.cpp src/html_plate.cpp src/html_scene_cache.cpp src/html_pagination.cpp src/html_interaction.cpp src/html_math.cpp src/html_fonts.cpp src/html_text.cpp src/html_paint.cpp src/html_gradient.cpp src/hyphenation.cpp ${bookcore_hyphen_sources} src/svg.cpp)
     target_link_libraries(book_core PRIVATE litehtml bookcore_unibreak lunasvg)
 endif()
 if (BOOKCORE_BUILD_TEXT)
@@ -246,13 +302,118 @@ if (BOOKCORE_BUILD_TESTS)
     target_link_libraries(book_core_epub_publication_probe PRIVATE book_core)
     target_compile_features(book_core_epub_publication_probe PRIVATE cxx_std_20)
 
-    add_executable(book_core_mobi_publication_test tests/mobi_publication_test.cpp)
-    target_link_libraries(book_core_mobi_publication_test PRIVATE book_core)
-    target_compile_features(book_core_mobi_publication_test PRIVATE cxx_std_20)
-    add_test(NAME book_core_mobi_publication_test COMMAND book_core_mobi_publication_test)
-
-    set(bookcore_test_targets book_core_smoke book_core_bounded_lru_test book_core_scene_cache_test book_core_html_pagination_test book_core_font_obfuscation_test book_core_font_woff_test book_core_font_woff2_test book_core_epub_publication_test book_core_epub_publication_probe book_core_mobi_publication_test)
+    set(bookcore_test_targets book_core_smoke book_core_bounded_lru_test book_core_scene_cache_test book_core_html_pagination_test book_core_font_obfuscation_test book_core_font_woff_test book_core_font_woff2_test book_core_epub_publication_test book_core_epub_publication_probe)
+    add_executable(book_core_epub_media_overlay_test tests/epub_media_overlay_test.cpp)
+    target_link_libraries(book_core_epub_media_overlay_test PRIVATE book_core)
+    add_test(NAME book_core_epub_media_overlay_test COMMAND book_core_epub_media_overlay_test)
+    list(APPEND bookcore_test_targets book_core_epub_media_overlay_test)
+    if (BOOKCORE_ENABLE_MOBI)
+        add_executable(book_core_mobi_publication_test tests/mobi_publication_test.cpp)
+        target_link_libraries(book_core_mobi_publication_test PRIVATE book_core)
+        target_compile_features(book_core_mobi_publication_test PRIVATE cxx_std_20)
+        add_test(NAME book_core_mobi_publication_test COMMAND book_core_mobi_publication_test)
+        list(APPEND bookcore_test_targets book_core_mobi_publication_test)
+    endif()
     if (BOOKCORE_BUILD_HTML)
+        find_package(Threads REQUIRED)
+        add_executable(book_core_epub_fixed_test tests/epub_fixed_test.cpp)
+        target_link_libraries(book_core_epub_fixed_test PRIVATE book_core)
+        target_compile_features(book_core_epub_fixed_test PRIVATE cxx_std_20)
+        add_test(NAME book_core_epub_fixed_test COMMAND book_core_epub_fixed_test)
+        list(APPEND bookcore_test_targets book_core_epub_fixed_test)
+
+        add_executable(book_core_reading_test tests/html_reading_test.cpp)
+        target_link_libraries(book_core_reading_test PRIVATE book_core)
+        target_compile_features(book_core_reading_test PRIVATE cxx_std_20)
+        add_test(NAME book_core_reading_test COMMAND book_core_reading_test)
+        list(APPEND bookcore_test_targets book_core_reading_test)
+
+        add_executable(book_core_epub_overlay_index_test tests/epub_overlay_index_test.cpp)
+        target_link_libraries(book_core_epub_overlay_index_test PRIVATE book_core)
+        add_test(NAME book_core_epub_overlay_index_test COMMAND book_core_epub_overlay_index_test)
+        list(APPEND bookcore_test_targets book_core_epub_overlay_index_test)
+
+        add_executable(book_core_hyphenation_test tests/hyphenation_test.cpp)
+        target_link_libraries(book_core_hyphenation_test PRIVATE book_core Threads::Threads)
+        target_compile_features(book_core_hyphenation_test PRIVATE cxx_std_20)
+        if (MSVC)
+            target_compile_options(book_core_hyphenation_test PRIVATE /utf-8)
+        endif()
+        add_test(NAME book_core_hyphenation_test COMMAND book_core_hyphenation_test)
+        list(APPEND bookcore_test_targets book_core_hyphenation_test)
+
+        add_executable(book_core_text_quote_test tests/text_quote_test.cpp)
+        target_link_libraries(book_core_text_quote_test PRIVATE book_core Threads::Threads)
+        target_compile_features(book_core_text_quote_test PRIVATE cxx_std_20)
+        add_test(NAME book_core_text_quote_test COMMAND book_core_text_quote_test)
+        list(APPEND bookcore_test_targets book_core_text_quote_test)
+
+        add_executable(book_core_flow_interaction_test tests/html_flow_interaction_test.cpp)
+        target_link_libraries(book_core_flow_interaction_test PRIVATE book_core)
+        target_compile_features(book_core_flow_interaction_test PRIVATE cxx_std_20)
+        add_test(NAME book_core_flow_interaction_test COMMAND book_core_flow_interaction_test)
+        list(APPEND bookcore_test_targets book_core_flow_interaction_test)
+
+        if (BOOKCORE_BUILD_TEXT AND BOOKCORE_BUILD_BIDI)
+            add_executable(book_core_paragraph_test tests/html_paragraph_test.cpp)
+            target_link_libraries(book_core_paragraph_test PRIVATE book_core)
+            target_compile_features(book_core_paragraph_test PRIVATE cxx_std_20)
+            add_test(NAME book_core_paragraph_test COMMAND book_core_paragraph_test)
+            list(APPEND bookcore_test_targets book_core_paragraph_test)
+
+            add_executable(book_core_flow_math_test tests/html_flow_math_test.cpp)
+            target_link_libraries(book_core_flow_math_test PRIVATE book_core)
+            target_compile_features(book_core_flow_math_test PRIVATE cxx_std_20)
+            list(APPEND bookcore_test_targets book_core_flow_math_test)
+            add_test(NAME book_core_flow_math_test COMMAND book_core_flow_math_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/math/fonts/NotoSansMath-Regular.ttf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
+
+            foreach(suite IN ITEMS flow_floats flow_break_dom flow_column_dom flow_vertical_dom flow_math_dom)
+                add_executable(book_core_${suite}_test tests/html_${suite}_test.cpp)
+                target_link_libraries(book_core_${suite}_test PRIVATE book_core)
+                target_compile_features(book_core_${suite}_test PRIVATE cxx_std_20)
+                add_test(NAME book_core_${suite}_test COMMAND book_core_${suite}_test)
+                list(APPEND bookcore_test_targets book_core_${suite}_test)
+            endforeach()
+
+            foreach(suite IN ITEMS flow flow_columns flow_vertical flow_deferred flow_keep flow_side flow_media flow_table flow_table_dom flow_footnote)
+                add_executable(book_core_${suite}_test tests/html_${suite}_test.cpp)
+                target_link_libraries(book_core_${suite}_test PRIVATE book_core)
+                target_compile_features(book_core_${suite}_test PRIVATE cxx_std_20)
+                add_test(NAME book_core_${suite}_test COMMAND book_core_${suite}_test
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
+                list(APPEND bookcore_test_targets book_core_${suite}_test)
+            endforeach()
+
+            add_executable(book_core_flow_note_dom_test tests/html_flow_note_dom_test.cpp)
+            target_link_libraries(book_core_flow_note_dom_test PRIVATE book_core)
+            target_compile_features(book_core_flow_note_dom_test PRIVATE cxx_std_20)
+            add_test(NAME book_core_flow_note_dom_test COMMAND book_core_flow_note_dom_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/publication/notes.xhtml")
+            list(APPEND bookcore_test_targets book_core_flow_note_dom_test)
+
+            add_executable(book_core_html_layout_auto_test tests/html_layout_auto_test.cpp)
+            target_link_libraries(book_core_html_layout_auto_test PRIVATE book_core)
+            target_compile_features(book_core_html_layout_auto_test PRIVATE cxx_std_20)
+            add_test(NAME book_core_html_layout_auto_test COMMAND book_core_html_layout_auto_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
+            list(APPEND bookcore_test_targets book_core_html_layout_auto_test)
+
+            add_executable(book_core_c_abi_test tests/reader_core_c_test.c)
+            target_link_libraries(book_core_c_abi_test PRIVATE book_core)
+            set_target_properties(book_core_c_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON LINKER_LANGUAGE CXX)
+            add_test(NAME book_core_c_abi_test COMMAND book_core_c_abi_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
+            list(APPEND bookcore_test_targets book_core_c_abi_test)
+        endif()
+
+        # Opt in explicitly. Timing varies by host and is not a CTest gate.
+        add_executable(book_core_text_quote_benchmark EXCLUDE_FROM_ALL tests/text_quote_benchmark.cpp)
+        target_link_libraries(book_core_text_quote_benchmark PRIVATE book_core)
+        target_compile_features(book_core_text_quote_benchmark PRIVATE cxx_std_20)
+
         add_executable(book_core_css_parser_cache_test tests/css_parser_cache_test.cpp)
         target_link_libraries(book_core_css_parser_cache_test PRIVATE book_core litehtml)
         target_compile_features(book_core_css_parser_cache_test PRIVATE cxx_std_20)
@@ -285,6 +446,17 @@ if (BOOKCORE_BUILD_TESTS)
         target_compile_features(book_core_substituted_font_test PRIVATE cxx_std_20)
         list(APPEND bookcore_test_targets book_core_substituted_font_test)
         add_test(NAME book_core_substituted_font_test COMMAND book_core_substituted_font_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    endif()
+
+    if (BOOKCORE_BUILD_TEXT)
+        find_package(Threads REQUIRED)
+        add_executable(book_core_math_metrics_test tests/math_metrics_test.cpp)
+        target_link_libraries(book_core_math_metrics_test PRIVATE book_core Threads::Threads)
+        target_compile_features(book_core_math_metrics_test PRIVATE cxx_std_20)
+        list(APPEND bookcore_test_targets book_core_math_metrics_test)
+        add_test(NAME book_core_math_metrics_test COMMAND book_core_math_metrics_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/math/fonts/NotoSansMath-Regular.ttf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf")
     endif()
 
     # Tests use assert for semantic checks (and some checked operations). An

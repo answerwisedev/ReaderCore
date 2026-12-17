@@ -37,6 +37,10 @@ namespace litehtml
 	class document_container
 	{
 	public:
+		// Opt in only for a logical Flow document. The rich render tree
+		// retains its own fragmentation, flex and multicolumn CSS subset.
+		bool flow_columns = false;
+
 		// Cooperative cancellation is optional. The predicate is safe to call
 		// from the vendored C parser; check_cancelled may throw only after C has
 		// returned to C++.
@@ -129,6 +133,8 @@ namespace litehtml
 		// ranges are UTF-8 byte offsets in the decoded DOM Text node.
 		virtual void register_text_node(std::uint32_t, const string&, std::uint32_t, std::uint32_t) {}
 		virtual void set_text_source(std::uint32_t, std::uint32_t, std::uint32_t) {}
+		// U+2010 was inserted at a break or replaced an existing U+00AD.
+		virtual void set_conditional_hyphen(bool /*replaces_soft_hyphen*/) {}
 		virtual void set_text_context(const string&, const string&) {}
 		virtual void set_text_context_range(const std::shared_ptr<const string>& context,
 			std::uint32_t begin, std::uint32_t end) {
@@ -240,11 +246,35 @@ namespace litehtml
 
 		virtual void				get_media_features(litehtml::media_features& media) const = 0;
 		virtual void				get_language(litehtml::string& language, litehtml::string& culture) const = 0;
+		virtual string normalize_language(const string& language) const { return language; }
+		virtual const string& text_language() const;
+		virtual void set_text_language(const string&) {}
 		virtual litehtml::string	resolve_color(const litehtml::string& /*color*/) const { return litehtml::string(); }
 		virtual void				split_text(const char* text, const std::function<void(const char*)>& on_word, const std::function<void(const char*)>& on_space);
 
 	protected:
 		virtual ~document_container() = default;
+	};
+
+	// Some host measurement services use an ambient locale. Restore it after
+	// nested inline spans, including early exits, without changing document metadata.
+	class text_language_scope
+	{
+		document_container* m_host = nullptr;
+		string m_previous;
+	public:
+		text_language_scope(document_container* host, const string& language)
+		{
+			if (host && host->text_language() != language)
+			{
+				m_host = host;
+				m_previous = host->text_language();
+				host->set_text_language(language);
+			}
+		}
+		~text_language_scope() { if (m_host) m_host->set_text_language(m_previous); }
+		text_language_scope(const text_language_scope&) = delete;
+		text_language_scope& operator=(const text_language_scope&) = delete;
 	};
 }
 

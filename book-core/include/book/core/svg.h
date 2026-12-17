@@ -1,7 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bookcore::svg {
@@ -20,6 +22,16 @@ struct Font {
 using ImageLoader = std::function<Raster(const std::string&)>;
 using FontLoader = std::function<Font(const std::string&, bool, bool)>;
 Size size(const std::string& source);
+struct Bounds { float x = 0, y = 0, width = 0, height = 0; };
+// Layout once and return one clipped paint box per element ID in viewport
+// coordinates. Unknown or unpainted targets have empty boxes. No bitmap
+// assets are decoded. Supply the same fonts as render() for text elements.
+std::vector<Bounds> element_bounds(const std::string& source, Size viewport,
+    std::span<const std::string_view> ids, const FontLoader& fonts = {});
 Raster render(const std::string& source, int width, int height, const ImageLoader& images,
     const FontLoader& fonts = {});
+// width and height are output pixels. A nonempty viewport sets the SVG
+// layout size in author units independently of the raster resolution.
+Raster render(const std::string& source, int width, int height, const ImageLoader& images,
+    const FontLoader& fonts, Size viewport);
 }

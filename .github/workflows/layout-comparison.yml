@@ -1,0 +1,112 @@
+name: Illustrated layout comparison
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22.23.5'
+      - name: Build the native renderer
+        run: |
+          cmake -S . -B build-reference -DCMAKE_BUILD_TYPE=Release -DREADER_CORE_BUILD_EXAMPLES=ON
+          cmake --build build-reference --target reader-render --parallel 4
+      - name: Check native geometry and cache replay
+        run: |
+          exe=build-reference/examples/reader-render
+          mkdir -p build-reference/layout
+          python3 conformance/vertical/notes.py "$exe" build-reference/layout/vertical-notes.json
+          python3 conformance/vertical/images.py "$exe"
+          python3 conformance/nested/check.py "$exe"
+          python3 conformance/nested/sweep.py "$exe" build-reference/layout/nested-sweep.json
+          python3 conformance/benchmarks/boxes.py "$exe"
+          python3 conformance/layout/check.py "$exe"
+          python3 conformance/illustrated/check.py "$exe" --out build-reference/layout/illustrated
+          python3 conformance/illustrated/reflow.py "$exe" --out build-reference/layout/illustrated/reflow.json
+          python3 conformance/illustrated/barriers.py "$exe" --out build-reference/layout/illustrated/barriers.json
+          python3 conformance/tables/check.py "$exe" --out build-reference/layout/tables
+          python3 conformance/tables/reflow.py "$exe" --out build-reference/layout/tables/reflow.json
+          python3 conformance/tables/watch_check.py "$exe" --out build-reference/layout/tables/watch-check.json
+          python3 conformance/footnotes/check.py "$exe" --out build-reference/layout/footnotes
+          python3 conformance/footnotes/sweep.py "$exe" --out build-reference/layout/footnotes/field-cards-sweep.json
+          python3 conformance/footnotes/coast_reflow.py "$exe" --out build-reference/layout/footnotes/coast.json \
+            --samples build-reference/layout/footnotes/coast
+          python3 conformance/footnotes/float_reflow.py "$exe" --out build-reference/layout/footnotes/floats.json \
+            --samples build-reference/layout/footnotes/floats
+          python3 conformance/headings/check.py "$exe" --extended --out build-reference/layout/headings
+          python3 conformance/sides/check.py "$exe" --out build-reference/layout/sides
+          python3 conformance/columns/check.py "$exe" --out build-reference/layout/columns
+          python3 conformance/columns/reflow.py "$exe" --out build-reference/layout/columns/reflow.json
+          python3 examples/render/test_vertical_marks.py "$exe"
+          python3 conformance/vertical/check.py "$exe" --out build-reference/layout/vertical/gallery
+          python3 conformance/vertical/reflow.py "$exe" --out build-reference/layout/vertical/reflow
+          python3 conformance/math/check.py "$exe" --out build-reference/layout/math/field
+          python3 conformance/math/limits.py "$exe" --out build-reference/layout/math/limits
+          python3 conformance/fixed/check.py "$exe" --out build-reference/layout/fixed/field
+          python3 conformance/navigation/check.py "$exe" --out build-reference/layout/navigation
+          python3 conformance/reading/check.py "$exe" --out build-reference/layout/reading
+          python3 conformance/overlays/check.py "$exe" --out build-reference/layout/overlays
+      - name: Install the browser tools outside the build
+        run: |
+          npm install --prefix "$RUNNER_TEMP/layout" --no-save --ignore-scripts playwright@1.56.1 pngjs@7.0.0
+          "$RUNNER_TEMP/layout/node_modules/.bin/playwright" install --with-deps chromium webkit
+      - name: Compare Chromium and WebKit across all three profiles
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/layout/node_modules"
+          status=0
+          for engine in rich greedy optimized; do
+            dir=build-reference/layout
+            args=()
+            if [[ $engine != rich ]]; then
+              dir="$dir/$engine"
+              args=(--paragraph "$engine")
+            fi
+            for profile in wide narrow large; do
+              node conformance/layout/compare.cjs "${args[@]}" --profile "$profile" \
+                --out "$dir/$profile" || status=1
+            done
+            node conformance/layout/compare.cjs --selftest "${args[@]}" \
+              "$dir/wide" "$dir/narrow" || status=1
+          done
+          node conformance/vertical/images.cjs build-reference/examples/reader-render build-reference/layout/vertical-images.json || status=1
+          node conformance/nested/compare.cjs build-reference/examples/reader-render build-reference/layout/nested.json || status=1
+          node conformance/benchmarks/boxes.cjs build-reference/layout/boxes.json || status=1
+          node conformance/illustrated/check_gallery.cjs build-reference/layout/illustrated || status=1
+          node conformance/footnotes/check_gallery.cjs build-reference/layout/footnotes || status=1
+          node conformance/sides/check_gallery.cjs build-reference/layout/sides || status=1
+          node conformance/columns/check_gallery.cjs build-reference/layout/columns || status=1
+          node conformance/vertical/check_gallery.cjs build-reference/layout/vertical/gallery || status=1
+          node conformance/vertical/compare.cjs --exe build-reference/examples/reader-render \
+            --out build-reference/layout/vertical || status=1
+          node conformance/math/check_gallery.cjs build-reference/layout/math/field || status=1
+          node conformance/math/compare.cjs --exe build-reference/examples/reader-render \
+            --out build-reference/layout/math || status=1
+          node conformance/fixed/check_gallery.cjs build-reference/layout/fixed/field || status=1
+          node conformance/navigation/check_gallery.cjs build-reference/layout/navigation || status=1
+          node conformance/reading/check_gallery.cjs build-reference/layout/reading || status=1
+          node conformance/overlays/check_gallery.cjs build-reference/layout/overlays || status=1
+          node conformance/fixed/compare.cjs --exe build-reference/examples/reader-render \
+            --out build-reference/layout/fixed || status=1
+          node conformance/headings/check_gallery.cjs build-reference/layout/headings || status=1
+          node conformance/tables/check_gallery.cjs build-reference/layout/tables || status=1
+          node conformance/tables/compare.cjs --exe build-reference/examples/reader-render \
+            --out build-reference/layout/tables/browser || status=1
+          exit "$status"
+      - name: Preserve images and measurements even on content or flow failure
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: illustrated-layout
+          path: build-reference/layout/
+          if-no-files-found: warn
+          retention-days: 14

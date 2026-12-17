@@ -4,6 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace bookcore::html {
@@ -83,6 +86,16 @@ struct PageSlice {
 	// A parity spacer contains no source content and leaves source_top equal to
 	// source_bottom. It is still a real physical sheet for left/right counting.
 	bool blank = false;
+	// Indices in Scene::anchors, from the bottom upwards. These whole local
+	// notes form a contiguous, full-width tail already painted on earlier
+	// pages. Only Body paint is shortened. The page map and scrolling scene
+	// retain their original source ranges.
+	std::vector<std::size_t> promoted_footnote_tail{};
+	// When a chapter ends in a certified group of detached, referenced notes,
+	// the final body slice owns the remaining logical source. Its ordinary
+	// paint stops at this anchor and note fragments continue on later sheets.
+	std::optional<std::size_t> terminal_footnotes{};
+	bool operator==(const PageSlice&) const = default;
 };
 
 enum class PageFragmentKind : std::uint8_t {
@@ -134,6 +147,46 @@ struct PaginationConfig {
 	enum class PhysicalSide : std::uint8_t { Left, Right };
 	Progression progression = Progression::LeftToRight;
 	PhysicalSide first_page_side = PhysicalSide::Right;
+	// A package-level page-spread request overrides the opening CSS break.
+	// The first physical slot stays unchanged and may be left blank.
+	FragmentationPageSide opening_side = FragmentationPageSide::Any;
+};
+
+/**
+ * Incrementally paginate one completed, immutable scene. The caller keeps
+ * the scene alive. Other inputs are owned by the cursor. Each next() commits
+ * at most one physical sheet, including parity blanks and footnote-only pages.
+ * Stop calling next() to suspend. No emitted page is retained or revised.
+ *
+ * A checkpoint is a versioned local cache entry. It contains no host pointers,
+ * scene data or prior pages. Restore on the same layout (including after scene
+ * cache reload) and the same pagination inputs. Invalid checkpoints throw
+ * std::invalid_argument without advancing the cursor. The checksum detects
+ * accidental corruption and is not an authentication mechanism.
+ */
+class PaginationCursor final {
+public:
+	PaginationCursor(const Scene& scene, const PaginationConfig& config,
+		const std::vector<PageSourceScene>& source_scenes = {},
+		const std::vector<ResolvedPageFootnote>& resolved_footnotes = {});
+	PaginationCursor(Scene&&, const PaginationConfig&,
+		const std::vector<PageSourceScene>& = {},
+		const std::vector<ResolvedPageFootnote>& = {}) = delete;
+	~PaginationCursor();
+	PaginationCursor(PaginationCursor&&) noexcept;
+	PaginationCursor& operator=(PaginationCursor&&) noexcept;
+	PaginationCursor(const PaginationCursor&) = delete;
+	PaginationCursor& operator=(const PaginationCursor&) = delete;
+
+	[[nodiscard]] std::optional<PageSlice> next();
+	[[nodiscard]] bool done() const noexcept;
+	[[nodiscard]] std::size_t pages_emitted() const noexcept;
+	[[nodiscard]] std::vector<std::uint8_t> checkpoint() const;
+	void restore(std::span<const std::uint8_t> checkpoint);
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> impl_;
 };
 
 enum class PageStepDirection : std::int8_t {

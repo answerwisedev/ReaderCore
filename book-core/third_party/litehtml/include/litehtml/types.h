@@ -815,6 +815,9 @@ namespace litehtml
 	{
 		fragmentation_break_auto,
 		fragmentation_break_avoid,
+		// Flow-only values, ordered below all forced page breaks.
+		fragmentation_break_avoid_column,
+		fragmentation_break_column,
 		fragmentation_break_force,
 		fragmentation_break_force_left,
 		fragmentation_break_force_right,

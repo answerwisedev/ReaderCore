@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReaderCore · 分栏对照 / Column comparison</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f2ed;color:#173b3a;font:15px/1.55 system-ui,sans-serif}
+main{max-width:1700px;margin:auto;padding:26px clamp(16px,4vw,64px)}
+header,nav,footer,figcaption,.group{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header{padding-bottom:20px;border-bottom:1px solid #b3c3bb}
+small{font:600 12px/1.4 system-ui,sans-serif;letter-spacing:.15em;color:#a04b27}
+h1{font:500 clamp(24px,4vw,34px)/1.3 Georgia,serif;margin:4px 0 0}
+button,select,a{font:inherit;color:inherit}
+button,select{cursor:pointer;min-height:40px;max-width:100%;border:1px solid #b3c3bb;border-radius:7px;background:white;padding:6px 13px}
+select{font-weight:500}
+button:hover:not(:disabled),select:hover{border-color:#1a514e}
+:focus-visible{outline:3px solid #ab5828;outline-offset:2px}
+button:disabled{color:#869492;cursor:default}
+#change{background:#15534e;color:white;border-color:#15534e}
+#change:disabled{display:none}
+a{text-decoration-color:#83a59f;text-underline-offset:4px}
+p{margin:14px 0;color:#516866}
+nav{padding:8px 0 14px}
+#counter{min-width:4em;text-align:center;font-variant-numeric:tabular-nums}
+#panels{display:grid;gap:clamp(14px,2vw,32px);grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr))}
+figure{margin:0;min-width:0}
+figcaption{margin:0 0 10px}
+figcaption span{font-size:13px;color:#506560;font-variant-numeric:tabular-nums}
+img{display:block;width:auto;max-width:100%;max-height:68vh;height:auto;margin:auto;background:white;box-shadow:0 3px 12px #16363516,0 1px 3px #16363516}
+footer{margin:24px 0 0;padding:14px 0;border-top:1px solid #b3c3bb;color:#506560;font-size:14px}
+@media(max-width:620px){main{padding-top:18px}nav,.group,header{gap:8px}button,select{font-size:14px;padding:6px 9px}img{max-height:none}}
+</style>
+<main>
+<header>
+<div><small>READERCORE &nbsp; / &nbsp; FLOW</small><h1 id="title"></h1></div>
+<div class="group"><a id="download" download></a><a id="report" href="report.json"></a><button id="language"></button></div>
+</header>
+<p id="intro"></p>
+<nav>
+<div class="group"><select id="book"></select><select id="profile"></select></div>
+<div class="group"><button id="change"></button><button id="prev">←</button><span aria-live="polite" id="counter"></span><button id="next">→</button></div>
+</nav>
+<div id="panels"></div>
+<footer><span id="legend"></span><span id="status"></span></footer>
+</main>
+<script>
+const data = /*DATA*/;
+const el = id => document.getElementById(id);
+const titles = {tide:"潮线手记",ledger:"The Bell in the Fog",station:"海辺の駅"};
+let zh = true, current = 0, count = 3, key = 'tide', total, changes;
+const t = (a,b) => zh ? a : b;
+function labels(){
+  document.documentElement.lang = zh ? 'zh-Hans' : 'en';
+  el('language').textContent = t('English','中文');
+  el('title').textContent = t('同一页，两种分栏方式','Two ways to fill the same page');
+  el('intro').textContent = t('按顺序填满各栏，或在保留本页原文的前提下尽量均分。选择不同版面，观察插图、脚注和表头如何跟随正文。','Compare sequential and balanced columns with the same source range. Switch sizes to follow illustrations, footnotes and table headings through reflow.');
+  el('legend').textContent = t('占用量按阅读顺序列出，含脚注和浮动图，单位为 CSS 像素。','Used space in reading order includes notes and floats, in CSS pixels.');
+  el('report').textContent = t('测试报告','Test report');
+  el('download').textContent = t('下载样书','Download EPUB');
+  el('prev').ariaLabel = t('上一页','Previous page');
+  el('next').ariaLabel = t('下一页','Next page');
+  el('book').ariaLabel = t('书籍','Book');
+  el('profile').ariaLabel = t('版面','Layout');
+  el('book').replaceChildren(...Object.entries(titles).map(([id,title])=>new Option(title,id,false,id===key)));
+  profiles();
+}
+function profiles(){
+  const sizes = data.filter(r=>r.key===key && r.fill==='auto');
+  el('profile').replaceChildren(...sizes.map(s=>new Option(
+    s.width+' × '+s.height+' · '+s.columns+t(' 栏',s.columns===1?' column':' columns'), s.columns,false,count===s.columns)));
+  draw();
+}
+function draw(){
+  const views = data.filter(r=>r.key===key && r.columns===count);
+  const base = views[0];
+  total = base.images.length;
+  el('counter').textContent = (current+1)+' / '+total;
+  el('download').href = base.book;
+  el('prev').disabled = current===0;
+  el('next').disabled = current===total-1;
+  changes = views.length===1 ? [] : base.used.flatMap((row,i)=>row.some((x,j)=>x!==views[1].used[i][j])?[i]:[]);
+  el('change').disabled = !changes.some(i=>i!==current);
+  el('change').textContent = t('跳到有变化的页','Show a changed page');
+  const changed = changes.includes(current);
+  el('status').textContent = count===1 ? t('窄屏自动单栏','Single column at this width') :
+    changed ? t('本页已重新分栏','Columns rebalanced') : t('本页排法相同','Unchanged on this page');
+  const panels = views.map(view=>{
+    const label = view.fill==='auto' ? t('顺序填充','Sequential') : t('逐页均衡','Balanced per page');
+    const figure = document.createElement('figure'), caption = document.createElement('figcaption');
+    const name = document.createElement('strong'), used = document.createElement('span');
+    name.textContent = label;
+    used.textContent = t('占用量　','Used · ')+view.used[current].map(n=>+n.toFixed(2)).join(' / ');
+    caption.append(name,used);
+    const link = document.createElement('a'), image = document.createElement('img');
+    link.href = image.src = view.images[current];
+    image.alt = [titles[key], label, current+1].join(' · ');
+    link.append(image);
+    figure.append(caption,link);
+    return figure;
+  });
+  el('panels').replaceChildren(...panels);
+}
+el('language').onclick=()=>{zh=!zh;labels()};
+el('book').onchange=e=>{key=e.target.value;current=0;profiles()};
+el('profile').onchange=e=>{count=+e.target.value;current=0;draw()};
+el('prev').onclick=()=>{if(current>0){--current;draw()}};
+el('next').onclick=()=>{if(current+1<total){++current;draw()}};
+el('change').onclick=()=>{current=changes.find(i=>i>current)??changes[0];draw()};
+labels();
+</script>
+</html>

@@ -1,6 +1,12 @@
 #include "utf8_strings.h"
 #include "document_container.h"
 
+const litehtml::string& litehtml::document_container::text_language() const
+{
+	static const string unknown = "und";
+	return unknown;
+}
+
 void litehtml::document_container::split_text(const char* text, const std::function<void(const char*)>& on_word, const std::function<void(const char*)>& on_space)
 {
 	std::u32string str;

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <title>The Bell in the Fog</title>
+  <style>
+    html, body, p, h1 { margin:0; padding:0; }
+    body { padding:20px; color:#203934; font:17px/24px "Source Serif 4", serif; }
+    #station { font-size:13px; line-height:20px; color:#9a4429; }
+    h1 { margin:2px 0 10px; font-size:29px; line-height:37px; font-weight:400; }
+    #buoy { float:right; width:104px; height:104px; margin:0 0 8px 15px; }
+    #opening { margin-bottom:14px; }
+    #close { margin-top:16px; }
+    #signature { margin-top:8px; color:#934529; font-size:15px; }
+    table { clear:both; width:100%; border-spacing:0; font-size:16px; line-height:22px; }
+    th, td { padding:7px; font-weight:400; text-align:left; vertical-align:top; border-bottom:1px solid #b9cdc3; }
+    thead { display:table-header-group; color:white; background:#174c48; }
+    th { background:#174c48; color:white; }
+    .time { text-align:center; width:60px; }
+    .level { text-align:right; width:53px; }
+    td.time { color:#82402d; background:#f8f2e8; }
+    td.level { color:#205955; border-right:1px solid #b9cdc3; }
+    .band { background:#dbe9df; color:#194742; font-size:14px; line-height:20px; }
+    .entry { background:#fbfaf5; }
+    tr { break-inside:avoid; }
+  </style>
+</head>
+<body id="journal">
+<div id="station">NORTH BANK · STATION 12</div>
+<h1 id="title">The Bell in the Fog</h1>
+<img id="buoy" src="assets/buoy.svg" alt="An orange bell buoy and a line of seabirds in the mist."/>
+<p id="opening">Every half hour we read the tide pole at the end of the landing. The figures below are heights in metres above the old brass pin. My father kept the measurements in pencil and wrote everything he heard in blue ink.</p>
+<table id="watch">
+<thead><tr id="head"><th id="time" class="time" scope="col">Time</th><th id="level" class="level" scope="col">Tide</th><th id="entry" scope="col">Log entry</th></tr></thead>
+<tbody>
+<tr id="dawn"><td class="band" id="dawn-label" colspan="3">MORNING WATCH · 18 MAY</td></tr>
+<tr id="one"><td class="time" id="start">05:00</td><td class="level" id="first-height">1.24</td><td id="first-note">The tide pole casts a double shadow on the sand.</td></tr>
+<tr id="two"><td class="time" id="twice" rowspan="2">05:30</td><td class="level" id="outer">1.42</td><td id="outer-note">Outer gauge, sheltered by the pier.</td></tr>
+<tr id="three"><td class="level" id="inner">1.39</td><td id="inner-note">Inner gauge, just beyond the steps.</td></tr>
+<tr id="four"><td class="time" id="six">06:00</td><td class="level" id="six-height">1.63</td><td id="mist">Mist over the sandbar. The café windows are still bright.</td></tr>
+<tr id="record"><td class="time" id="bell">06:30</td><td class="level" id="bell-height">1.85</td><td id="story" class="entry">The bell began to ring just as I was putting the kettle on. At first I thought a boat had passed close to the buoy. That would have explained the quick succession of little notes, but the engine of the morning ferry had not yet started and the water under the landing was quite still. I took my mug outside and waited. From the far end of the pier came a sound like a spoon being drawn round the inside of a cup. A pause followed, long enough for me to count the boards between the door and the first bollard. Then the sound came again. I went down the steps to the lower platform and sat on the box where we keep the spare rope. There was a little light under the fog. Through it I could see the orange foot of the bell buoy and the silver backs of three small fish turning together in the current. A line ran from the foot of the buoy to the nearest pile. It was under considerable strain. Each time the tide lifted the iron float, the line slipped a fraction of an inch over a bolt in the timber. A dozen tiny brass rings were threaded on the line. I knew them at once. They came from the blue curtain that used to hang across the doorway of the ticket office. Someone had used them to mend the edge of a fishing net. I fetched a long pole, lifted the line clear of the bolt and watched the net slide slowly out from under the platform. The rings ran together with a single clear note. For a moment the only sound was the water falling from the mesh. Then the bell rang once more, much farther away. A gull rose through the mist and the orange buoy tipped forward in the first wake of the ferry. When I went back to the kitchen the kettle was cold. I had forgotten to light the stove.</td></tr>
+<tr id="seven"><td class="time" id="seven-time">07:00</td><td class="level" id="seven-height">2.08</td><td id="ferry">The ferry came in with five passengers and a bicycle.</td></tr>
+<tr id="change"><td class="band" id="change-label" colspan="2">Relief watch</td><td id="relief">M. García took over the book.</td></tr>
+<tr id="eight"><td class="time" id="half">07:30</td><td class="level" id="half-height">2.27</td><td id="sun">The sun broke through above the eastern bank.</td></tr>
+<tr id="nine"><td class="time" id="finish">08:00</td><td class="level" id="last-height">2.41</td><td id="clear">Clear water all the way to the ferry landing.</td></tr>
+</tbody>
+</table>
+<p id="close">We hung the brass rings on a nail beside the tide chart. On a windy day they still make a little music when the door swings open.</p>
+<p id="signature">Copied from the north bank ledger.</p>
+</body>
+</html>

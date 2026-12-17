@@ -33,7 +33,8 @@ A Commercial License granted by **Hefei Answer Zhiqi Network Technology Co., Ltd
 
 Bundled third-party components retain their own upstream licenses (see [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)):
 
-- **Permissive third-party dependencies** (`litehtml`, `gumbo`, `libunibreak`, `FreeType` under FTL, `HarfBuzz`, `SheenBidi`, `LunaSVG`, `PlutoVG`, `WOFF2`, `Brotli`, `zlib`, `lzokay`, and `hyph-en-us`) allow proprietary commercial distribution subject to preserving their copyright and attribution notices.
+- **Permissive third-party dependencies** (`litehtml`, `gumbo`, `libunibreak`, `FreeType` under FTL, `HarfBuzz`, `SheenBidi`, `LunaSVG`, `PlutoVG`, `WOFF2`, `Brotli`, `zlib`, and `lzokay`) allow proprietary commercial distribution subject to preserving their copyright and attribution notices.
+- **Hyphenation data** from `hyph-utf8` carries separate notices for US English, German (1996), French, Spanish, Italian and Portuguese. The [data inventory](./book-core/data/hyphenation/README.md) links each language's terms and notice. Native packages include these notices in `licenses/book-core/data/hyphenation/<tag>/LICENSE.txt`.
 - **LGPL-3.0-or-later component (`libmobi`)**: The Kindle MOBI/AZW/AZW3 parser in `book-core/third_party/libmobi` (`bookcore_mobi`) is licensed under the **GNU Lesser General Public License v3.0 or later** and is **not** re-licensed under AnswerWise's Commercial License. Commercial licensees distributing applications that include `libmobi` must comply with the LGPL-3.0 terms for `libmobi` (such as dynamic linking or providing relinkable object files where applicable), or request a `libmobi`-free build configuration if Kindle legacy format support is not required.
 
 ---

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Night Post · 音文同步</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#182f4b;--soft:#50677d;--copper:#963e2c;--line:#d2d9da;--cream:#fff0d4;--navy:#19314e}
+body{margin:0;background:#f8f7f2;color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{width:min(1210px,100% - 48px);margin:auto}
+header,section,footer,.row,nav,.controls,.tools,.time,.bar{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+header{padding:15px 0;border-bottom:1px solid var(--line);font-size:14px}
+strong{font:700 20px Georgia,serif}
+a{color:inherit;text-underline-offset:5px}button,select{font:inherit;color:inherit;cursor:pointer;font-size:14px;padding:7px 11px;background:#fff;border:1px solid #a5b3be;border-radius:7px}
+button:disabled{cursor:default;color:#86909a;background:#f1f2f3}button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #d87538;outline-offset:2px}
+section{margin:22px 0}h1{font:normal clamp(34px,4vw,50px)/1.03 Georgia,serif;letter-spacing:-1.4px;margin:0}
+.tools{justify-content:flex-start;font-size:14px;color:var(--soft)}select{margin-left:4px;color:var(--ink)}
+.viewer{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(340px,1fr);gap:24px;align-items:start}
+.stage{background:#dde4ea;border-radius:14px;padding:20px 12px 12px}
+#sheets{display:flex;align-items:center;justify-content:center;gap:9px;min-height:500px}
+.sheet{position:relative;min-width:0;max-width:100%;width:var(--w);background:white;box-shadow:0 6px 22px #132c4224;aspect-ratio:var(--ratio)}
+.sheet img{display:block;width:100%;height:100%}
+.rect{position:absolute;cursor:pointer;mix-blend-mode:multiply;border-radius:3px}
+.rect:hover{background:#fdedcb}.rect.active{background:#ffda8a}
+nav{font-size:14px;margin-top:16px;justify-content:center}
+.player{background:var(--navy);color:white;border-radius:14px;padding:17px 20px 20px;min-width:0}
+.player .bar{color:#ffda94;font-size:14px}.player select{background:transparent;color:#fff;font-size:13px;padding:3px 8px;border-color:#8095a8}.player option{color:var(--navy);background:white}
+#passage{font:normal 19px/1.43 Georgia,serif;min-height:58px;margin:10px 0 6px}
+#seek{width:100%;margin:6px 0 0;accent-color:#ffcd79;cursor:pointer}
+.time{font-variant-numeric:tabular-nums;color:#dee7f0;font-size:13px}
+.controls{justify-content:center;gap:12px;margin-top:10px}
+.controls button{background:transparent;color:white;border-color:#8395a7;line-height:1.4}
+.controls #play{font-weight:600;background:#ffda94;border-color:#ffda94;color:var(--navy);min-width:94px}
+.controls #play:disabled{opacity:.6}
+#issue{color:#ffda94;margin:6px 0 0;font-size:13px}
+aside>.row{margin:17px 0 8px;font-size:14px;color:var(--soft)}
+h2{font-size:17px;margin:0;color:var(--ink)}
+#list{overflow:auto;max-height:275px;padding:3px}
+#list button{width:100%;display:flex;gap:10px;align-items:center;text-align:left;border:1px solid transparent;background:none;min-height:41px;padding:7px 9px}
+#list button[aria-current=step]{border-color:#daaa86;background:#fff0d9}
+#list button:hover{background:#f8e7d4}
+#list time{font-size:12px;font-variant-numeric:tabular-nums;color:var(--copper)}
+#list span{font:16px Georgia,serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+footer{border-top:1px solid var(--line);font-size:13px;color:var(--soft);padding:15px 0 30px;margin-top:20px}
+@media(max-width:980px){.viewer{grid-template-columns:minmax(0,1.2fr) minmax(310px,1fr);gap:14px}.controls{gap:7px}.stage{padding:14px 8px}#sheets{min-height:0}}
+@media(max-width:760px){main{width:calc(100% - 24px)}header{padding:11px 0;font-size:13px}strong{font-size:16px}section{margin:15px 0}.viewer{display:block}aside{margin-top:12px}
+.tools{gap:9px;font-size:12px}.tools select{display:block;margin:4px 0 0;padding:6px}.player{padding:13px 14px 16px}.controls button,nav button{padding:7px}nav{margin-top:10px}
+#passage{font-size:17px;min-height:0}.sheet{max-width:calc(48vh * var(--ratio))}#list{max-height:245px}#sheets.split{display:block}.split .sheet{width:min(100%,360px);margin:auto;max-width:none;overflow:hidden;aspect-ratio:var(--crop)}
+.split .sheet+.sheet{margin-top:8px}.split .sheet img{height:auto}.paper{position:absolute;width:100%;aspect-ratio:var(--ratio);top:var(--offset)}}
+</style>
+<main>
+<header><span><strong>ReaderCore</strong>　/ 音文同步</span><a id="book" download>下载样书 ↗</a></header>
+<section>
+<h1 lang="en">The Night Post</h1>
+<div class="tools">
+<label>排版<select id="engine"><option value="flow">逐页</option><option value="litehtml">连续切页</option></select></label>
+<label>视口<select id="width"><option value="360">360 × 500</option><option value="640">640 × 500</option></select></label>
+<label>字号<select id="font"><option>18</option><option>26</option></select></label>
+</div></section>
+<div class="viewer">
+<div class="stage">
+<div id="sheets"></div>
+<nav aria-label="书页"><button id="back">← 上页</button><span id="page"></span><button id="forward">下页 →</button></nav>
+</div>
+<aside aria-label="同步播放">
+<div class="player">
+<div class="bar"><span id="clip"></span>
+<label>倍速<select id="rate"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
+</div>
+<div id="passage" lang="en" aria-live="polite"></div>
+<audio id="audio" preload="auto"></audio>
+<input id="seek" type="range" aria-label="播放进度" min="0" value="0" step="1">
+<div class="time"><span id="current">00:00</span><span id="end"></span></div>
+<div class="controls"><button id="prev">上一段</button><button id="play">▶ 播放</button><button id="next">下一段</button></div>
+<div id="issue" role="status"></div>
+</div>
+<div class="row"><h2>旁白片段</h2><span>英文合成语音</span></div>
+<div id="list" role="group" aria-label="按开始时间选择片段"></div>
+</aside>
+</div>
+<footer><span>点选文字即可跳到对应录音。跨页长句同时显示两页的高亮部分。</span>
+<span><a id="sound" download>下载音轨</a>　<a href="report.json" download>查看报告</a></span></footer>
+</main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id),audio=$('audio'),cues=data.cues;
+const view=()=>data.views.find(v=>v.engine===$('engine').value&&v.width===+$('width').value&&v.fontSize===+$('font').value);
+const last=cues.at(-1).endUs;
+const pad=n=>String(n).padStart(2,'0');
+const clock=us=>pad(Math.floor(us/60000000))+':'+pad(Math.floor(us/1000000)%60);
+const time=us=>clock(us)+'.'+String(Math.floor(us/1000)%1000).padStart(3,'0');
+$('book').href=data.book;$('sound').href=data.audio;
+const display=us=>time(us).slice(0,-2);
+$('seek').max=last/1000;$('end').textContent=display(last);
+let current=-1,position=0,frame=0,failed=false,pages=[],requested=null;
+function draw(i){
+ const profile=view(),cue=cues[i],holder=$('sheets');
+ const boxes=profile.pages.map(p=>i<0?[]:p.boxes[i]);
+ pages=boxes.flatMap((b,j)=>b.length?[j]:[]);
+ if(!pages.length)pages=[profile.pages.length-1];
+ holder.classList.toggle('split',pages.length>1);holder.replaceChildren();
+ for(const j of pages){
+   const p=profile.pages[j],sheet=document.createElement('div'),paper=document.createElement('div');
+   sheet.className='sheet';paper.className='paper';sheet.dataset.page=j+1;
+   sheet.style.setProperty('--w',profile.width+'px');
+   sheet.style.setProperty('--ratio',profile.width/profile.height);
+   if(pages.length>1){
+     const pad=Math.min(...boxes[j].map(b=>b.height))*.35;
+     const first=Math.max(0,Math.min(...boxes[j].map(b=>b.y))-pad);
+     const bottom=Math.min(profile.height,Math.max(...boxes[j].map(b=>b.y+b.height))+pad);
+     sheet.style.setProperty('--crop',profile.width/(bottom-first));
+     sheet.style.setProperty('--offset',-100*first/(bottom-first)+'%');
+   }
+   const image=document.createElement('img');image.src=p.src;image.alt='第 '+(j+1)+' 页，文字内容见旁白列表。';paper.append(image);
+   p.boxes.forEach((regions,n)=>regions.forEach(b=>{
+     const mark=document.createElement('span');mark.dataset.cue=n;
+     mark.className='rect'+(i===n?' active':'');mark.onclick=()=>jump(n);
+     for(const [name,key,size] of [['left','x','width'],['top','y','height'],['width','width','width'],['height','height','height']])
+       mark.style[name]=100*b[key]/profile[size]+'%';
+     paper.append(mark);
+   }));
+   sheet.append(paper);holder.append(sheet);
+ }
+ $('back').disabled=pages[0]===0;$('forward').disabled=pages.at(-1)+1===profile.pages.length;
+ $('page').textContent='第 '+pages.map(n=>n+1).join('、')+' / '+profile.pages.length+' 页';
+ $('clip').textContent=cue?'片段 '+(i+1)+' / '+cues.length:'播放完毕';
+ $('passage').textContent=cue?cue.text:'The End';
+ $('prev').disabled=i===0;$('next').disabled=i===cues.length-1||i<0;
+ const list=$('list');
+ for(const [n,b] of Array.from(list.children).entries()){
+   if(n!==i){b.removeAttribute('aria-current');continue}
+   b.setAttribute('aria-current','step');
+   const a=b.getBoundingClientRect(),c=list.getBoundingClientRect();
+   if(a.top<c.top)list.scrollTop+=a.top-c.top-4;
+   if(a.bottom>c.bottom)list.scrollTop+=a.bottom-c.bottom+4;
+ }
+}
+function show(us,force=false){
+ position=Math.max(0,Math.min(last,Math.round(us)));
+ const i=cues.findIndex(c=>c.startUs<=position&&position<c.endUs);
+ if(i!==current||force){current=i;draw(i)}
+ $('seek').value=Math.round(position/1000);$('seek').setAttribute('aria-valuetext',time(position));
+ $('current').textContent=display(position);
+ if(position===last&&!audio.paused)audio.pause();
+ if(audio.paused)$('play').textContent=position===last?'↻ 重播':'▶ 播放';
+}
+function seek(us){
+ show(us);
+ requested=position;
+ if(!failed)audio.currentTime=position/1000000;
+}
+function jump(i){if(cues[i])seek(cues[i].startUs)}
+function turn(delta){
+ const n=delta>0?pages.at(-1)+1:pages[0]-1,p=view().pages[n];
+ if(!p)return;
+ const ids=p.boxes.flatMap((b,i)=>b.length?[i]:[]);
+ jump(delta>0?ids[0]:ids.at(-1));
+}
+function sync(){
+ if(failed||audio.seeking||audio.paused)return;
+ const now=Math.round(audio.currentTime*1000000);
+ // Retain the requested SMIL boundary while paused. A native media
+ // clock can initially report the preceding sample after a seek.
+ if(requested!==null&&now<requested)return;
+ requested=null;
+ show(now);
+}
+function tick(){
+ sync();
+ if(!audio.paused)frame=requestAnimationFrame(tick);
+}
+audio.onplay=()=>{$('play').textContent='Ⅱ 暂停';cancelAnimationFrame(frame);frame=requestAnimationFrame(tick)};
+audio.onpause=()=>{cancelAnimationFrame(frame);$('play').textContent=position>=last?'↻ 重播':'▶ 播放'};
+audio.ontimeupdate=sync;
+audio.onended=()=>{if(audio.ended){show(last);$('play').textContent='↻ 重播'}};
+audio.onerror=()=>{failed=true;$('play').disabled=true;$('issue').textContent='无法读取本地音频，仍可拖动进度查看各段。'};
+$('play').onclick=async()=>{
+ if(!audio.paused){audio.pause();return}
+ if(position>=last)seek(0);
+ $('issue').textContent='';
+ try{await audio.play()}catch(e){if(e.name!=='AbortError')$('issue').textContent='浏览器未能播放，请检查本地音频权限。'}
+};
+$('seek').oninput=e=>seek(+e.target.value*1000);
+$('prev').onclick=()=>jump(current<0?cues.length-1:current-1);
+$('next').onclick=()=>jump(current+1);
+$('back').onclick=()=>turn(-1);$('forward').onclick=()=>turn(1);
+$('rate').onchange=e=>{audio.playbackRate=+e.target.value};
+for(const id of ['engine','width','font'])$(id).onchange=()=>draw(current);
+for(const [i,cue] of cues.entries()){
+ const button=document.createElement('button'),label=document.createElement('span'),t=document.createElement('time');
+ t.textContent=clock(cue.startUs);label.textContent=cue.text;label.lang='en';
+ button.append(t,label);button.dataset.cue=i;button.onclick=()=>jump(i);$('list').append(button);
+}
+audio.src=data.audio;show(0,true);
+</script>
+</html>

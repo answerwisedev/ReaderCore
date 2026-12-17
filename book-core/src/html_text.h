@@ -1,12 +1,16 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <string_view>
 #include <functional>
 #include <string>
 #include <vector>
 #include <utility>
 
 namespace bookcore::html {
+// Input comes from validated UTF-8 DOM text.
+std::uint32_t first_codepoint(std::string_view text);
 enum class LineBreakMode { Auto, Loose, Normal, Strict, Anywhere };
 // UTF-8 [begin,end) ranges for CSS word separators, not all Unicode spaces.
 std::vector<std::pair<std::size_t, std::size_t>> word_separators(const std::string& text);

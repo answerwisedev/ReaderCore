@@ -75,7 +75,16 @@ namespace litehtml
 
 		template<class Type>
 		const Type&			get_property(string_id name, bool inherited, const Type& default_value, uint_ptr css_properties_member_offset) const;
+        // Read a cascaded keyword without inheriting from an unrelated
+        // computed-style field. Flow resolves inheritance during DOM traversal.
+        string flow_keyword(string_id name) const {
+            const auto& value = m_style.get_property(name);
+            return value.is<string>() ? value.get<string>() : string{};
+        }
 		bool has_property(string_id name) const { return !m_style.get_property(name).is<invalid>(); }
+        // Let Flow reject unsupported presentation attributes without
+        // exposing mutation of the computed DOM to its math visitor.
+        const string_map& flow_attributes() const { return m_attrs; }
 		bool				get_custom_property(string_id name, css_token_vector& result) const;
 
 		elements_list&	children();
@@ -103,6 +112,7 @@ namespace litehtml
 		void				add_style(const style& style) override;
 		void				add_first_letter_style(const style& value);
 		void				materialize_first_letters();
+		bool has_initial_pseudo_style() const { return m_has_first_letter_style || m_has_first_line_style; }
 		void				add_first_line_style(const style& value);
 		bool				materialize_first_lines();
 		bool				has_first_line_styles() const;
@@ -126,6 +136,7 @@ namespace litehtml
 		void map_to_dimension_property_ignoring_zero(string_id prop_name, string attr_value);
 
 	private:
+		void apply_local_stylesheet(const litehtml::css& stylesheet);
 		void				handle_counter_properties();
 
 	};

@@ -24,8 +24,10 @@ void litehtml::el_text::get_content_size( size& sz, pixel_t /*max_width*/ )
 
 void litehtml::el_text::ensure_layout_width() const
 {
+	if (!m_width_pending && !m_spacing_pending) return;
 	const auto font = css().get_font();
 	auto container = get_document()->container();
+	text_language_scope scope(container, language());
 	if (m_width_pending)
 	{
 		m_size.width = font ? container->text_width(
@@ -85,6 +87,7 @@ void litehtml::el_text::set_shape_context(const string& before, const string& af
 	auto el_parent = parent();
 	const auto font = el_parent ? get_document()->container()->text_font(el_parent->css().get_font()) : 0;
 	if (!font) return;
+	text_language_scope scope(get_document()->container(), language());
 	ensure_layout_width();
 	m_size.width = get_document()->container()->text_width_context(
 		painted_text().c_str(), font, m_shape_before, m_shape_after, m_size.width,
@@ -111,6 +114,7 @@ void litehtml::el_text::set_shape_context(std::shared_ptr<const string> context,
 	auto el_parent = parent();
 	const auto font = el_parent ? get_document()->container()->text_font(el_parent->css().get_font()) : 0;
 	if (!font) return;
+	text_language_scope scope(get_document()->container(), language());
 	ensure_layout_width();
 	m_size.width = get_document()->container()->text_width_context_range(
 		painted_text().c_str(), m_shape_context, m_shape_begin, m_shape_end,
@@ -135,6 +139,7 @@ bool litehtml::el_text::has_conditional_hyphen() const
 litehtml::pixel_t litehtml::el_text::conditional_hyphen_delta(bool automatic) const
 {
 	if (!automatic && !has_conditional_hyphen()) return 0;
+	text_language_scope scope(get_document()->container(), language());
 	ensure_layout_width();
 	const auto& base = m_use_transformed ? m_transformed_text : m_text;
 	const auto painted = automatic ? base + "\xE2\x80\x90" :
@@ -157,6 +162,7 @@ bool litehtml::el_text::set_conditional_hyphen_visible(bool visible, bool automa
 		return true;
 	}
 	if (m_conditional_hyphen_visible || (!automatic && !has_conditional_hyphen())) return false;
+	text_language_scope scope(get_document()->container(), language());
 	ensure_layout_width();
 	const auto& base = m_use_transformed ? m_transformed_text : m_text;
 	m_conditional_hyphen_text = automatic ? base + "\xE2\x80\x90" :
@@ -172,6 +178,7 @@ bool litehtml::el_text::set_conditional_hyphen_visible(bool visible, bool automa
 
 void litehtml::el_text::compute_styles(bool /*recursive*/)
 {
+	text_language_scope scope(get_document()->container(), language());
 	m_width_pending = false;
 	m_isolated_width_valid = false;
 	m_spacing_pending = false;
@@ -297,13 +304,16 @@ void litehtml::el_text::draw(uint_ptr hdc, pixel_t x, pixel_t y, const position 
 		{
 			document::ptr doc = get_document();
 
+			text_language_scope scope(doc->container(), language());
 			const auto paint_font = el_parent->css().get_font();
 			uint_ptr font = doc->container()->text_font(paint_font);
 			if(font)
 			{
 				web_color color = el_parent->css().get_color();
 				doc->container()->set_text_source(m_source_node, m_source_begin, m_source_end);
-				if (m_shape_context)
+				if (m_conditional_hyphen_visible)
+					doc->container()->set_conditional_hyphen(has_conditional_hyphen());
+				else if (m_shape_context)
 					doc->container()->set_text_context_range(
 						m_shape_context, m_shape_begin, m_shape_end);
 				else doc->container()->set_text_context(m_shape_before, m_shape_after);

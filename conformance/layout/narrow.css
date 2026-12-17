@@ -1,0 +1,13 @@
+/* Shared by both browser engines and the native user stylesheet. */
+body { padding:20px; font-size:18px; line-height:26px; }
+h1 { font-size:29px; line-height:38px; }
+h2 { font-size:24px; line-height:32px; }
+.deck { font-size:19px; line-height:26px; }
+.mast { font-size:12px; }
+.mast .issue { float:none; display:block; }
+.west { width:96px; height:96px; margin-right:12px; }
+.east, .crab { width:96px; height:72px; margin-left:12px; }
+figure { width:132px; margin-right:12px; }
+figure img { width:132px; height:99px; }
+#pool img { height:132px; }
+figcaption { font-size:14px; line-height:20px; }

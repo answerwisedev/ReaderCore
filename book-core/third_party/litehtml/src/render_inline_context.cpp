@@ -124,6 +124,7 @@ namespace
 		const std::shared_ptr<litehtml::el_text>& after)
 	{
 		if (!before || !after || before->painted_text().empty() || after->painted_text().empty() ||
+			before->language() != after->language() ||
 			before->css().get_font() != after->css().get_font() ||
 			before->css().get_direction() != after->css().get_direction()) return false;
 		std::vector<litehtml::element::ptr> left;
@@ -169,6 +170,8 @@ litehtml::rendered_width litehtml::render_item_inline_context::_render_content(
 	pixel_t /*x*/, pixel_t /*y*/, bool /*second_pass*/, const containing_block_context& self_size,
 	formatting_context* fmt_ctx)
 {
+	auto container = src_el()->get_document()->container();
+	text_language_scope paragraph_language(container, src_el()->language());
     m_line_boxes.clear();
 	m_vertical_shift = 0;
 	m_rendered_width.reset();
@@ -350,7 +353,6 @@ litehtml::rendered_width litehtml::render_item_inline_context::_render_content(
 		}
 		run_begin = run_end;
 	}
-    auto container = src_el()->get_document()->container();
 	m_bidi_paragraph = container->prepare_bidi_paragraph(bidi_source, css().get_direction());
     const auto opportunities = container->line_breaks(logical_text);
     const auto break_all_opportunities = container->break_all_line_breaks(logical_text);
@@ -381,9 +383,6 @@ litehtml::rendered_width litehtml::render_item_inline_context::_render_content(
 			break;
 		default: break;
 		}
-		if (entry.item->src_el()->css().get_hyphens() == hyphens_auto &&
-			automatic_hyphen_opportunities.empty())
-			automatic_hyphen_opportunities = container->automatic_hyphen_breaks(logical_text);
 		// break-all may add letter-unit boundaries, but it must not reopen a
 		// punctuation boundary forbidden by line-break. Keep the more permissive
 		// modes available to distinguish those two cases below.
@@ -395,6 +394,36 @@ litehtml::rendered_width litehtml::render_item_inline_context::_render_content(
 			if (line_mode == line_break_strict && normal_opportunities.empty())
 				normal_opportunities = line_breaks_for(line_break_normal);
 		}
+	}
+	// Evaluate whole words across paint-only markup in the same language.
+	// Never carry an automatic break across a change of language or policy.
+	for (std::size_t first = 0; first < starts.size(); )
+	{
+		const auto& node = starts[first].item->src_el();
+		if (node->css().get_hyphens() != hyphens_auto) { ++first; continue; }
+		std::size_t last = first + 1;
+		while (last < starts.size())
+		{
+			const auto& next = starts[last].item->src_el();
+			if (next->css().get_hyphens() != hyphens_auto || next->language() != node->language()) break;
+			++last;
+		}
+		const auto begin = starts[first].text_offset;
+		const auto end = last == starts.size() ? logical_text.size() : starts[last].text_offset;
+		text_language_scope run_language(container, node->language());
+		if (begin == 0 && end == logical_text.size())
+			automatic_hyphen_opportunities = container->automatic_hyphen_breaks(logical_text);
+		else if (end > begin)
+		{
+			const auto breaks = container->automatic_hyphen_breaks(logical_text.substr(begin, end - begin));
+			if (breaks.size() == end - begin)
+			{
+				if (automatic_hyphen_opportunities.empty())
+					automatic_hyphen_opportunities.resize(logical_text.size());
+				std::copy(breaks.begin(), breaks.end() - 1, automatic_hyphen_opportunities.begin() + begin);
+			}
+		}
+		first = last;
 	}
     if (opportunities.size() == logical_text.size())
     {
@@ -520,6 +549,7 @@ litehtml::rendered_width litehtml::render_item_inline_context::_render_content(
 				// it there would leave the final line wider than its container.
 				// Collapsed trailing whitespace/empty inline markers do not turn
 				// a forced end into a soft continuation.
+				text_language_scope item_language(container, el->language());
 				const auto trimmed = has_following_line_content
 					? container->text_line_end_trim(item_text, el->css().get_font(), item_width)
 					: item_width;

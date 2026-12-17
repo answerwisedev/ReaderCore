@@ -18,6 +18,14 @@ element::element(const document::ptr& doc) : m_doc(doc)
 {
 }
 
+const string& element::language() const
+{
+	// A C++20 consumer may constant-initialize a local string that needs
+	// a writable guard in C++17. Keep the fallback in one translation unit.
+	static const string unknown = "und";
+	return m_language ? *m_language : unknown;
+}
+
 position element::get_placement() const
 {
 	position pos;

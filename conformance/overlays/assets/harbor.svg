@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="168" viewBox="0 0 600 168">
+  <title>Across the harbor</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#15274b"/><stop offset=".55" stop-color="#555980"/>
+      <stop offset=".88" stop-color="#e68c74"/><stop offset="1" stop-color="#ffbe88"/>
+    </linearGradient>
+    <linearGradient id="beam">
+      <stop stop-color="#ffe7a8" stop-opacity="0"/><stop offset="1" stop-color="#fff3bb" stop-opacity=".7"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#547493"/><stop offset="1" stop-color="#143654"/>
+    </linearGradient>
+    <path id="star" d="M0-4L.9-.8L4 0 .9.8 0 4-.9.8-4 0-.9-.8Z" fill="#fff2ce"/>
+  </defs>
+  <rect width="600" height="112" fill="url(#sky)"/>
+  <path fill="#ffd6a4" opacity=".18" d="M87 76H196L128 70ZM224 91H295L261 87ZM404 74H455L420 70Z"/>
+  <circle cx="185" cy="53" r="29" fill="#ffd392" opacity=".14"/>
+  <circle cx="185" cy="53" r="22" fill="#ffe9b0"/>
+  <use href="#star" x="73" y="32"/><use href="#star" x="254" y="44"/>
+  <use href="#star" x="372" y="19"/><use href="#star" x="546" y="34"/>
+  <path stroke="#fcead3" stroke-linecap="round" stroke-width="2"
+        d="M34 51h.2M108 15h.2M130 43h.2M219 16h.2M300 29h.2M336 55h.2M403 37h.2M490 15h.2M578 46h.2"/>
+  <path fill="#343e63" d="M0 70L35 69 61 87 89 81 123 98 140 104 198 107 255 110 0 111ZM294 110L350 105 376 97 426 101 453 81 498 88 536 62 584 72 600 60V111Z"/>
+  <path fill="#162e4e" d="M0 90L15 76 26 76 33 82 33 63 53 50 74 63V88L101 95V88L117 80 135 89V99L177 111H0Z"/>
+  <path fill="#ffd38b" d="M42 65h5v8h-5ZM51 65h5v8h-5ZM61 65h5v8h-5ZM110 90h5v6h-5ZM119 90h5v6h-5Z"/>
+  <rect y="110" width="600" height="58" fill="url(#sea)"/>
+  <path fill="#f2b18a" d="M159 113H211L166 115ZM174 120H201L169 122ZM162 126H196L170 128ZM180 133H207L183 135ZM159 140H191L164 142ZM169 152H206L179 154Z"/>
+  <path fill="#8babc0" d="M230 121H312L285 123ZM277 141H350L307 144ZM381 126H429L411 128ZM45 119H130L109 122ZM411 153H504L429 156ZM228 156H266L240 158ZM492 141H536L517 143Z"/>
+  <path fill="#12283f" d="M342 114L396 101 412 86 444 85 478 72 526 80 554 72 600 57V123L572 127 528 117 429 118Z"/>
+  <path fill="#f9cb97" d="M445 90L451 42H466L472 89Z"/>
+  <path fill="#b95b48" d="M448 70L449 59H468L469 70ZM445 41L458 29 472 41Z"/>
+  <path fill="#112643" d="M444 50H473V54H444ZM448 41H469V50H448ZM455 79H461V90H455Z"/>
+  <path d="M451 44L212 13V69L451 48Z" fill="url(#beam)"/>
+  <path d="M451 42H466V50H451Z" fill="#fff0b7"/>
+  <path fill="#091f34" d="M0 128H140V137H126V168H115V137H70V168H58V137H0ZM100 115H110V129H100ZM24 111H34V129H24Z"/>
+  <path stroke="#10243a" stroke-width="2" fill="none" d="M0 115Q14 121 29 116Q67 132 105 119L222 149"/>
+  <path fill="#091f34" d="M209 144Q256 152 307 144L296 157H222Z"/>
+  <path fill="#eea16c" d="M212 146Q258 152 305 146L303 149Q257 154 215 149Z"/>
+  <path stroke="#10243a" stroke-width="3" d="M241 134L278 163M276 134L244 163"/>
+</svg>

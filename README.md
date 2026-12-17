@@ -2,7 +2,18 @@
 
 **Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**
 
-English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** · **[Runnable Example](./examples/quickstart_demo.cpp)**
+English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** · **[Runnable Example](./examples/quickstart_demo.cpp)** · **[Render a page](./examples/render/README.md)**
+
+[Experimental page layout](./conformance/experiments/flow.md) and [two reproducible EPUBs](./conformance/experiments/README.md) cover Japanese vertical text, cross-column selections, resumable pages, long footnotes and illustration fitting. The reference host opts in explicitly. The [illustrated EPUB and offline gallery](./conformance/illustrated/README.md) demonstrate floating pictures, wrapped captions and reflow at each page boundary. The [table sample](./conformance/tables/README.md) covers repeated headings, merged cells and selecting text across a split row. The [footnote EPUB](./conformance/footnotes/README.md) shows page-bottom notes, return links and the same text in continuous reading.
+
+The [heading tests](./conformance/headings/README.md) and [spread examples](./conformance/sides/README.md) check section openings, left and right pages and EPUB reading direction.
+The [column gallery](./conformance/columns/README.md) compares sequential and balanced columns with illustrated prose, footnotes, a continuing table and Japanese vertical text.
+The [vertical samples](./conformance/vertical/README.md) show inline dates, paired ruby and contextual punctuation in Chinese and Japanese, with an offline browser comparison.
+The [MathML notebook](./conformance/math/README.md) lets you follow a formula across font sizes, pages and columns in horizontal Flow.
+The [fixed-layout EPUB](./conformance/fixed/README.md) pairs a panoramic illustration across two pages. Switch to a single page and locate the same passage by its source position.
+The [navigation sample](./conformance/navigation/README.md) follows a print page label through changes in font size and viewport.
+The [reading order sample](./conformance/reading/README.md) follows text and image descriptions across pages, with optional footnotes and ruby.
+Play [The Night Post](./conformance/overlays/README.md) to follow a narrated EPUB through page turns, seeks and changes in type size.
 
 [![CI](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml/badge.svg)](https://github.com/answerwisedev/ReaderCore/actions/workflows/ci.yml)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
@@ -21,10 +32,10 @@ English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** �
 | CSS collapsed tables (`thead`/`tfoot`), horizontal **Ruby**, **inline SVG** (`LunaSVG`), **bottom-promoted footnotes**, gradients, shadows, Bidi & CJK trim | Durable `TextQuoteSelector` anchors, 4 mark styles (**highlight, underline, wavy, strike**), hit-testing, search, **offline MDX/MDD** & host translation | Laid-out `MediaRegion` extraction for embedded **`<audio>` & `<video>`** with `<source>` fallbacks and background TTS / audiobook hooks | Deterministic `reader-domain` 3-way JSON merge + C ABI powering **LeafRead Co-Reading Groups** across Android, iOS, macOS, HarmonyOS & WebAssembly |
 
 <p align="center">
-  <img src="./docs/assets/foldable-spread.png" alt="Foldable and tablet hinge-aware dual-page book spread powered by ReaderCore: recto/verso parity, cross-page selection, Ruby, tables, inline SVG, and realistic page curl" width="100%" />
+  <img src="./docs/assets/foldable-spread.png" alt="Illustration of a two-page reading interface on a foldable display" width="100%" />
 </p>
 
-> **Foldable & Tablet Dual-Page Spread**: `BookCore` natively tracks EPUB `rendition:page-spread-*` and `FragmentationPageSide` (`Left`/`Right`/`Recto`/`Verso`) parity so unfolded phones (Galaxy Z Fold, Huawei Mate X, Pixel Fold) and tablets render true two-page spreads with hinge-aware gutters, cross-page annotations, and realistic page-curl physics.
+> **Two-page views**　BookCore handles left and right openings in reflowable text. For fixed-layout EPUBs it pairs pages in reading order, maps taps to the original page and returns a separate selection for each page. The host chooses the safe display area around a hinge and draws page turns.
 
 `ReaderCore` is the single-source native engine powering **[LeafRead](https://reader.answer.ac.cn)** across **Android, iOS, macOS, HarmonyOS, and Web (WebAssembly)**. It parses e-books and offline dictionaries, performs deterministic HTML/CSS layout and pagination, shapes multilingual text, and emits host-neutral display lists—with **zero WebView, zero JavaScript execution, and zero platform UI or networking dependencies**.
 
@@ -89,8 +100,10 @@ flowchart TB
 ### 2. WebView-Free HTML/CSS Layout & Pagination (`book-core`)
 - **Continuous-to-Paged Composition** (`book/core/html_document.h`, `book/core/html_pagination.h`): Produces immutable continuous display-list scenes and slices them into physical pages without reshaping glyphs or cloning paint commands.
 - **Book-Grade Fragmentation**: Repeated `thead`/`tfoot` bands with collapsed-border edge repair, EPUB footnote promotion to the referencing page bottom, balanced multi-column and horizontal flex fragmentation boundaries, and `O(log n)` live page stepping.
-- **Typography & Complex Scripts** (`book/core/text_engine.h`, `book/core/bidi_engine.h`, `book/core/text_itemizer.h`): `HarfBuzz` + `FreeType` shaping, `SheenBidi` (UAX #9) bidirectional analysis, `libunibreak` (UAX #14 / UAX #29, Unicode 17.0) line & grapheme breaking, English Liang hyphenation (`hyph-utf8`), horizontal Ruby annotations, CSS `text-decoration` originating boxes, and grapheme-level font fallback.
+- **Typography & Complex Scripts** (`book/core/text_engine.h`, `book/core/bidi_engine.h`, `book/core/text_itemizer.h`): `HarfBuzz` + `FreeType` shaping, `SheenBidi` (UAX #9) bidirectional analysis, `libunibreak` (UAX #14 / UAX #29, Unicode 17.0) line & grapheme breaking, horizontal Ruby annotations, CSS `text-decoration` originating boxes, and grapheme-level font fallback.
+- **Automatic hyphenation** uses [embedded Liang patterns](./book-core/data/hyphenation/README.md) for English (US), German (1996 spelling), French, Spanish, Italian and Portuguese (one table for Brazil and Portugal). With `hyphens: auto`, the nearest `lang` or `xml:lang` declaration selects the table by primary language, even inside a paragraph. If no declaration applies, the engine uses the publication language. It skips automatic hyphenation for unknown or unsupported languages. The default `hyphens: manual` honors soft hyphens (U+00AD).
 - **Inline & External SVG** (`book/core/svg.h`): `LunaSVG` + `PlutoVG` rasterization wired to the book's own `@font-face` and resource callbacks—no filesystem escape and no external browser engine.
+- **Presentation MathML** in opt-in horizontal Flow supports inline and display equations with scripts, fractions, roots and rectangular matrices. [Formula navigation](./book-core/include/book/core/html_math.h) connects operands to their source text. The default rich layout supports a smaller [inline fraction subset](./conformance/publication/README.md#inline-fractions).
 
 ### 3. Offline Dictionary Engine (`dictionary-core`)
 - Reads **MDX** (entries) and **MDD** (audio/images/CSS) containers via `dictionary::core::Mdict` (`dictionary/core/mdict.h`).
@@ -124,11 +137,20 @@ ctest --test-dir build --output-on-failure
 
 # Run the end-to-end EPUB + layout + pagination + anchor + sync demo:
 ./build/examples/reader_core_quickstart_demo
+
+# Render the illustrated chapter, highlight text and export its geometry
+./build/examples/reader-render conformance/layout/tidepool.xhtml \
+  --highlight "A borrowed house" --output build/page.png --json build/layout.json
+
+# Build the math EPUB and open build/math/index.html to inspect its pages
+python3 conformance/math/check.py ./build/examples/reader-render --out build/math
 ```
+
+Example tests use Python 3.9+ and its standard library. The [conformance guide](conformance/README.md) covers reflow across viewports, reading order and interaction. See [native packaging](packaging/README.md) to build without MOBI extraction using `-DBOOKCORE_ENABLE_MOBI=OFF`.
 
 > **Full Integration & Canvas Rendering Walkthrough**: See **[`docs/USAGE.md`](./docs/USAGE.md)** for CMake `add_subdirectory`/`FetchContent`, EPUB/MOBI loading, implementing `bookcore::html::Platform`, painting the display list, text selection & portable anchors, MDX dictionaries, C ABI sync merge, and Android/iOS/HarmonyOS/WASM cross-compilation.
 
-All 14 native test suites across `book-core`, `dictionary-core`, and `reader-domain` run directly without any mobile SDK, emulator, or network access.
+The native CTest suites run locally on Linux and macOS without a mobile SDK, emulator or network access. The optional browser comparison has separate setup instructions.
 
 ### CMake Options
 

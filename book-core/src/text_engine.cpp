@@ -16,6 +16,7 @@
 #include FT_TRUETYPE_TABLES_H
 #include <graphemebreak.h>
 #include <hb-ft.h>
+#include <hb-ot.h>
 #include <hb.h>
 
 namespace bookcore::text {
@@ -455,6 +456,159 @@ FontMetrics FontFace::metrics(float font_size) const {
     out.underline_thickness = pixels(FT_MulFix(impl_->face->underline_thickness,
                                                 metrics.y_scale)) * metric_scale;
     return out;
+}
+
+float FontFace::glyph_advance(std::uint32_t glyph_id, float font_size) const {
+    if (!impl_) throw std::logic_error("FontFace is empty");
+    std::lock_guard lock(impl_->mutex);
+    impl_->set_size(font_size);
+    auto* font = impl_->font;
+    if (glyph_id >= hb_face_get_glyph_count(hb_font_get_face(font))) return 0;
+    return pixels(hb_font_get_glyph_h_advance(font, glyph_id));
+}
+
+std::optional<MathMetrics> FontFace::math_metrics(float font_size) const {
+    if (!impl_) throw std::logic_error("FontFace is empty");
+    std::lock_guard lock(impl_->mutex);
+    impl_->set_size(font_size);
+    auto* font = impl_->font;
+    if (!hb_ot_math_has_data(hb_font_get_face(font))) return std::nullopt;
+
+    // HarfBuzz scales dimensions along their declared axis. Three percentage
+    // constants are raw integers and must not undergo the 26.6 conversion.
+    const auto length = [font](hb_ot_math_constant_t key) {
+        return pixels(hb_ot_math_get_constant(font, key));
+    };
+    const auto percent = [font](hb_ot_math_constant_t key) {
+        return static_cast<float>(hb_ot_math_get_constant(font, key));
+    };
+    MathMetrics m;
+    m.script_percent_scale_down = percent(HB_OT_MATH_CONSTANT_SCRIPT_PERCENT_SCALE_DOWN);
+    m.script_script_percent_scale_down = percent(HB_OT_MATH_CONSTANT_SCRIPT_SCRIPT_PERCENT_SCALE_DOWN);
+    m.delimited_sub_formula_min_height = length(HB_OT_MATH_CONSTANT_DELIMITED_SUB_FORMULA_MIN_HEIGHT);
+    m.display_operator_min_height = length(HB_OT_MATH_CONSTANT_DISPLAY_OPERATOR_MIN_HEIGHT);
+    m.math_leading = length(HB_OT_MATH_CONSTANT_MATH_LEADING);
+    m.axis_height = length(HB_OT_MATH_CONSTANT_AXIS_HEIGHT);
+    m.accent_base_height = length(HB_OT_MATH_CONSTANT_ACCENT_BASE_HEIGHT);
+    m.flattened_accent_base_height = length(HB_OT_MATH_CONSTANT_FLATTENED_ACCENT_BASE_HEIGHT);
+
+    m.subscript_shift_down = length(HB_OT_MATH_CONSTANT_SUBSCRIPT_SHIFT_DOWN);
+    m.subscript_top_max = length(HB_OT_MATH_CONSTANT_SUBSCRIPT_TOP_MAX);
+    m.subscript_baseline_drop_min = length(HB_OT_MATH_CONSTANT_SUBSCRIPT_BASELINE_DROP_MIN);
+    m.superscript_shift_up = length(HB_OT_MATH_CONSTANT_SUPERSCRIPT_SHIFT_UP);
+    m.superscript_shift_up_cramped = length(HB_OT_MATH_CONSTANT_SUPERSCRIPT_SHIFT_UP_CRAMPED);
+    m.superscript_bottom_min = length(HB_OT_MATH_CONSTANT_SUPERSCRIPT_BOTTOM_MIN);
+    m.superscript_baseline_drop_max = length(HB_OT_MATH_CONSTANT_SUPERSCRIPT_BASELINE_DROP_MAX);
+    m.sub_superscript_gap_min = length(HB_OT_MATH_CONSTANT_SUB_SUPERSCRIPT_GAP_MIN);
+    m.superscript_bottom_max_with_subscript =
+        length(HB_OT_MATH_CONSTANT_SUPERSCRIPT_BOTTOM_MAX_WITH_SUBSCRIPT);
+    m.space_after_script = length(HB_OT_MATH_CONSTANT_SPACE_AFTER_SCRIPT);
+
+    m.upper_limit_gap_min = length(HB_OT_MATH_CONSTANT_UPPER_LIMIT_GAP_MIN);
+    m.upper_limit_baseline_rise_min = length(HB_OT_MATH_CONSTANT_UPPER_LIMIT_BASELINE_RISE_MIN);
+    m.lower_limit_gap_min = length(HB_OT_MATH_CONSTANT_LOWER_LIMIT_GAP_MIN);
+    m.lower_limit_baseline_drop_min = length(HB_OT_MATH_CONSTANT_LOWER_LIMIT_BASELINE_DROP_MIN);
+
+    m.stack_top_shift_up = length(HB_OT_MATH_CONSTANT_STACK_TOP_SHIFT_UP);
+    m.stack_top_display_style_shift_up = length(HB_OT_MATH_CONSTANT_STACK_TOP_DISPLAY_STYLE_SHIFT_UP);
+    m.stack_bottom_shift_down = length(HB_OT_MATH_CONSTANT_STACK_BOTTOM_SHIFT_DOWN);
+    m.stack_bottom_display_style_shift_down =
+        length(HB_OT_MATH_CONSTANT_STACK_BOTTOM_DISPLAY_STYLE_SHIFT_DOWN);
+    m.stack_gap_min = length(HB_OT_MATH_CONSTANT_STACK_GAP_MIN);
+    m.stack_display_style_gap_min = length(HB_OT_MATH_CONSTANT_STACK_DISPLAY_STYLE_GAP_MIN);
+    m.stretch_stack_top_shift_up = length(HB_OT_MATH_CONSTANT_STRETCH_STACK_TOP_SHIFT_UP);
+    m.stretch_stack_bottom_shift_down = length(HB_OT_MATH_CONSTANT_STRETCH_STACK_BOTTOM_SHIFT_DOWN);
+    m.stretch_stack_gap_above_min = length(HB_OT_MATH_CONSTANT_STRETCH_STACK_GAP_ABOVE_MIN);
+    m.stretch_stack_gap_below_min = length(HB_OT_MATH_CONSTANT_STRETCH_STACK_GAP_BELOW_MIN);
+
+    m.fraction_numerator_shift_up = length(HB_OT_MATH_CONSTANT_FRACTION_NUMERATOR_SHIFT_UP);
+    m.fraction_numerator_display_style_shift_up =
+        length(HB_OT_MATH_CONSTANT_FRACTION_NUMERATOR_DISPLAY_STYLE_SHIFT_UP);
+    m.fraction_denominator_shift_down = length(HB_OT_MATH_CONSTANT_FRACTION_DENOMINATOR_SHIFT_DOWN);
+    m.fraction_denominator_display_style_shift_down =
+        length(HB_OT_MATH_CONSTANT_FRACTION_DENOMINATOR_DISPLAY_STYLE_SHIFT_DOWN);
+    m.fraction_numerator_gap_min = length(HB_OT_MATH_CONSTANT_FRACTION_NUMERATOR_GAP_MIN);
+    m.fraction_num_display_style_gap_min = length(HB_OT_MATH_CONSTANT_FRACTION_NUM_DISPLAY_STYLE_GAP_MIN);
+    m.fraction_rule_thickness = length(HB_OT_MATH_CONSTANT_FRACTION_RULE_THICKNESS);
+    m.fraction_denominator_gap_min = length(HB_OT_MATH_CONSTANT_FRACTION_DENOMINATOR_GAP_MIN);
+    m.fraction_denom_display_style_gap_min = length(HB_OT_MATH_CONSTANT_FRACTION_DENOM_DISPLAY_STYLE_GAP_MIN);
+    m.skewed_fraction_horizontal_gap = length(HB_OT_MATH_CONSTANT_SKEWED_FRACTION_HORIZONTAL_GAP);
+    m.skewed_fraction_vertical_gap = length(HB_OT_MATH_CONSTANT_SKEWED_FRACTION_VERTICAL_GAP);
+
+    m.overbar_vertical_gap = length(HB_OT_MATH_CONSTANT_OVERBAR_VERTICAL_GAP);
+    m.overbar_rule_thickness = length(HB_OT_MATH_CONSTANT_OVERBAR_RULE_THICKNESS);
+    m.overbar_extra_ascender = length(HB_OT_MATH_CONSTANT_OVERBAR_EXTRA_ASCENDER);
+    m.underbar_vertical_gap = length(HB_OT_MATH_CONSTANT_UNDERBAR_VERTICAL_GAP);
+    m.underbar_rule_thickness = length(HB_OT_MATH_CONSTANT_UNDERBAR_RULE_THICKNESS);
+    m.underbar_extra_descender = length(HB_OT_MATH_CONSTANT_UNDERBAR_EXTRA_DESCENDER);
+
+    m.radical_vertical_gap = length(HB_OT_MATH_CONSTANT_RADICAL_VERTICAL_GAP);
+    m.radical_display_style_vertical_gap = length(HB_OT_MATH_CONSTANT_RADICAL_DISPLAY_STYLE_VERTICAL_GAP);
+    m.radical_rule_thickness = length(HB_OT_MATH_CONSTANT_RADICAL_RULE_THICKNESS);
+    m.radical_extra_ascender = length(HB_OT_MATH_CONSTANT_RADICAL_EXTRA_ASCENDER);
+    m.radical_kern_before_degree = length(HB_OT_MATH_CONSTANT_RADICAL_KERN_BEFORE_DEGREE);
+    m.radical_kern_after_degree = length(HB_OT_MATH_CONSTANT_RADICAL_KERN_AFTER_DEGREE);
+    m.radical_degree_bottom_raise_percent = percent(HB_OT_MATH_CONSTANT_RADICAL_DEGREE_BOTTOM_RAISE_PERCENT);
+    return m;
+}
+
+MathStretch FontFace::math_stretch(std::uint32_t glyph_id, float font_size, MathAxis axis) const {
+    if (!impl_) throw std::logic_error("FontFace is empty");
+    if (axis != MathAxis::Vertical && axis != MathAxis::Horizontal)
+        throw std::invalid_argument("Invalid math stretch axis");
+    std::lock_guard lock(impl_->mutex);
+    impl_->set_size(font_size);
+    auto* font = impl_->font;
+    auto* face = hb_font_get_face(font);
+    const auto glyphs = hb_face_get_glyph_count(face);
+    if (glyph_id >= glyphs || !hb_ot_math_has_data(face)) return {};
+
+    // OpenType gives vertical assemblies in bottom-to-top construction
+    // order. Preserve that order and let layout choose repeats and overlap.
+    const auto direction = axis == MathAxis::Vertical ? HB_DIRECTION_BTT : HB_DIRECTION_LTR;
+    MathStretch result;
+    unsigned count = hb_ot_math_get_glyph_variants(font, glyph_id, direction, 0, nullptr, nullptr);
+    if (count) {
+        std::vector<hb_ot_math_glyph_variant_t> variants(count);
+        hb_ot_math_get_glyph_variants(font, glyph_id, direction, 0, &count, variants.data());
+        result.variants.reserve(count);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& v = variants[i];
+            if (v.glyph < glyphs && v.advance > 0)
+                result.variants.push_back({v.glyph, pixels(v.advance)});
+        }
+    }
+    count = hb_ot_math_get_glyph_assembly(font, glyph_id, direction, 0, nullptr, nullptr, nullptr);
+    if (count) {
+        hb_position_t correction = 0;
+        std::vector<hb_ot_math_glyph_part_t> parts(count);
+        hb_ot_math_get_glyph_assembly(font, glyph_id, direction, 0, &count, parts.data(), &correction);
+        result.parts.reserve(count);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& p = parts[i];
+            // A damaged assembly cannot be repaired by omitting a part.
+            // Independently usable size variants are still available.
+            if (p.glyph >= glyphs || p.full_advance <= 0) {
+                result.parts.clear();
+                return result;
+            }
+            result.parts.push_back({p.glyph, pixels(p.start_connector_length),
+                                    pixels(p.end_connector_length), pixels(p.full_advance),
+                                    (p.flags & HB_OT_MATH_GLYPH_PART_FLAG_EXTENDER) != 0});
+        }
+        result.italic_correction = pixels(correction);
+        result.min_overlap = pixels(hb_ot_math_get_min_connector_overlap(font, direction));
+    }
+    return result;
+}
+
+float FontFace::math_italic_correction(std::uint32_t glyph_id, float font_size) const {
+    if (!impl_) throw std::logic_error("FontFace is empty");
+    std::lock_guard lock(impl_->mutex);
+    impl_->set_size(font_size);
+    auto* font = impl_->font;
+    if (glyph_id >= hb_face_get_glyph_count(hb_font_get_face(font))) return 0;
+    return pixels(hb_ot_math_get_glyph_italics_correction(font, glyph_id));
 }
 
 std::vector<InkInterval> FontFace::ink_intervals(

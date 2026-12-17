@@ -1,4 +1,6 @@
 #include "book/core/html_scene_cache.h"
+#include "book/core/html_reading.h"
+#include "html_scene_limits.h"
 
 #include <algorithm>
 #include <array>
@@ -16,7 +18,7 @@ namespace {
 
 constexpr std::size_t max_cache_bytes = 256U * 1024U * 1024U;
 constexpr std::size_t max_string_bytes = 16U * 1024U * 1024U;
-constexpr std::uint32_t max_commands = 500000;
+constexpr std::uint32_t max_commands = detail::scene_command_limit;
 constexpr std::uint32_t max_fonts = 65536;
 constexpr std::uint32_t max_font_faces = 4096;
 constexpr std::uint32_t max_sources = 4096;
@@ -136,8 +138,8 @@ public:
         if (value > 1) throw std::invalid_argument("Invalid HTML scene boolean");
         return value != 0;
     }
-    std::string string() {
-        const auto size = count(static_cast<std::uint32_t>(max_string_bytes));
+    std::string string(std::uint32_t limit = max_string_bytes) {
+        const auto size = count(limit);
         const auto bytes = raw(size);
         return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
     }
@@ -147,6 +149,7 @@ public:
         return value;
     }
     bool done() const { return offset == input.size(); }
+    std::size_t remaining() const { return input.size() - offset; }
 };
 
 std::uint64_t checksum(std::span<const std::uint8_t> bytes) {
@@ -337,12 +340,44 @@ void validate_decoration_shadow(const Command& command) {
         throw std::invalid_argument("Invalid HTML text-decoration shadow");
 }
 
+bool has_text_scale(TextAxis axis) {
+    return axis == TextAxis::VerticalCombined || axis == TextAxis::MathStretch;
+}
+
+void validate_text_scale(const Command& command) {
+    if (!has_text_scale(command.text_axis)) {
+        if (command.text_scale_x != 1)
+            throw std::invalid_argument("Unexpected horizontal text scale");
+        return;
+    }
+    const auto& text = command.shaped_text;
+    const auto math = command.text_axis == TextAxis::MathStretch;
+    if (!text || text->runs.empty() || command.text.empty() ||
+        !std::isfinite(text->font_size) || !(text->font_size > 0) ||
+        (!math && (command.box.width != text->font_size || command.box.height != text->font_size)) ||
+        !std::isfinite(text->x_advance) || text->x_advance <= 0 ||
+        !(command.text_scale_x > 0 && command.text_scale_x <= 1) ||
+        text->x_advance * command.text_scale_x > std::nextafter(command.box.width, INFINITY))
+        throw std::invalid_argument("Invalid scaled text command");
+    if (math && (!(command.box.width > 0) || !(command.box.height > 0) || text->y_advance != 0 ||
+        std::any_of(text->runs.begin(), text->runs.end(), [](const auto& run) {
+            return run.glyphs.empty() || std::any_of(run.glyphs.begin(), run.glyphs.end(),
+                [](const auto& glyph) { return glyph.y_advance != 0; });
+        }))) throw std::invalid_argument("Invalid stretched math glyph");
+}
+
 void write_command(Writer& writer, const Command& command) {
     const auto kind = static_cast<std::uint32_t>(command.kind);
     if (kind > static_cast<std::uint32_t>(CommandKind::TextDecorationShadow))
         throw std::invalid_argument("Unknown HTML scene command");
     validate_decoration_shadow(command);
-    writer.u32(kind); write_box(writer, command.box); write_box(writer, command.image_source);
+    const auto axis = static_cast<std::uint32_t>(command.text_axis);
+    if (axis > static_cast<std::uint32_t>(TextAxis::MathStretch) ||
+        (axis && command.kind != CommandKind::Text))
+        throw std::invalid_argument("Invalid command text axis");
+    validate_text_scale(command);
+    // Version 31 reserves the high byte of the command tag for the text axis.
+    writer.u32(kind | (axis << 24)); write_box(writer, command.box); write_box(writer, command.image_source);
     writer.u32(command.color); writer.u32(command.font); writer.string(command.text);
     writer.u32(command.text_node); writer.u32(command.source_begin); writer.u32(command.source_end);
     write_floats(writer, command.path); writer.f32(command.stroke_width);
@@ -364,13 +399,20 @@ void write_command(Writer& writer, const Command& command) {
 	writer.u32(command.table_fragment_edge);
 	writer.f32(command.table_fragment_edge_y);
     write_shaped(writer, command.shaped_text);
+    if (has_text_scale(command.text_axis)) writer.f32(command.text_scale_x);
 }
 Command read_command(Reader& reader, std::size_t& glyph_count) {
-    const auto kind = reader.u32();
+    const auto tag = reader.u32();
+    const auto kind = tag & 0xffffffu;
+    const auto axis = tag >> 24;
+    if (axis > static_cast<std::uint32_t>(TextAxis::MathStretch) ||
+        (axis && kind != static_cast<std::uint32_t>(CommandKind::Text)))
+        throw std::invalid_argument("Invalid cached text axis");
     if (kind > static_cast<std::uint32_t>(CommandKind::TextDecorationShadow))
         throw std::invalid_argument("Unknown HTML scene command");
     Command command{};
     command.kind = static_cast<CommandKind>(kind);
+    command.text_axis = static_cast<TextAxis>(axis);
     command.box = read_box(reader); command.image_source = read_box(reader);
     command.color = reader.u32(); command.font = reader.u32(); command.text = reader.string();
     command.text_node = reader.u32(); command.source_begin = reader.u32(); command.source_end = reader.u32();
@@ -397,6 +439,8 @@ Command read_command(Reader& reader, std::size_t& glyph_count) {
 	command.table_fragment_edge = reader.u32();
 	command.table_fragment_edge_y = reader.f32();
     command.shaped_text = read_shaped(reader, glyph_count);
+    if (has_text_scale(command.text_axis)) command.text_scale_x = reader.f32();
+    validate_text_scale(command);
     validate_decoration_shadow(command);
     return command;
 }
@@ -436,6 +480,335 @@ std::vector<FragmentationBoundary> read_fragmentation_breaks(Reader& reader) {
 		result.push_back({reader.f32(), static_cast<FragmentationRule>(reader.u8()),
 			static_cast<FragmentationPageSide>(reader.u8())});
 	return result;
+}
+
+// Track origins, accumulated page offsets and extents have independent
+// float rounding. Compare sums in double with a small bound relative to
+// the edge's precision, including far down a tall chapter.
+bool within_edge(float start, float length, float edge) {
+    const auto ulp = double(edge) - std::nextafter(edge, 0.f);
+    return double(start) + length <= double(edge) + 4 * ulp;
+}
+
+void validate_flow_fragments(const Scene& scene) {
+    const FlowFragment* previous = nullptr;
+    int direction = 0;
+    for (const auto& f : scene.flow_fragments) {
+        if (f.column >= 64 || scene.fragmentation_breaks.size() < 2 ||
+            f.page >= scene.fragmentation_breaks.size() - 1 ||
+            f.command_begin >= f.command_end || f.command_end > scene.commands.size() ||
+            (previous && (previous->command_end > f.command_begin || previous->page > f.page ||
+                          (previous->page == f.page && previous->column >= f.column))))
+            throw std::invalid_argument("Invalid Flow fragment order or command range");
+        const auto& b = f.bounds;
+        if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.width) ||
+            !std::isfinite(b.height) || !std::isfinite(f.used) ||
+            b.x < 0 || b.y < scene.fragmentation_breaks[f.page].y ||
+            b.width <= 0 || b.height <= 0 || f.used <= 0 ||
+            !within_edge(b.x, b.width, scene.width) ||
+            !within_edge(b.y, b.height, scene.fragmentation_breaks[f.page + 1].y) ||
+            !within_edge(0, f.used, f.vertical ? b.width : b.height))
+            throw std::invalid_argument("Invalid Flow fragment extent");
+
+        // In reading order the tracks advance monotonically on the inline
+        // axis. Permit decreasing positions for RTL and gaps after projection.
+        if (!previous || previous->page != f.page) direction = 0;
+        else {
+            const auto& a = previous->bounds;
+            const auto start = f.vertical ? a.y : a.x;
+            const auto next = f.vertical ? b.y : b.x;
+            const int step = next > start ? 1 : -1;
+            const auto span = step > 0 ? (f.vertical ? a.height : a.width) :
+                                       (f.vertical ? b.height : b.width);
+            if (f.vertical != previous->vertical || (direction && direction != step) || start == next ||
+                !within_edge(std::min(start, next), span, std::max(start, next)))
+                throw std::invalid_argument("Overlapping or unordered Flow tracks");
+            direction = step;
+        }
+        previous = &f;
+    }
+}
+
+void write_flow_fragments(Writer& writer, const Scene& scene) {
+    validate_flow_fragments(scene);
+    writer.count(scene.flow_fragments.size(), max_commands);
+    for (const auto& f : scene.flow_fragments) {
+        writer.u32(f.page); writer.u32(f.column);
+        writer.u32(f.command_begin); writer.u32(f.command_end);
+        write_box(writer, f.bounds);
+        writer.f32(f.used); writer.boolean(f.vertical);
+    }
+}
+
+void read_flow_fragments(Reader& reader, Scene& scene) {
+    // Non-empty, disjoint ranges give us a bound before allocation.
+    const auto count = reader.count(static_cast<std::uint32_t>(scene.commands.size()));
+    scene.flow_fragments.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+        scene.flow_fragments.push_back({reader.u32(), reader.u32(), reader.u32(), reader.u32(),
+                                        read_box(reader), reader.f32(), reader.boolean()});
+    validate_flow_fragments(scene);
+}
+
+constexpr std::uint32_t max_math_nodes = 131072, max_expression_nodes = 4096;
+constexpr std::uint32_t max_math_string = 65536;
+
+// Formula coordinates accumulate local baseline shifts and a page origin.
+// Bound rounding relative to that coordinate scale, never a device pixel.
+bool math_contains(float start, float extent, float child, float span) {
+    const auto magnitude = std::max({std::abs(start), extent, std::abs(child), span});
+    const auto tolerance = double(magnitude) * std::numeric_limits<float>::epsilon() * 8;
+    return double(start) <= double(child) + tolerance &&
+           double(child) + span <= double(start) + extent + tolerance;
+}
+
+struct MathValidation {
+    const std::vector<Command>& commands;
+    const std::unordered_map<std::uint32_t, std::string_view>& sources;
+    const std::vector<MathBox>& nodes;
+    std::size_t next = 0, bytes = 0;
+    std::uint32_t last_source = 0, last_end = 0;
+
+    void token(const MathBox& node) {
+        std::size_t length = 0;
+        for (auto i = node.command_begin; i < node.command_end; ++i) {
+            const auto& c = commands[i];
+            const auto it = sources.find(c.text_node);
+            if (c.kind != CommandKind::Text || !c.text_node || it == sources.end() ||
+                c.source_begin >= c.source_end || c.source_end > it->second.size() ||
+                c.text_node < last_source || (c.text_node == last_source && c.source_begin < last_end) ||
+                c.text != it->second.substr(c.source_begin, c.source_end - c.source_begin))
+                throw std::invalid_argument("Invalid MathML token source");
+            last_source = c.text_node;
+            last_end = c.source_end;
+            length += c.text.size();
+            bytes += c.text.size();
+            if (length > 16 * 1024 || bytes > 256 * 1024)
+                throw std::invalid_argument("Excessive MathML text");
+        }
+    }
+
+    // Consume one complete preorder subtree. Decorating ink belongs to its
+    // parent only. Children partition every remaining command exactly once.
+    std::size_t subtree(std::size_t parent, unsigned depth) {
+        if (depth >= 64) throw std::invalid_argument("Excessive MathML tree depth");
+        const auto& node = nodes[next++];
+        const auto me = next; // one-based
+        const auto role = node.role;
+        if (node.parent != parent || role > MathRole::MatrixCell ||
+            (role == MathRole::Formula) != (parent == 0) || node.id.size() > max_math_string ||
+            node.command_begin >= node.command_end || node.command_end > commands.size())
+            throw std::invalid_argument("Invalid MathML role, parent or command range");
+        const auto& b = node.bounds;
+        if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.width) ||
+            !std::isfinite(b.height) || !std::isfinite(b.x + b.width) || !std::isfinite(b.y + b.height) ||
+            !std::isfinite(node.baseline) || b.height <= 0 || b.width < 0 || (!parent && b.width == 0) ||
+            !math_contains(b.y, b.height, node.baseline, 0))
+            throw std::invalid_argument("Invalid MathML box or baseline");
+        if (parent) {
+            const auto& box = nodes[parent - 1].bounds;
+            if (!math_contains(box.x, box.width, b.x, b.width) ||
+                !math_contains(box.y, box.height, b.y, b.height))
+                throw std::invalid_argument("MathML child outside parent");
+        }
+        if (role == MathRole::Identifier || role == MathRole::Number ||
+            role == MathRole::Operator || role == MathRole::Text) {
+            token(node);
+            return 0;
+        }
+        auto cursor = node.command_begin;
+        const auto decoration = [&](CommandKind kind, std::string_view text) {
+            if (cursor >= node.command_end) throw std::invalid_argument("Missing MathML decoration");
+            const auto& command = commands[cursor++];
+            if (command.kind != kind || command.text != text || command.text_node ||
+                command.source_begin || command.source_end)
+                throw std::invalid_argument("Invalid MathML decoration");
+        };
+        const auto radical = role == MathRole::Root || role == MathRole::SquareRoot;
+        if (radical && commands[cursor].kind == CommandKind::FillPath) {
+            const auto& c = commands[cursor];
+            decoration(CommandKind::FillPath, "");
+            if (c.shaped_text || c.stroke_width || c.path.size() < 10 || c.path.size() > 64 ||
+                c.path.size() % 3 != 1 || c.path.back() != 3 || !(c.box.width > 0 && c.box.height > 0) ||
+                !math_contains(b.x, b.width, c.box.x, c.box.width) ||
+                !math_contains(b.y, b.height, c.box.y, c.box.height))
+                throw std::invalid_argument("Invalid MathML radical outline");
+            for (std::size_t i = 0; i + 2 < c.path.size(); i += 3)
+                if (c.path[i] != (i ? 1 : 0) ||
+                    !math_contains(c.box.x, c.box.width, c.path[i+1], 0) ||
+                    !math_contains(c.box.y, c.box.height, c.path[i+2], 0))
+                    throw std::invalid_argument("Invalid MathML radical vertex");
+        } else if (radical) decoration(CommandKind::Text, "√");
+        if (radical || role == MathRole::Fraction) decoration(CommandKind::Fill, "");
+        std::size_t n = 0, columns = 0;
+        while (next < nodes.size() && nodes[next].parent == me) {
+            const auto& child = nodes[next];
+            if (child.command_begin != cursor || child.command_end > node.command_end ||
+                (role == MathRole::Matrix) != (child.role == MathRole::MatrixRow) ||
+                (role == MathRole::MatrixRow) != (child.role == MathRole::MatrixCell))
+                throw std::invalid_argument("Invalid MathML child or non-contiguous commands");
+            cursor = child.command_end;
+            const auto children = subtree(me, depth + 1);
+            ++n;
+            if ((role == MathRole::Matrix || role == MathRole::MatrixRow) && n > 64)
+                throw std::invalid_argument("Oversized MathML matrix");
+            if (role == MathRole::Matrix) {
+                if ((columns && columns != children) || n * children > 1024)
+                    throw std::invalid_argument("Invalid MathML matrix shape");
+                columns = children;
+            }
+        }
+        const bool binary = role == MathRole::Fraction || role == MathRole::Root ||
+                            role == MathRole::Superscript || role == MathRole::Subscript;
+        if (!n || cursor != node.command_end || (binary && n != 2) || (role == MathRole::SubSup && n != 3))
+            throw std::invalid_argument("Invalid MathML operands or command coverage");
+        return n;
+    }
+};
+
+void validate_math(const Scene& scene) {
+    if (scene.math.empty()) return;
+    if (scene.math.size() > max_math_nodes / 2 || scene.math.size() > scene.commands.size())
+        throw std::invalid_argument("Too many MathML expressions");
+    std::unordered_map<std::uint32_t, std::string_view> sources;
+    for (const auto& node : scene.text_nodes)
+        if (!sources.emplace(node.id, node.text).second)
+            throw std::invalid_argument("Ambiguous MathML source");
+    auto fragment = scene.flow_fragments.begin();
+    std::size_t count = 0;
+    std::uint32_t end = 0;
+    for (const auto& expression : scene.math) {
+        const auto& nodes = expression.nodes;
+        if (nodes.size() < 2 || nodes.size() > max_expression_nodes ||
+            (count += nodes.size()) > max_math_nodes || expression.alt_text.size() > max_math_string ||
+            !(expression.scale > 0 && expression.scale <= 1) ||
+            nodes.front().command_begin < end)
+            throw std::invalid_argument("Invalid or overlapping MathML expressions");
+        MathValidation validation{scene.commands, sources, nodes};
+        validation.subtree(0, 0);
+        if (validation.next != nodes.size()) throw std::invalid_argument("Detached MathML subtree");
+        end = nodes.front().command_end;
+        if (!scene.flow_fragments.empty()) {
+            const auto begin = nodes.front().command_begin;
+            while (fragment != scene.flow_fragments.end() && fragment->command_end <= begin) ++fragment;
+            if (fragment == scene.flow_fragments.end() ||
+                fragment->command_begin > begin || fragment->command_end < end)
+                throw std::invalid_argument("MathML expression outside its Flow fragment");
+        }
+    }
+}
+
+bool has_reading_order(const Scene& scene) {
+    return scene.reading_order && !scene.reading_order->nodes.empty();
+}
+
+void write_math(Writer& writer, const Scene& scene) {
+    // The optional v35 suffix precedes the v36 tree. An explicit zero math
+    // count disambiguates a tree-only scene from a scene with formulas.
+    if (scene.math.empty() && !has_reading_order(scene)) return;
+    validate_math(scene);
+    writer.count(scene.math.size(), max_math_nodes / 2);
+    for (const auto& expression : scene.math) {
+        writer.string(expression.alt_text);
+        writer.boolean(expression.display);
+        writer.boolean(expression.math_font);
+        writer.f32(expression.scale);
+        writer.count(expression.nodes.size(), max_expression_nodes);
+        for (const auto& node : expression.nodes) {
+            writer.u8(static_cast<std::uint8_t>(node.role));
+            writer.u32(node.parent);
+            writer.u32(node.command_begin);
+            writer.u32(node.command_end);
+            write_box(writer, node.bounds);
+            writer.f32(node.baseline);
+            writer.string(node.id);
+        }
+    }
+}
+
+void read_math(Reader& reader, Scene& scene) {
+    if (reader.done()) return;
+    const auto count = reader.count(std::min(max_math_nodes / 2, std::uint32_t(scene.commands.size())));
+    if (!count && reader.done()) throw std::invalid_argument("Empty MathML cache extension");
+    std::uint32_t remaining = max_math_nodes;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        auto& expression = scene.math.emplace_back();
+        expression.alt_text = reader.string(max_math_string);
+        expression.display = reader.boolean();
+        expression.math_font = reader.boolean();
+        expression.scale = reader.f32();
+        const auto size = reader.count(std::min(max_expression_nodes, remaining));
+        if (size < 2) throw std::invalid_argument("Incomplete MathML expression");
+        remaining -= size;
+        expression.nodes.reserve(size);
+        for (std::uint32_t j = 0; j < size; ++j)
+            expression.nodes.push_back({static_cast<MathRole>(reader.u8()), reader.u32(), reader.u32(),
+                reader.u32(), read_box(reader), reader.f32(), reader.string(max_math_string)});
+    }
+    validate_math(scene);
+}
+
+void write_reading_order(Writer& writer, const Scene& scene) {
+    if (!has_reading_order(scene)) return;
+    const auto& order = *scene.reading_order;
+    validate_reading_order(order, scene);
+    writer.count(order.nodes.size(), max_reading_nodes);
+    for (const auto& node : order.nodes) {
+        static_assert(static_cast<unsigned>(ReadingRole::Text) < 64);
+        writer.u8(static_cast<std::uint8_t>(node.role) | (node.block ? 0x80 : 0) |
+                  (node.space_before ? 0x40 : 0));
+        writer.u32(node.parent);
+        writer.u32(node.level);
+        writer.string(node.id);
+        writer.string(node.language);
+        writer.string(node.label);
+        writer.string(node.href);
+        if (node.role == ReadingRole::Text) {
+            writer.u32(node.source.start.node);
+            writer.u32(node.source.start.offset);
+            writer.u32(node.source.end.node);
+            writer.u32(node.source.end.offset);
+        }
+    }
+}
+
+void read_reading_order(Reader& reader, Scene& scene) {
+    if (reader.done()) return;
+    const auto count = reader.count(max_reading_nodes);
+    // Check the fixed prefix and all four string lengths before reserving
+    // storage. The Text-only offsets and string contents need additional bytes.
+    constexpr std::size_t minimum_node_bytes = 1 + 2 * 4 + 4 * 4;
+    if (!count || count > reader.remaining() / minimum_node_bytes)
+        throw std::invalid_argument("Invalid HTML reading order size");
+    auto order = std::make_shared<ReadingOrder>();
+    order->nodes.reserve(count);
+    std::uint32_t budget = max_reading_bytes;
+    const auto field = [&](std::uint32_t limit) {
+        auto text = reader.string(std::min(limit, budget));
+        budget -= static_cast<std::uint32_t>(text.size());
+        return text;
+    };
+    for (std::uint32_t i = 0; i < count; ++i) {
+        auto& node = order->nodes.emplace_back();
+        const auto flags = reader.u8();
+        node.block = (flags & 0x80) != 0;
+        node.space_before = (flags & 0x40) != 0;
+        node.role = static_cast<ReadingRole>(flags & 0x3f);
+        if (node.role > ReadingRole::Text)
+            throw std::invalid_argument("Unknown HTML reading role");
+        node.parent = reader.u32();
+        node.level = reader.u32();
+        node.id = field(max_reading_field);
+        node.language = field(max_reading_language);
+        node.label = field(max_reading_field);
+        node.href = field(max_reading_field);
+        if (node.role == ReadingRole::Text) {
+            node.source.start = {reader.u32(), reader.u32()};
+            node.source.end = {reader.u32(), reader.u32()};
+        }
+    }
+    validate_reading_order(*order, scene);
+    scene.reading_order = std::move(order);
 }
 
 void validate_table_fragmentation_contexts(const Scene& scene) {
@@ -689,6 +1062,10 @@ std::vector<std::uint8_t> serialize_payload(const Scene& scene) {
     for (const auto& svg : scene.svgs) {
         writer.string(svg.key); writer.string(svg.source); writer.string(svg.base);
     }
+    writer.boolean(scene.footnotes_in_flow);
+    write_flow_fragments(writer, scene);
+    write_math(writer, scene);
+    write_reading_order(writer, scene);
     return std::move(writer.out);
 }
 
@@ -818,6 +1195,10 @@ Scene deserialize_payload(std::span<const std::uint8_t> bytes) {
     scene.svgs.reserve(svg_count);
     for (std::uint32_t index = 0; index < svg_count; ++index)
         scene.svgs.push_back({reader.string(), reader.string(), reader.string()});
+    scene.footnotes_in_flow = reader.boolean();
+    read_flow_fragments(reader, scene);
+    read_math(reader, scene);
+    read_reading_order(reader, scene);
     if (!reader.done()) throw std::invalid_argument("Trailing bytes in HTML scene cache");
     return scene;
 }
@@ -872,7 +1253,10 @@ struct SceneWindowIndex::Impl {
 
     explicit Impl(const Scene& scene)
         : parent_state(scene.commands.size(), no_state),
-          state_end(scene.commands.size(), no_state) {
+          state_end(scene.commands.size(), no_state), math(scene.math) {
+        validate_flow_fragments(scene);
+        validate_math(scene);
+        if (has_reading_order(scene)) validate_reading_order(*scene.reading_order, scene);
         std::vector<OpenState> states;
         states.reserve(32);
         for (std::size_t index = 0; index < scene.commands.size(); ++index) {
@@ -969,6 +1353,19 @@ struct SceneWindowIndex::Impl {
                 }
             }
         }
+        // A single hit on the rule of a fraction also selects its numerator
+        // and denominator. Expand each matching expression only once.
+        if (!math.empty() && !unique.empty()) {
+            std::unordered_set<const MathBox*> roots;
+            for (const auto index : unique) {
+                const auto formula = std::upper_bound(math.begin(), math.end(), index,
+                    [](std::size_t i, const auto& m) { return i < m.nodes.front().command_end; });
+                if (formula != math.end() && index >= formula->nodes.front().command_begin)
+                    roots.insert(&formula->nodes.front());
+            }
+            for (const auto* root : roots)
+                for (auto i = root->command_begin; i < root->command_end; ++i) unique.insert(i);
+        }
         return {{unique.begin(), unique.end()}, inspected};
     }
 
@@ -979,6 +1376,7 @@ struct SceneWindowIndex::Impl {
 
     std::vector<std::size_t> parent_state;
     std::vector<std::size_t> state_end;
+    const std::vector<MathExpression>& math;
     std::unordered_map<std::int64_t, std::vector<Entry>> tiles;
     std::vector<Entry> long_entries;
     std::vector<Entry> fixed;
@@ -1035,23 +1433,60 @@ Scene SceneWindowIndex::project(float top, float bottom) const {
     // can locate a fragment and request the correct window without replaying
     // every glyph command first.
     projected.anchors = scene.anchors;
+    projected.footnotes_in_flow = scene.footnotes_in_flow;
+    if (has_reading_order(scene)) projected.reading_order = scene.reading_order;
 
     std::unordered_set<std::uint32_t> font_ids;
     std::unordered_set<std::uint32_t> text_node_ids;
     std::unordered_set<std::string> svg_keys;
     projected.commands.reserve(selected.size());
+    auto fragment = scene.flow_fragments.begin();
+    const auto end = scene.flow_fragments.end();
+    auto formula = scene.math.begin();
     for (const auto index : selected) {
+        if (formula != scene.math.end() && index >= formula->nodes.front().command_end)
+            formula = std::upper_bound(formula, scene.math.end(), index,
+                [](std::size_t i, const auto& m) { return i < m.nodes.front().command_end; });
+        if (formula != scene.math.end() && index == formula->nodes.front().command_begin) {
+            auto& copy = projected.math.emplace_back(*formula++);
+            // Every command in the root interval was retained, so all
+            // descendants shift by the same number of skipped commands.
+            const auto removed = static_cast<std::uint32_t>(index - projected.commands.size());
+            for (auto& node : copy.nodes) {
+                node.command_begin -= removed;
+                node.command_end -= removed;
+            }
+        }
+        // Jump over unselected pages instead of scanning the full chapter
+        // on every window query. Use final paint order, including clip pairs.
+        if (fragment != end && index >= fragment->command_end)
+            fragment = std::upper_bound(fragment, end, index,
+                [](std::size_t i, const auto& f) { return i < f.command_end; });
+        if (fragment != end && index >= fragment->command_begin) {
+            auto& parts = projected.flow_fragments;
+            const auto position = static_cast<std::uint32_t>(projected.commands.size());
+            if (parts.empty() || parts.back().page != fragment->page || parts.back().column != fragment->column) {
+                parts.push_back(*fragment);
+                parts.back().command_begin = position;
+            }
+            parts.back().command_end = position + 1;
+        }
         const auto& command = scene.commands[index];
         projected.commands.push_back(command);
         if (command.kind == CommandKind::Text || command.kind == CommandKind::TextShadow)
             font_ids.insert(command.font);
-        if (command.text_node != 0) text_node_ids.insert(command.text_node);
+        if (!projected.reading_order && command.text_node != 0) text_node_ids.insert(command.text_node);
         if (command.kind == CommandKind::Svg) svg_keys.insert(command.text);
     }
     for (const auto& font : scene.fonts)
         if (font_ids.contains(font.id)) projected.fonts.push_back(font);
-    for (const auto& node : scene.text_nodes)
-        if (text_node_ids.contains(node.id)) projected.text_nodes.push_back(node);
+    if (projected.reading_order) {
+        // Source ranges are chapter-wide even when the window contains no ink.
+        projected.text_nodes = scene.text_nodes;
+    } else {
+        for (const auto& node : scene.text_nodes)
+            if (text_node_ids.contains(node.id)) projected.text_nodes.push_back(node);
+    }
     for (const auto& svg : scene.svgs)
         if (svg_keys.contains(svg.key)) projected.svgs.push_back(svg);
     for (const auto& link : scene.links) {

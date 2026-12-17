@@ -5,6 +5,7 @@
 #include "css_tokenizer.h"
 #include <array>
 #include <mutex>
+#include <unordered_map>
 
 namespace litehtml
 {
@@ -54,6 +55,11 @@ public:
 class css
 {
 	css_selector::vector	m_selectors;
+	using offsets = std::vector<std::size_t>;
+	using buckets = std::unordered_map<string_id, offsets>;
+	buckets m_tags, m_ids, m_classes;
+	offsets m_general;
+	bool m_indexed = false;
 public:
 
 	const css_selector::vector& selectors() const
@@ -66,6 +72,10 @@ public:
 
 	void	sort_selectors();
 
+	// True means out contains all possible matches in cascade order.
+	// False requests the ordinary linear scan for small or dense sheets.
+	bool candidates(string_id tag, string_id id, const vector<string_id>& classes, offsets& out) const;
+
 private:
 	bool	parse_style_rule(raw_rule::ptr rule, string baseurl, shared_ptr<document> doc, media_query_list_list::ptr media);
 	void	parse_import_rule(raw_rule::ptr rule, string baseurl, shared_ptr<document> doc, media_query_list_list::ptr media);
@@ -74,6 +84,7 @@ private:
 
 inline void css::add_selector(const css_selector::ptr& selector)
 {
+	m_indexed = false;
 	selector->m_order = (int)m_selectors.size();
 	m_selectors.push_back(selector);
 }

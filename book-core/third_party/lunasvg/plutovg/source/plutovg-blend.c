@@ -984,10 +984,14 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
     for(i = 0; i < nstops - 1; i++) {
         curr = (start + i);
         next = (start + i + 1);
-        if(curr->offset == next->offset)
-            continue;
-        delta = 1.f / (next->offset - curr->offset);
         next_color = premultiply_color_with_opacity(&next->color, opacity);
+        if(curr->offset == next->offset) {
+            // A hard stop spans no samples but changes the start color of
+            // the following interval, even when the new color is transparent.
+            curr_color = next_color;
+            continue;
+        }
+        delta = 1.f / (next->offset - curr->offset);
         while(fpos < next->offset && pos < COLOR_TABLE_SIZE) {
             t = (fpos - curr->offset) * delta;
             dist = (uint32_t)(255 * t);

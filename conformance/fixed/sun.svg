@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="480" height="640" viewBox="0 0 480 640">
+  <title>The last crossing</title>
+  <defs>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop stop-color="#ffce89"/><stop offset=".56" stop-color="#fc8155"/>
+      <stop offset="1" stop-color="#d74736"/>
+    </linearGradient>
+    <clipPath id="disk"><circle cx="240" cy="329" r="149"/></clipPath>
+    <g id="star">
+      <path fill="#ffca85" d="M-8 0L-1.5-1.5L0-9L1.5-1.5L8 0L1.5 1.5L0 9L-1.5 1.5Z"/>
+    </g>
+  </defs>
+  <rect width="480" height="640" fill="#103542"/>
+  <path fill="none" stroke="#477078" d="M18.5 18.5H461.5V621.5H18.5Z"/>
+  <path fill="none" stroke="#edb47b" d="M18 52V18H52M428 18H462V52M462 588V622H428M52 622H18V588M63 56H140M340 56H417M136 583H170M310 583H344"/>
+  <use xlink:href="#star" x="18" y="18"/><use xlink:href="#star" x="462" y="18"/>
+  <use xlink:href="#star" x="18" y="622"/><use xlink:href="#star" x="462" y="622"/>
+  <g fill="none" stroke="#477078">
+    <circle cx="240" cy="329" r="163"/>
+    <circle cx="240" cy="329" r="172"/>
+    <path d="M49 329H431M240 142V516"/>
+  </g>
+  <circle cx="240" cy="329" r="149" fill="url(#red)"/>
+  <g clip-path="url(#disk)">
+    <path fill="#ffd38e" d="M96 266L148 261H247L166 267ZM245 237L349 228L377 231L332 235ZM261 281L347 275L402 279ZM100 361L178 358L183 360ZM94 369L196 365L161 369Z"/>
+    <path fill="#ad5141" d="M81 370L110 365L154 398L195 403L217 414L298 407L330 380L358 376L387 351L403 432H81Z"/>
+    <path fill="#763f43" d="M89 378L166 407L214 416L262 416L304 410L353 395L396 359V425H89Z"/>
+    <path fill="#123746" d="M112 393L184 416H291L343 405L372 387L391 419H98ZM91 427L204 433L261 428L357 424V483H91Z"/>
+    <path d="M115 424H206M281 424H361M174 438H239M227 446H296M181 451H209M222 460H265M253 436H317" fill="none" stroke="#f98d61" stroke-width="2"/>
+  </g>
+  <circle cx="240" cy="329" r="149" fill="none" stroke="#d68d60"/>
+  <g fill="#ffca85">
+    <circle cx="367" cy="199" r="2"/><circle cx="77" cy="193" r="2"/>
+    <circle cx="108" cy="470" r="2"/><circle cx="342" cy="471" r="1.5"/>
+    <circle cx="409" cy="251" r="2"/><circle cx="385" cy="458" r="1.5"/>
+    <circle cx="183" cy="171" r="1"/><circle cx="59" cy="257" r="1.5"/>
+  </g>
+  <use xlink:href="#star" x="348" y="185"/><use xlink:href="#star" x="134" y="481"/>
+  <use xlink:href="#star" x="95" y="220"/><use xlink:href="#star" x="403" y="405"/>
+  <use xlink:href="#star" x="240" y="156"/><use xlink:href="#star" x="240" y="501"/>
+  <g transform="rotate(-5 240 320)">
+    <!-- A lifted wing, with the long primaries fanning out behind the elbow. -->
+    <path fill="#071c28" stroke="#d68d60" stroke-width=".9" d="M240 334Q220 284 174 275C155 273 125 263 88 245Q99 244 119 247L66 219Q70 217 102 228L56 191Q69 191 100 208L62 168Q75 169 122 203L91 165Q106 161 164 219L206 234Z"/>
+    <path fill="#fcecc8" d="M203 320Q203 297 189 284L132 215Q141 214 154 224L122 189Q128 187 152 202L136 179Q172 197 208 230C239 252 261 273 274 320Z"/>
+    <path fill="#fef6de" d="M247 313Q206 278 176 224Q194 239 212 248L192 220Q261 264 275 313Z"/>
+    <path fill="none" stroke="#dfa065" stroke-width="1.7" d="M211 299L135 212M223 294L157 211M227 283L199 248"/>
+    <path fill="#071c28" stroke="#d68d60" stroke-width=".75" d="M202 324L67 344L37 354L69 349L198 330M215 323L90 354L61 368L91 360L218 330"/>
+    <path fill="#fcecc8" d="M143 317Q192 317 222 302C256 286 287 317 315 311L360 303L375 312Q336 319 296 331C261 343 236 351 207 334L144 339L177 327Z"/>
+    <path fill="#fef6de" d="M244 301C289 299 278 325 365 301L357 308C304 318 291 328 254 320Z"/>
+    <path fill="#081f2a" stroke="#d68d60" stroke-width=".7" d="M250 342C303 329 307 312 358 304Q371 295 384 302L433 309L379 310Q374 315 359 313L306 330Q269 344 250 342Z"/>
+    <path fill="#bd3428" d="M356 303Q367 289 383 301Q372 298 356 303Z"/>
+    <circle fill="#fff5d9" cx="376" cy="304" r="2.4"/>
+    <circle fill="#102a32" cx="376" cy="304" r="1.3"/>
+    <!-- The near wing bends down, revealing the dark underside of the tips. -->
+    <path fill="#081f2a" stroke="#d68d60" stroke-width=".75" d="M249 323Q226 355 191 370L166 381Q184 386 198 379L157 402Q168 406 191 398L150 426Q168 426 196 417L159 442Q171 446 211 431L181 454Q219 450 259 419L281 379Z"/>
+    <path fill="#fdf1d2" d="M193 315Q226 305 266 313C286 338 294 373 277 397L238 432L250 414L214 439L229 417L196 433L224 403L193 415L218 390L192 400L221 374Q212 350 193 315Z"/>
+    <path fill="#fff9e7" d="M205 315Q245 310 260 318Q279 334 277 369L255 393L263 372L239 391L247 369L234 378Q229 343 205 315Z"/>
+    <path fill="none" stroke="#daa168" stroke-width="1.7" d="M254 357Q244 383 215 413M265 366Q255 393 229 418M242 353Q231 377 214 392"/>
+  </g>
+</svg>

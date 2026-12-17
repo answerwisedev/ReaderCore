@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="480" viewBox="0 0 640 480">
+  <title>The channel after sunset</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#0e2d3f"/><stop offset=".52" stop-color="#276070"/>
+      <stop offset=".79" stop-color="#b5877a"/><stop offset="1" stop-color="#ffad73"/>
+    </linearGradient>
+    <g id="pin">
+      <path d="M-5 0L-1-1L0-6L1-1L5 0L1 1L0 6L-1 1Z" fill="#fff0be"/>
+    </g>
+    <g id="wings" fill="#0f2c39">
+      <path d="M-24 1L-8-1Q-16-8-19-9L-11-8L-15-12Q-4-10 1-2L13-4L24-3L13-2L3 1Q-1 8-12 11L-9 7L-15 8L-9 3L-14 4L-7 1Z"/>
+    </g>
+  </defs>
+  <rect width="640" height="268" fill="url(#sky)"/>
+  <g fill="#ffdb9b">
+    <circle cx="229" cy="46" r="1.6"/><circle cx="265" cy="63" r="1"/><circle cx="282" cy="40" r="1"/>
+    <circle cx="317" cy="118" r="1"/><circle cx="389" cy="37" r="1.3"/><circle cx="445" cy="100" r="1.5"/>
+    <circle cx="376" cy="71" r="1"/><circle cx="561" cy="23" r="1"/><circle cx="525" cy="113" r="1"/>
+    <circle cx="485" cy="57" r="1.5"/><circle cx="267" cy="126" r="1.6"/><circle cx="62" cy="157" r="1.2"/>
+    <circle cx="112" cy="137" r="1"/><circle cx="35" cy="131" r="1"/>
+  </g>
+  <use xlink:href="#pin" x="305" y="72"/><use xlink:href="#pin" x="360" y="104"/>
+  <use xlink:href="#pin" x="540" y="64"/><use xlink:href="#pin" x="489" y="35"/>
+  <use xlink:href="#pin" x="417" y="21"/><use xlink:href="#pin" x="133" y="161"/>
+  <g stroke="#ffb980" fill="none" opacity=".7">
+    <circle cx="650" cy="94" r="76"/><circle cx="650" cy="94" r="82"/>
+  </g>
+  <path fill="#6c565d" d="M0 201L53 177L100 199L145 190L207 229L247 214L309 234L384 249L457 227L494 230L538 203L590 222L640 187V268H0Z"/>
+  <path fill="#315067" d="M0 192L83 220L124 214L177 240L210 238L291 253L329 255L388 250L409 245L485 244L587 211L619 218L640 205V268H0Z"/>
+  <path fill="#173a4c" d="M0 218L43 220L128 254L240 250L320 258H383L400 253L467 258L504 239L567 241L640 216V265H0Z"/>
+  <path fill="#50818a" d="M0 261H640V334H0Z"/>
+  <path fill="#ffae77" d="M0 261H640V264H0ZM115 272H306L178 274ZM320 269H493L434 272ZM274 279L454 276L484 279L306 281ZM179 289L351 285L383 288L248 290ZM307 295L418 292L397 295ZM217 302H357L232 304Z"/>
+  <g fill="#0e3040">
+    <path d="M0 224L100 258L175 263L244 264L197 268L51 270L0 276ZM0 268L98 276L157 289L226 296L80 294L0 286ZM640 250L505 267L433 268L504 272L640 279ZM640 276L549 272L493 284L420 287L556 288L640 293Z"/>
+    <path d="M0 283L73 284L125 299L242 305L367 307L455 293L500 289L556 284L640 289V480H0Z"/>
+    <path d="M67 305Q78 252 51 230Q64 251 64 275Q45 238 25 237Q52 255 55 281L59 304ZM566 308Q561 265 585 212Q574 250 576 279Q603 224 627 225Q590 253 577 293Q601 266 614 268L580 311Z"/>
+  </g>
+  <use xlink:href="#wings" transform="translate(203 170) rotate(-10) scale(.9)"/>
+  <use xlink:href="#wings" transform="translate(263 149) rotate(-10) scale(.7)"/>
+  <use xlink:href="#wings" transform="translate(315 168) scale(.8)"/>
+  <use xlink:href="#wings" transform="translate(362 155) rotate(-3) scale(1.2)"/>
+  <use xlink:href="#wings" transform="translate(415 143) scale(.62)"/>
+  <use xlink:href="#wings" transform="translate(445 166) rotate(6) scale(.76)"/>
+  <use xlink:href="#wings" transform="translate(486 154) scale(.64)"/>
+  <path fill="none" stroke="#53818a" d="M40 418H600"/>
+  <path fill="#ffba85" d="M592 418L596 414L600 418L596 422Z"/>
+</svg>

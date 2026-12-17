@@ -206,6 +206,55 @@ void css::sort_selectors()
 			 return (*v1) < (*v2);
 		 }
 	);
+
+	// Only index mandatory tests on the element itself. Ancestors and
+	// alternatives inside :is(), :not(), etc. cannot exclude a match here.
+	m_indexed = false;
+	m_tags.clear();
+	m_ids.clear();
+	m_classes.clear();
+	m_general.clear();
+	if (m_selectors.size() < 32) return;
+	for (std::size_t i = 0; i < m_selectors.size(); ++i)
+	{
+		const auto& right = m_selectors[i]->m_right;
+		string_id key = empty_id;
+		buckets* index = nullptr;
+		for (const auto& attr : right.m_attrs)
+		{
+			if (attr.type == select_id) { index = &m_ids; key = attr.name; break; }
+			if (!index && attr.type == select_class) { index = &m_classes; key = attr.name; }
+		}
+		if (index) (*index)[key].push_back(i);
+		else if (right.m_tag != star_id) m_tags[right.m_tag].push_back(i);
+		else m_general.push_back(i);
+	}
+	m_indexed = true;
+}
+
+bool css::candidates(string_id tag, string_id id, const vector<string_id>& classes, offsets& out) const
+{
+	if (!m_indexed) return false;
+	const auto limit = m_selectors.size() / 2;
+	if (m_general.size() >= limit || (!m_classes.empty() && classes.size() >= limit)) return false;
+	out = m_general;
+	const auto append = [&](const buckets& index, string_id key) {
+		const auto it = index.find(key);
+		if (it == index.end()) return true;
+		const auto& group = it->second;
+		if (group.size() > limit - out.size()) return false;
+		out.insert(out.end(), group.begin(), group.end());
+		return true;
+	};
+	if (!append(m_tags, tag) || !append(m_ids, id)) return false;
+	if (!m_classes.empty())
+		for (const auto name : classes)
+			if (!append(m_classes, name)) return false;
+	// Offsets refer to the sorted cascade, never to hash table order.
+	// The same class can appear more than once in an HTML attribute.
+	std::sort(out.begin(), out.end());
+	out.erase(std::unique(out.begin(), out.end()), out.end());
+	return true;
 }
 
 } // namespace litehtml
