@@ -158,6 +158,10 @@ struct FlowMediaContext {
         case litehtml::va_middle: out.align = ImageAlign::Middle; break;
         case litehtml::va_text_top: out.align = ImageAlign::TextTop; break;
         case litehtml::va_text_bottom: out.align = ImageAlign::TextBottom; break;
+        case litehtml::va_top: out.align = ImageAlign::Top; break;
+        case litehtml::va_bottom: out.align = ImageAlign::Bottom; break;
+        case litehtml::va_super: out.align = ImageAlign::Super; break;
+        case litehtml::va_sub: out.align = ImageAlign::Sub; break;
         default: out.align = ImageAlign::Unsupported; break;
         }
         return out;

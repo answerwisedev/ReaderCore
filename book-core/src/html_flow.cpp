@@ -58,12 +58,14 @@ struct LineMetrics {
     float baseline = 0, above = 0, below = 0;
     bool has_image = false;
     bool has_math = false;
+    bool has_shift = false;
 };
 
 struct Cell {
     Command command{};
     const detail::FlowImage* image = nullptr;
     float advance = 0, size = 0, leading = 0, ascent = 0;
+    float baseline_shift = 0;
     bool hidden = false;
     std::uint32_t background = 0;
     std::uint8_t decoration = 0;
@@ -236,7 +238,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
     static constexpr std::uint32_t magic = 0x06464c42; // BLF version 6
     // Page choices also depend on UA defaults and fragmentation policy.
     // Invalidate older choices without changing the binary field layout.
-    static constexpr std::uint32_t layout_revision = 19;
+    static constexpr std::uint32_t layout_revision = 20;
 
     std::uint64_t identity(std::string_view revision) const {
         if (revision.empty()) throw std::invalid_argument("Flow needs an external resource revision");
@@ -467,6 +469,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
         cell.decoration = style.decoration;
         cell.decoration_color = style.decoration_color;
         cell.ascent = result->em_ascent;
+        cell.baseline_shift = style.baseline_shift;
         cell.leading = style.leading;
         cell.advance = std::max(0.f, (upright ? result->y_advance : result->x_advance) +
                                      definition.letter_spacing);
@@ -599,17 +602,25 @@ struct FlowCursor::Impl : ParagraphBuffer {
             switch (image.align) {
             case detail::ImageAlign::Baseline:
             case detail::ImageAlign::Middle: return size / 2;
-            case detail::ImageAlign::TextTop: return (b.ascent + b.descent) / 2;
-            case detail::ImageAlign::TextBottom: return size - (b.ascent + b.descent) / 2;
-            default: throw FlowUnsupported("Unsupported Flow image vertical alignment");
+            case detail::ImageAlign::TextTop:
+            case detail::ImageAlign::Top: return (b.ascent + b.descent) / 2;
+            case detail::ImageAlign::TextBottom:
+            case detail::ImageAlign::Bottom: return size - (b.ascent + b.descent) / 2;
+            case detail::ImageAlign::Super: return size / 2 + b.ascent * 0.25f;
+            case detail::ImageAlign::Sub: return std::max(0.f, size / 2 - b.ascent * 0.25f);
+            default: throw FlowUnsupported("Unsupported Flow image vertical alignment", false);
             }
         }
         switch (image.align) {
-        case detail::ImageAlign::Middle: return (size + b.x_height) / 2;
-        case detail::ImageAlign::TextBottom: return size - b.descent;
-        case detail::ImageAlign::TextTop: return b.ascent;
-        case detail::ImageAlign::Baseline: return size;
-        default: throw FlowUnsupported("Unsupported Flow image vertical alignment");
+        case detail::ImageAlign::Middle: return (size + b.x_height) / 2 + image.baseline_shift;
+        case detail::ImageAlign::TextBottom:
+        case detail::ImageAlign::Bottom: return size - b.descent + image.baseline_shift;
+        case detail::ImageAlign::TextTop:
+        case detail::ImageAlign::Top: return b.ascent + image.baseline_shift;
+        case detail::ImageAlign::Super: return size + b.ascent * 0.35f + image.baseline_shift;
+        case detail::ImageAlign::Sub: return std::max(0.f, size - b.descent * 0.5f) + image.baseline_shift;
+        case detail::ImageAlign::Baseline: return size + image.baseline_shift;
+        default: throw FlowUnsupported("Unsupported Flow image vertical alignment", true);
         }
     }
 
@@ -818,22 +829,24 @@ struct FlowCursor::Impl : ParagraphBuffer {
             for (const auto& cell : a.base.cells) {
                 if (cell.image) { metrics.has_image = true; continue; }
                 if (cell.math) metrics.has_math = true;
+                if (cell.baseline_shift != 0.f) metrics.has_shift = true;
                 const auto half_leading = std::max(0.f, (cell.leading - cell.size) / 2);
                 const auto ascent = axes.vertical() ? cell.size / 2 : cell.ascent;
-                metrics.above = std::max(metrics.above, ascent + half_leading);
-                metrics.below = std::max(metrics.below, cell.size - ascent + half_leading);
+                const float up = std::max(0.f, cell.baseline_shift);
+                const float down = std::max(0.f, -cell.baseline_shift);
+                metrics.above = std::max(metrics.above, ascent + up + half_leading);
+                metrics.below = std::max(metrics.below, cell.size - ascent + down + half_leading);
             }
             if (a.line_end) {
                 metrics.end = i + 1;
                 if (metrics.has_image) fit_inline_images(b, metrics);
-                else if (metrics.has_math) {
+                else if (metrics.has_math || metrics.has_shift) {
                     if (axes.vertical()) {
                         metrics.baseline = std::max(metrics.above, b.leading / 2);
                         metrics.base = metrics.baseline + std::max(metrics.below, b.leading / 2);
                     } else {
-                        // Give inline formulae and ordinary words one baseline.
-                        // Preserve the paragraph strut, including on a line
-                        // whose only inline item is a formula.
+                        // Give inline formulae, superscripts/subscripts and ordinary words
+                        // one baseline. Preserve the paragraph strut on every line.
                         const auto half = (b.leading - b.ascent - b.descent) / 2;
                         metrics.baseline = std::max(metrics.above, b.ascent + half);
                         metrics.base = metrics.baseline + std::max(metrics.below, b.descent + half);
@@ -1419,7 +1432,9 @@ struct FlowCursor::Impl : ParagraphBuffer {
             auto& cell = row.cells[i];
             auto& c = cell.command;
             const auto ascent = axes.vertical() && !cell.image ? cell.size / 2 : cell.ascent;
-            const auto y = v + (baseline ? baseline - ascent : (thickness - cell.size) / 2);
+            const float shift = cell.image ? 0.f
+                : (axes.mode == WritingMode::VerticalLr ? cell.baseline_shift : -cell.baseline_shift);
+            const auto y = v + (baseline ? baseline - ascent : (thickness - cell.size) / 2) + shift;
             if (cell.math) {
                 if (local) throw std::logic_error("Nested formula in local flow");
                 paint_math(*cell.math, axes.map(u, y, cell.advance, cell.size, slot));
@@ -1430,7 +1445,16 @@ struct FlowCursor::Impl : ParagraphBuffer {
                 const auto& m = cell.image->margin;
                 c.box = local ? axes.relative(u + m.left, y + m.top, c.box.width, c.box.height)
                               : axes.map(u + m.left, y + m.top, c.box.width, c.box.height, slot);
-                if (!local) anchor(cell.image->id, c.box);
+                if (!local) {
+                    anchor(cell.image->id, c.box);
+                    if (!cell.image->link_href.empty() && c.box.width > 0 && c.box.height > 0) {
+                        link_bytes += cell.image->link_href.size();
+                        if (retired_links + scene.links.size() >= 131072 || link_bytes > max_link_bytes)
+                            throw std::length_error("Flow link budget exceeded");
+                        scene.links.push_back({cell.image->link_href, c.box, false});
+                        anchor(cell.image->link_id, c.box);
+                    }
+                }
                 (local ? *local : scene.commands).push_back(std::move(c));
                 u += cell.advance;
                 continue;

@@ -155,6 +155,13 @@ Box dimensions(std::uint32_t w, std::uint32_t h) {
 Box bitmap_size(std::string_view data) {
     if (data.size() >= 33 && data.starts_with("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"sv))
         return dimensions(big_endian(data.substr(16, 4)), big_endian(data.substr(20, 4)));
+    if (data.size() >= 10 && (data.starts_with("GIF87a"sv) || data.starts_with("GIF89a"sv))) {
+        const unsigned w = static_cast<unsigned char>(data[6]) |
+                           (static_cast<unsigned char>(data[7]) << 8);
+        const unsigned h = static_cast<unsigned char>(data[8]) |
+                           (static_cast<unsigned char>(data[9]) << 8);
+        return dimensions(w, h);
+    }
     if (!data.starts_with("\xff\xd8"sv)) return {};
     data.remove_prefix(2);
     while (data.size() >= 4 && data.front() == '\xff') {

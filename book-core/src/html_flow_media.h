@@ -28,9 +28,10 @@ struct FlowRule {
 };
 // Only the resolved reference and CSS dimensions survive the styled DOM.
 // Opening an image is deferred until its block is actually considered.
-enum class ImageAlign { Baseline, Middle, TextTop, TextBottom, Unsupported };
+enum class ImageAlign { Baseline, Middle, TextTop, TextBottom, Top, Bottom, Super, Sub, Unsupported };
 struct FlowImage {
     std::string id, path;
+    std::string link_href, link_id;
     FlowInsets margin;
     float width = -1, height = -1, max_width = -1, max_height = -1;
     // Until Axes::map, width is inline advance and height is block
@@ -40,6 +41,7 @@ struct FlowImage {
     Box intrinsic{};
     bool auto_left = false, auto_right = false;
     ImageAlign align = ImageAlign::Baseline;
+    float baseline_shift = 0;
 
     Box size(Platform& platform, float available_width, float available_height) const {
         float w = width, h = height;

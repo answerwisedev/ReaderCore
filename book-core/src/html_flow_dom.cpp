@@ -173,9 +173,15 @@ Style style_of(const Element& e, const Style& parent, bool inline_bg) {
         const auto& dc = css.get_text_decoration_color();
         dec_color = dc.is_current_color ? color : flow_color(dc);
     }
+    float baseline_shift = 0;
+    if (inline_bg) {
+        baseline_shift = parent.baseline_shift + static_cast<float>(css.get_vertical_align_shift());
+        if (css.get_vertical_align() == litehtml::va_super) baseline_shift += parent.size * 0.35f;
+        else if (css.get_vertical_align() == litehtml::va_sub) baseline_shift -= parent.size * 0.20f;
+    }
     return {static_cast<std::uint32_t>(css.get_font()), color, float(css.get_font_size()),
             float(css.line_height().computed_value), value, e->language(), hyphens, ws, space_all,
-            hidden, bg, dec, dec_color};
+            hidden, bg, dec, dec_color, baseline_shift};
 }
 
 void check_supported(const Element& e, WritingMode mode, bool allow_float) {
@@ -470,8 +476,15 @@ void collect(const Element& element, const Style& inherited, WritingMode mode, c
         check_supported(child, mode);
         const auto style = style_of(child, inherited, true);
         if ((name == "img" || name == "svg") && !group && !block.figure) {
-            if (link || media.note_text) throw FlowUnsupported("Flow requires text-only links and footnotes");
-            block.pieces.emplace_back().image = std::make_shared<FlowImage>(media.image(*child, media.width));
+            if (media.note_text || (link && link->footnote))
+                throw FlowUnsupported("Flow requires text-only links and footnotes");
+            auto img = media.image(*child, media.width);
+            img.baseline_shift = style.baseline_shift;
+            if (link && !link->href.empty()) {
+                img.link_href = link->href;
+                img.link_id = link->id;
+            }
+            block.pieces.emplace_back().image = std::make_shared<FlowImage>(std::move(img));
         } else if (name == "br" && !group) {
             if (!style.hidden && media.note_text && media.note_text->size() < note_preview_limit)
                 *media.note_text += '\n';
@@ -483,7 +496,8 @@ void collect(const Element& element, const Style& inherited, WritingMode mode, c
                    name == "i" || name == "rb" || name == "small" || name == "bdi" || name == "bdo" ||
                    name == "code" || name == "kbd" || name == "samp" || name == "tt" || name == "cite" ||
                    name == "abbr" || name == "dfn" || name == "q" || name == "mark" || name == "var" ||
-                   name == "time" || name == "del" || name == "ins" || name == "s" || name == "u") {
+                   name == "time" || name == "del" || name == "ins" || name == "s" || name == "u" ||
+                   name == "sup" || name == "sub") {
             LinkInfo info;
             const auto* active = link;
             if (name == "a") {
@@ -972,7 +986,10 @@ void finalize_blocks(Model& model, const std::vector<NoteRange>& candidates,
             for (const auto& id : b.opening_ids) check_id(id);
             for (const auto& frame : b.enclosures) check_id(frame.id);
             for (const auto& piece : b.pieces) {
-                if (piece.image) check_id(piece.image->id);
+                if (piece.image) {
+                    check_id(piece.image->id);
+                    check_id(piece.image->link_id);
+                }
                 if (piece.math) check_math(check_math, *piece.math);
             }
         }
@@ -983,7 +1000,10 @@ void finalize_blocks(Model& model, const std::vector<NoteRange>& candidates,
                 for (const auto& id : child.opening_ids) check_id(id);
                 for (const auto& frame : child.enclosures) check_id(frame.id);
                 for (const auto& piece : child.pieces) {
-                    if (piece.image) check_id(piece.image->id);
+                    if (piece.image) {
+                        check_id(piece.image->id);
+                        check_id(piece.image->link_id);
+                    }
                     if (piece.math) check_math(check_math, *piece.math);
                 }
             }
@@ -1047,8 +1067,9 @@ bool nested_block(const Element& child) {
         child->css().get_display() == litehtml::display_none) return false;
     const auto name = tag_name(child);
     return ((name == "img" || name == "svg") && child->css().get_display() == litehtml::display_block) ||
-           group_tag(name) || name == "p" || name == "pre" || heading_tag(name) || name == "figure" ||
-           name == "table" || (name == "span" && child->css().get_display() == litehtml::display_block);
+           group_tag(name) || name == "p" || name == "pre" || name == "hr" || heading_tag(name) ||
+           name == "figure" || name == "table" ||
+           (name == "span" && child->css().get_display() == litehtml::display_block);
 }
 
 void finish_text(std::vector<Block>& blocks, std::size_t start, Block& b) {
@@ -1278,7 +1299,7 @@ void StoryBuilder::append(const Element& container, const Style& parent,
         }
         const bool heading = heading_tag(name);
         const bool block_span = name == "span" && child->css().get_display() == litehtml::display_block;
-        if (name != "p" && name != "pre" && !group_tag(name) && !heading && !block_span)
+        if (name != "p" && name != "pre" && name != "hr" && !group_tag(name) && !heading && !block_span)
             throw FlowUnsupported("Unsupported flow block: " + name);
         const auto child_mode = writing(child, mode);
         const bool child_vertical = child_mode != WritingMode::HorizontalTb;

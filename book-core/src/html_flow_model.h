@@ -71,6 +71,7 @@ struct Style {
     std::uint32_t background = 0;
     std::uint8_t decoration = DecorationNone;
     std::uint32_t decoration_color = 0;
+    float baseline_shift = 0;
     bool operator==(const Style&) const = default;
 };
 

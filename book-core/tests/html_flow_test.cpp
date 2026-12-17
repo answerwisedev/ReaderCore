@@ -1048,4 +1048,52 @@ int main(int argc, char** argv) {
         else
             assert(limg->bounds.x + limg->bounds.width <= lcap->bounds.x + 0.05f);
     }
+
+    // Inline <sup>/<sub>, clickable inline image links (<sup><a><svg/></a></sup>),
+    // inline image vertical-align (top/bottom/super/sub), and <hr/> thematic breaks.
+    for (const std::string direction : {"horizontal-tb", "vertical-rl", "vertical-lr"}) {
+        const std::string inline_doc =
+            "<style>html{writing-mode:" + direction + "}body,p,hr{margin:0;padding:0;font:16px/24px serif}"
+            "sup{font-size:11px;vertical-align:super}sub{font-size:11px;vertical-align:sub}"
+            "hr{margin:6px 0;border:0;border-top:2px solid #335577;border-right:2px solid #335577}</style><body>"
+            "<p>Base<sup>Up</sup><sub>Dn</sub>"
+            "<sup><a id='fn1' href='#n1'><svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'>"
+            "<circle cx='6' cy='6' r='5' fill='#c62828'/></svg></a></sup>"
+            "<svg style='vertical-align:bottom' xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'>"
+            "<rect width='10' height='10' fill='#2e7d32'/></svg></p>"
+            "<hr id='sep'/><p id='n1'>Note target paragraph.</p></body>";
+        Host h;
+        FlowCursor cur(inline_doc, "sup-link-hr", 220, 72, h, resolve);
+        std::vector<std::vector<std::uint8_t>> cps;
+        while (cur.next()) if (!cur.done()) cps.push_back(cur.checkpoint("suplink-v1"));
+        const auto raw = serialize_scene(cur.scene());
+        const auto sc = deserialize_scene(raw);
+        for (const auto& cp : cps) {
+            Host rh;
+            FlowCursor resumed(inline_doc, "sup-link-hr", 220, 72, rh, resolve);
+            resumed.restore(cp, "suplink-v1");
+            assert(serialize_scene(resumed.finish()) == raw);
+        }
+        float base_pos = -1, up_pos = -1, dn_pos = -1;
+        bool has_hr_fill = false;
+        for (const auto& c : sc.commands) {
+            if (c.kind == CommandKind::Fill && c.color == 0xff335577) has_hr_fill = true;
+            if (c.kind == CommandKind::Text) {
+                const float pos = direction == "horizontal-tb" ? c.text_baseline : c.text_x;
+                if (c.text == "Base") base_pos = pos;
+                if (c.text == "Up") up_pos = pos;
+                if (c.text == "Dn") dn_pos = pos;
+            }
+        }
+        assert(has_hr_fill && base_pos >= 0 && up_pos >= 0 && dn_pos >= 0);
+        if (direction == "horizontal-tb") {
+            assert(up_pos < base_pos && dn_pos > base_pos);
+        } else {
+            // CSS Writing Modes 3 §4.2: line-over is physical right (+x) in both vertical-rl and vertical-lr.
+            assert(up_pos > base_pos && dn_pos < base_pos);
+        }
+        assert(sc.links.size() == 1 && sc.links.front().href == "#n1");
+        const SceneInteractionIndex ix(sc);
+        assert(ix.element_anchor("fn1") && ix.element_anchor("sep") && ix.element_anchor("n1"));
+    }
 }
