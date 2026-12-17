@@ -3,7 +3,7 @@
 `reader-render` is a native host for BookCore. It lays out a chapter, draws the
 positioned glyphs and images, and can export the geometry behind a selection.
 It uses the bundled text engine, FreeType, PlutoVG, LunaSVG and a fixed font.
-The renderer and test fonts stay out of the native SDK archives.
+The [SDK painter](../../book-core/include/book/core/html_renderer.h) also powers the CLI. The CLI host, filesystem access and test fonts stay outside the static libraries.
 
 ## First page
 

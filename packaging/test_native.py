@@ -1,10 +1,11 @@
-"""Exercise both package layouts with local Release builds. No npm or network access."""
+"""Exercise both package layouts with local Release builds. Optional offline npm pack check."""
 import json
 from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from types import SimpleNamespace
 
@@ -38,26 +39,32 @@ def package(root, name, builds, enabled, failure=None):
     require(package_name == '@fixture/reader-core-android' + suffix, 'package name')
     manifest = json.loads((args.destination / 'build.json').read_text())
     require(manifest['features']['mobi'] is enabled, 'MOBI manifest')
-    for file in ('include/book/core/html_flow.h', 'include/book/core/html_plate.h',
+    for file in ('THIRD_PARTY_NOTICES.md', 'include/book/core/html_native_text.h', 'include/book/core/reader_core_c.h',
+                 'include/book/core/html_flow.h', 'include/book/core/html_plate.h',
                  'include/book/core/html_math.h', 'include/book/core/math_metrics.h',
                  'include/book/core/epub_fixed.h', 'include/book/core/html_reading.h',
                  'include/book/core/epub_media_overlay.h', 'include/book/core/epub_overlay_index.h',
                  'licenses/book-core/data/unicode/LICENSE.txt'):
         require((args.destination / file).is_file(), file)
+    for notice in ('freetype/docs/FTL.TXT', 'lunasvg/plutovg/source/FTL.TXT', 'libunibreak/NOTICES.txt'):
+        require((args.destination / 'licenses/book-core/third_party' / notice).stat().st_size > 100, notice)
     for language in ('de-1996', 'en-us', 'es', 'fr', 'it', 'pt'):
         notice = Path('book-core/data/hyphenation') / language / 'LICENSE.txt'
         original = Path(__file__).resolve().parents[1] / notice
         require((args.destination / 'licenses' / notice).read_bytes() == original.read_bytes(),
                 f'{language} hyphenation license')
     for file in ('include/book/core/mobi_publication.h', 'licenses/book-core/third_party/libmobi',
+                 'licenses/book-core/third_party/libmobi/COPYING.GPL3',
                  'lib/android-arm64-v8a/libbookcore_mobi.a', 'lib/android-x86_64/libbookcore_mobi.a'):
         require((args.destination / file).exists() == enabled, file)
     return args.destination
 
 
-def consumer(root, package_dir, name, requested=None, failure=None):
+def consumer(root, package_dir, name, requested=None, failure=None, revision=None):
     build = root / (name + '-consumer')
     args = ['cmake', '-S', str(root), '-B', str(build), '-DPACKAGE=' + str(package_dir)]
+    if revision:
+        args.append('-DREADER_CORE_REQUIRED_REVISION=' + revision)
     if requested:
         args.append('-DBOOKCORE_ENABLE_MOBI=' + requested)
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -67,11 +74,37 @@ def consumer(root, package_dir, name, requested=None, failure=None):
     require(result.returncode == 0, result.stdout)
     subprocess.run(['cmake', '--build', str(build)], check=True)
     subprocess.run([build / 'consume'], check=True)
+    fonts = Path(__file__).resolve().parents[1] / 'conformance'
+    jp = fonts / 'experiments/fonts/FieldJP-Regular.otf'
+    subprocess.run([build / 'c_consumer', jp], check=True)
+    subprocess.run([build / 'sdk_consumer', jp, fonts / 'fonts/SourceSerif4-Regular.otf'], check=True)
+    subprocess.run([build / 'font_consumer', jp, fonts / 'fonts/SourceSerif4-Regular.otf'], check=True)
 
 
-def check(root, on, off):
+def check_tarball(directory):
+    name = subprocess.check_output(
+        ['npm', 'pack', '--offline', '--ignore-scripts', '--silent', '--pack-destination', str(directory.parent)],
+        cwd=directory, text=True).strip()
+    expected = {'package/' + f.relative_to(directory).as_posix(): f
+                for f in directory.rglob('*') if f.is_file()}
+    with tarfile.open(directory.parent / name, 'r:gz') as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            require(member.isfile() and member.name in expected, member.name)
+            source = expected.pop(member.name)
+            require(archive.extractfile(member).read() == source.read_bytes(), member.name)
+    require(not expected, f'missing from npm pack: {list(expected)}')
+
+
+def check(root, on, off, pack):
+    # Copy only consumer code. All headers and libraries must come from the staged package.
+    tests = Path(__file__).resolve().parents[1] / 'book-core/tests'
+    for name in ('reader_core_c_test.c', 'reader_core_c_fonts_test.cpp'):
+        shutil.copyfile(tests / name, root / name)
+    shutil.copyfile(tests.parents[1] / 'examples/sdk/main.cpp', root / 'sdk.cpp')
     (root / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.22.1)
-project(consumer LANGUAGES CXX)
+project(consumer LANGUAGES C CXX)
 # Select the package slice after compiler detection, using the host compiler.
 set(ANDROID TRUE)
 set(ANDROID_ABI arm64-v8a)
@@ -80,13 +113,23 @@ if((BOOKCORE_ENABLE_MOBI AND NOT TARGET bookcore_mobi) OR
    (NOT BOOKCORE_ENABLE_MOBI AND TARGET bookcore_mobi))
     message(FATAL_ERROR "Unexpected MOBI target")
 endif()
+add_executable(sdk_consumer sdk.cpp)
+target_compile_features(sdk_consumer PRIVATE cxx_std_20)
+target_link_libraries(sdk_consumer PRIVATE book_core)
 add_executable(consume main.cpp)
 target_compile_features(consume PRIVATE cxx_std_20)
 target_link_libraries(consume PRIVATE book_core)
+add_executable(c_consumer reader_core_c_test.c)
+set_target_properties(c_consumer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON LINKER_LANGUAGE CXX)
+target_link_libraries(c_consumer PRIVATE book_core)
+add_executable(font_consumer reader_core_c_fonts_test.cpp)
+target_compile_features(font_consumer PRIVATE cxx_std_20)
+target_link_libraries(font_consumer PRIVATE book_core)
 ''')
     (root / 'main.cpp').write_text('''#include "book/core/plain_text.h"
 #include "book/core/html_math.h"
 #include "book/core/html_flow.h"
+#include "book/core/html_native_text.h"
 #include "book/core/math_metrics.h"
 #include "book/core/epub_fixed.h"
 #include "book/core/html_reading.h"
@@ -164,7 +207,24 @@ int main() {
             require((entry in symbols) == enabled, f'{archive} / {entry}')
     full = package(root, 'full', [on, on], True)
     lean = package(root, 'lean', [off, off], False)
-    consumer(root, full, 'full')
+    if pack:
+        check_tarball(full)
+        check_tarball(lean)
+    consumer(root, full, 'full', revision='local-test')
+    consumer(root, full, 'pin', revision='wrong-revision', failure='does not match requested revision')
+    for field in ('version', 'readerCoreRevision'):
+        meta = full / 'package.json'
+        original = meta.read_bytes()
+        meta.write_text(json.dumps({**json.loads(original), field: 'stale'}))
+        consumer(root, full, field, failure='package version or revision mismatch')
+        meta.write_bytes(original)
+    for path in ('include/book/core/reader_core_c.h', 'THIRD_PARTY_NOTICES.md',
+                 'licenses/book-core/data/unicode/LICENSE.txt'):
+        item = full / path
+        original = item.read_bytes()
+        item.write_bytes(original + b'\n')
+        consumer(root, full, 'altered-' + item.name, failure='header or notice checksum mismatch')
+        item.write_bytes(original)
     consumer(root, lean, 'lean')
     consumer(root, full, 'mismatch', 'OFF', 'does not match requested')
     consumer(root, lean, 'mismatch-off', 'ON', 'does not match requested')
@@ -185,8 +245,8 @@ int main() {
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
-        sys.exit('usage: test_native.py ON_BUILD OFF_BUILD')
+    if len(sys.argv) < 3 or sys.argv[3:] not in ([], ['--npm-pack']):
+        sys.exit('usage: test_native.py ON_BUILD OFF_BUILD [--npm-pack]')
     with tempfile.TemporaryDirectory() as directory:
-        check(Path(directory), Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+        check(Path(directory), Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), len(sys.argv) == 4)
     print('Passed MOBI feature, package, consumer and mixed-archive checks')

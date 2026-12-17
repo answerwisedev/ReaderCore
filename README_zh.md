@@ -1,5 +1,7 @@
 # ReaderCore
 
+[2.0 SDK 下载与验收](docs/PHASE5_SDK_zh.md)
+
 **可移植、无 WebView 的 C++20 电子书排版、分页、文字塑形、词典与同步域引擎。**
 
 [English](./README.md) | 简体中文 · **[开发者接入指南](./docs/USAGE_zh.md)** · **[可运行示例](./examples/quickstart_demo.cpp)** · **[参考渲染器](./examples/render/README.md)** · [2.0 技术规划](docs/ROADMAP_zh.md) · [开发交接](docs/HANDOFF_zh.md)
@@ -138,7 +140,7 @@ python3 packaging/stage-native.py <android|apple|harmony> <构建切片目录> <
 
 ## 版本规范
 
-`VERSION` 文件为版本号唯一来源，发布时打同名 tag（如 `v1.2.1`）：
+`VERSION` 文件为版本号唯一来源，发布时打同名 tag（如 `v2.0.0`）：
 
 - **补丁版本（Patch）**：修复缺陷，排版结果与公共接口保持不变。
 - **次版本（Minor）**：新增能力，保持公共接口向后兼容。

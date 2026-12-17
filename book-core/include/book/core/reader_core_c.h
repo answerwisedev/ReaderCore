@@ -16,6 +16,8 @@ enum {
     RC_FEATURE_TEXT = 1u << 1,
     RC_FEATURE_BIDI = 1u << 2,
     RC_FEATURE_MOBI = 1u << 3,
+    RC_FEATURE_FONT_STYLES = 1u << 4,
+    RC_FEATURE_SCENE_VALIDATION = 1u << 5,
 };
 
 typedef enum rc_status_t {
@@ -68,6 +70,11 @@ typedef struct rc_quote_t {
 
 uint32_t rc_abi_version(void);
 uint32_t rc_features(void);
+/* Cache format is independent of the SDK and C ABI. Zero means unavailable.
+   Validation consumes borrowed bytes synchronously. Discard rejected caches
+   and reflow the source. A checksum is not authentication. */
+uint32_t rc_scene_cache_version(void);
+rc_status_t rc_scene_validate(const uint8_t* bytes, size_t len, char* err, size_t err_cap);
 void rc_free(void* ptr);
 
 /* Self-contained font bundle backed by FreeType/HarfBuzz in-memory faces. */
@@ -76,6 +83,15 @@ rc_status_t rc_font_bundle_add_memory(rc_font_bundle_t* bundle,
                                       const uint8_t* data, size_t size,
                                       const char* name,
                                       char* err, size_t err_cap);
+/* Register a static face. source is a unique key for native painting,
+   family is its CSS name. weight is 1..1000, italic is 0 or 1.
+   Font bytes and strings are copied. The legacy add_memory entry uses
+   its name as both key and family, with weight 400 and upright style. */
+rc_status_t rc_font_bundle_add_face(rc_font_bundle_t* bundle,
+                                    const uint8_t* data, size_t size,
+                                    const char* source, const char* family,
+                                    uint16_t weight, int italic,
+                                    char* err, size_t err_cap);
 void rc_font_bundle_destroy(rc_font_bundle_t* bundle);
 
 /* Initialize rc_layout_options_t with ABI-safe defaults. */

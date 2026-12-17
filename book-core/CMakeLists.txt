@@ -193,6 +193,10 @@ target_include_directories(book_core
 )
 
 target_compile_features(book_core PUBLIC cxx_std_20)
+if(CMAKE_SYSTEM_NAME STREQUAL "OHOS")
+    # The OHOS libc++ gates C++20 range algorithms behind this opt-in.
+    target_compile_definitions(book_core PRIVATE _LIBCPP_ENABLE_EXPERIMENTAL)
+endif()
 target_include_directories(book_core PRIVATE third_party/woff2/src)
 target_link_libraries(book_core PRIVATE bookcore_zlib bookcore_woff2)
 target_compile_definitions(book_core PUBLIC BOOKCORE_ENABLE_MOBI=$<BOOL:${BOOKCORE_ENABLE_MOBI}>)
@@ -209,6 +213,8 @@ if (BOOKCORE_BUILD_HTML)
     target_sources(book_core PRIVATE src/epub_fixed.cpp src/epub_svg_styles.cpp src/epub_overlay_index.cpp src/html_reading.cpp src/html_reading_dom.cpp)
     if (BOOKCORE_BUILD_TEXT AND BOOKCORE_BUILD_BIDI)
         target_sources(book_core PRIVATE
+            src/html_renderer.cpp
+            src/html_native_text.cpp
             src/html_flow.cpp
             src/html_flow_checkpoint.cpp
             src/html_flow_columns.cpp
@@ -230,7 +236,7 @@ if (BOOKCORE_BUILD_HTML)
         )
     endif()
     target_sources(book_core PRIVATE src/html_document.cpp src/html_plate.cpp src/html_scene_cache.cpp src/html_pagination.cpp src/html_interaction.cpp src/html_math.cpp src/html_fonts.cpp src/html_text.cpp src/html_paint.cpp src/html_gradient.cpp src/hyphenation.cpp ${bookcore_hyphen_sources} src/svg.cpp)
-    target_link_libraries(book_core PRIVATE litehtml bookcore_unibreak lunasvg)
+    target_link_libraries(book_core PRIVATE litehtml bookcore_unibreak lunasvg plutovg)
 endif()
 if (BOOKCORE_BUILD_TEXT)
     target_sources(book_core PRIVATE src/text_engine.cpp)
@@ -406,7 +412,17 @@ if (BOOKCORE_BUILD_TESTS)
             set_target_properties(book_core_c_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON LINKER_LANGUAGE CXX)
             add_test(NAME book_core_c_abi_test COMMAND book_core_c_abi_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
-            list(APPEND bookcore_test_targets book_core_c_abi_test)
+            add_executable(book_core_c_fonts_test tests/reader_core_c_fonts_test.cpp)
+            target_link_libraries(book_core_c_fonts_test PRIVATE book_core)
+            add_test(NAME book_core_c_fonts_test COMMAND book_core_c_fonts_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf")
+            list(APPEND bookcore_test_targets book_core_c_abi_test book_core_c_fonts_test)
+            add_executable(book_core_sdk_test ../examples/sdk/main.cpp)
+            target_link_libraries(book_core_sdk_test PRIVATE book_core)
+            add_test(NAME book_core_sdk_test COMMAND book_core_sdk_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf")
         endif()
 
         # Opt in explicitly. Timing varies by host and is not a CTest gate.

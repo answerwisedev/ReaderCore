@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(reader_sdk_demo LANGUAGES C CXX)
+include("${PACKAGE}/ReaderCoreBinary.cmake")
+add_executable(reader_sdk_demo main.cpp)
+target_compile_features(reader_sdk_demo PRIVATE cxx_std_20)
+target_link_libraries(reader_sdk_demo PRIVATE book_core)

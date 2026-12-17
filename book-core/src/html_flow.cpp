@@ -1957,7 +1957,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
             else float_parts.clear();
             return true;
         }
-        const auto paint_caption = [&](float cap_y) {
+        const auto paint_caption = [&, width = width](float cap_y) {
             const float cap_x = x + f.caption_start;
             const auto label_width = f.text_only ? width : caption_width;
             if (opening && caption > 0) anchor(f.caption_id, axes.map(cap_x, cap_y, label_width, caption, slot));

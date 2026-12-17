@@ -1,6 +1,8 @@
-#include "painter.h"
-#include "resources.h"
-#include "text_platform.h"
+#include "book/core/html_renderer.h"
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <map>
+#include <cstring>
 
 #include <plutovg.h>
 #include FT_OUTLINE_H
@@ -11,7 +13,7 @@
 #include <numbers>
 #include <stdexcept>
 
-namespace reader_render {
+namespace bookcore::html {
 namespace {
 using namespace bookcore::html;
 using K = CommandKind;
@@ -40,7 +42,7 @@ void color(plutovg_canvas_t* ctx, std::uint32_t argb) {
 // Snap only ink and clips coincident with the trim. Keep glyphs, gradients
 // and the interior of the artwork in the original uniform transform.
 struct FixedPage {
-    TextPlatform& platform;
+    PaintFonts& platform;
     Box destination, clip;
     float scale;
 
@@ -136,7 +138,7 @@ void fill_glyphs(plutovg_canvas_t* ctx, std::vector<GlyphPath>& paths) {
     }
 }
 
-void draw_text(plutovg_canvas_t* ctx, const Command& command, TextPlatform& platform,
+void draw_text(plutovg_canvas_t* ctx, const Command& command, PaintFonts& platform,
                bool allow_batches = false) {
     if (command.text.empty()) return;
     if (!command.shaped_text) throw std::runtime_error("Text command has no glyph data");
@@ -199,6 +201,9 @@ void draw_text(plutovg_canvas_t* ctx, const Command& command, TextPlatform& plat
 }
 
 void texture(plutovg_canvas_t* ctx, bookcore::svg::Raster& image, const Box& target) {
+    if (image.width <= 0 || image.height <= 0 || image.width > 16384 || image.height > 16384 ||
+        image.pixels.size() != std::size_t(image.width) * image.height)
+        throw std::invalid_argument("Invalid raster dimensions or storage");
     Surface surface(plutovg_surface_create_for_data(
         reinterpret_cast<unsigned char*>(image.pixels.data()), image.width, image.height,
         image.width * 4), plutovg_surface_destroy);
@@ -341,16 +346,51 @@ struct Layer {
 };
 } // namespace
 
-struct Painter::Impl {
+struct MemoryPaintFonts::Impl {
+    FT_Library library{};
+    struct Face {
+        std::vector<std::uint8_t> data;
+        FT_Face handle{};
+        ~Face() { if (handle) FT_Done_Face(handle); }
+    };
+    std::map<std::string, Face> faces;
+    std::size_t bytes{};
+    Impl() { if (FT_Init_FreeType(&library)) throw std::runtime_error("FreeType initialization failed"); }
+    ~Impl() { faces.clear(); FT_Done_FreeType(library); }
+};
+MemoryPaintFonts::MemoryPaintFonts() : impl_(std::make_unique<Impl>()) {}
+MemoryPaintFonts::~MemoryPaintFonts() = default;
+void MemoryPaintFonts::add(std::string source, std::span<const std::uint8_t> data) {
+    if (source.empty() || data.empty() || impl_->faces.contains(source))
+        throw std::invalid_argument("Invalid or duplicate paint font");
+    if (data.size() > 32u << 20 || impl_->bytes + data.size() > 128u << 20 || impl_->faces.size() >= 64)
+        throw std::length_error("Paint font budget exceeded");
+    auto& face = impl_->faces[source];
+    try {
+        face.data.assign(data.begin(), data.end());
+        if (FT_New_Memory_Face(impl_->library, face.data.data(), static_cast<FT_Long>(data.size()), 0, &face.handle))
+            throw std::invalid_argument("Invalid paint font");
+        impl_->bytes += data.size();
+    } catch (...) { impl_->faces.erase(source); throw; }
+}
+FT_Face MemoryPaintFonts::face(const GlyphFont& font) const {
+    if (font.collection_index || !font.axes.empty()) throw std::invalid_argument("Unsupported paint font variation");
+    if (!impl_->faces.contains(font.source)) throw std::invalid_argument("Missing paint font: " + font.source);
+    return impl_->faces.at(font.source).handle;
+}
+
+struct Painter::Impl final : PageCanvas {
     int width, height;
-    const Resources& resources;
-    TextPlatform& platform;
+    const PaintResources& resources;
+    PaintFonts& platform;
     std::vector<Layer> layers;
     std::set<std::string> warnings;
     int effect_pixels_left = 64000000;
 
-    Impl(int w, int h, const Resources& book, TextPlatform& fonts)
+    Impl(int w, int h, const PaintResources& book, PaintFonts& fonts)
         : width(w), height(h), resources(book), platform(fonts) {
+        if (w < 1 || h < 1 || w > 16384 || h > 16384 || w * h > 32000000)
+            throw std::invalid_argument("Invalid page surface dimensions");
         layers.push_back({canvas(w, h), 1});
         plutovg_canvas_set_rgb(context(), 1, 1, 1);
         plutovg_canvas_paint(context());
@@ -494,7 +534,26 @@ struct Painter::Impl {
         }
     }
 
-    void draw(const Scene& scene, const Command& c, float page_top, const FixedPage* fixed = nullptr) {
+    void begin(const Box& content, const Box& dst, const Box& src) override {
+        auto* ctx = context();
+        plutovg_canvas_save(ctx);
+        clip(ctx, content);
+        clip(ctx, dst);
+        plutovg_canvas_translate(ctx, dst.x - src.x, dst.y - src.y);
+    }
+    void highlight(const Box& b) override {
+        color(context(), 0x66ffcd36);
+        plutovg_canvas_fill_rect(context(), b.x, b.y, b.width, b.height);
+    }
+    void end() override {
+        if (layers.size() != 1 || layers.front().clips)
+            throw std::runtime_error("Unbalanced display list");
+        plutovg_canvas_restore(context());
+    }
+    void draw(const Scene& scene, const Command& c, float page_top) override {
+        draw(scene, c, page_top, nullptr);
+    }
+    void draw(const Scene& scene, const Command& c, float page_top, const FixedPage* fixed) {
         auto* ctx = context();
         if (c.kind == K::Restore) {
             if (!layers.back().clips) throw std::runtime_error("Unbalanced clip");
@@ -562,22 +621,23 @@ struct Painter::Impl {
     }
 };
 
-Painter::Painter(int w, int h, const Resources& resources, TextPlatform& platform)
+Painter::Painter(int w, int h, const PaintResources& resources, PaintFonts& platform)
     : impl_(std::make_unique<Impl>(w, h, resources, platform)) {}
 Painter::~Painter() = default;
 
 void Painter::paint(const Scene& scene, const PageComposition& composition,
                     const std::vector<Box>& highlights) {
-    auto* ctx = impl_->context();
+    replay_page(scene, composition, *impl_, highlights);
+}
+
+void replay_page(const Scene& scene, const PageComposition& composition,
+                 PageCanvas& canvas, std::span<const Box> highlights) {
     for (const auto& fragment : composition.fragments) {
         if (fragment.source_scene) throw std::runtime_error("External scene unavailable");
         const auto& dst = fragment.destination;
         const auto& src = fragment.source;
         const bool edge = fragment.kind == PageFragmentKind::TableFragmentEdge;
-        plutovg_canvas_save(ctx);
-        clip(ctx, composition.content_clip);
-        clip(ctx, dst);
-        plutovg_canvas_translate(ctx, dst.x - src.x, dst.y - src.y);
+        canvas.begin(composition.content_clip, dst, src);
         for (const auto& c : scene.commands) {
             const bool state = c.kind == K::Clip || c.kind == K::ClipPath || c.kind == K::Restore ||
                                c.kind == K::OpacityBegin || c.kind == K::OpacityEnd;
@@ -586,21 +646,26 @@ void Painter::paint(const Scene& scene, const PageComposition& composition,
             // Shadow command boxes already include their visible blur extent.
             if (!state && !c.viewport_fixed &&
                 (c.box.y > src.y + src.height || c.box.y + c.box.height < src.y)) continue;
-            impl_->draw(scene, c, src.y - dst.y);
+            canvas.draw(scene, c, src.y - dst.y);
         }
-        if (impl_->layers.size() != 1 || impl_->layers.front().clips)
-            throw std::runtime_error("Unbalanced display list");
-        if (!edge) {
-            color(ctx, 0x66ffcd36);
-            for (const auto& b : highlights)
-                plutovg_canvas_fill_rect(ctx, b.x, b.y, b.width, b.height);
-        }
-        plutovg_canvas_restore(ctx);
+        if (!edge) for (const auto& b : highlights) canvas.highlight(b);
+        canvas.end();
     }
 }
 
+svg::Raster Painter::pixels() const {
+    const auto* surface = plutovg_canvas_get_surface(impl_->context());
+    const auto* data = plutovg_surface_get_data(surface);
+    const int stride = plutovg_surface_get_stride(surface);
+    svg::Raster out{impl_->width, impl_->height, {}};
+    out.pixels.resize(std::size_t(out.width) * out.height);
+    for (int y = 0; y < out.height; ++y)
+        std::memcpy(out.pixels.data() + y * out.width, data + y * stride, out.width * 4);
+    return out;
+}
+
 void Painter::paint_fixed(const Scene& scene, const Box& destination, float scale,
-                          const std::vector<Box>& highlights, TextPlatform& page_platform) {
+                          const std::vector<Box>& highlights, PaintFonts& page_platform) {
     const auto& d = destination;
     if (!(scale > 0 && d.width > 0 && d.height > 0) || !std::isfinite(scale) ||
         !std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.x + d.width) ||

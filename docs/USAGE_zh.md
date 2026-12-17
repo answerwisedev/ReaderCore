@@ -441,6 +441,16 @@ if (rc_layout_create(xhtml, xhtml_len, "ch01.xhtml", fonts, &opt, &session, err,
 }
 rc_font_bundle_destroy(fonts);
 ```
+
+ABI 1 新增能力位 `rc_features() & RC_FEATURE_FONT_STYLES`。使用含新符号的 SDK 时，可以在创建布局前注册同一家族的多个字形，例如
+```c
+rc_status_t status = rc_font_bundle_add_face(fonts, bold_bytes, bold_len,
+    "MainFont-Bold", "MainFont", 700, 0, err, sizeof(err));
+```
+请检查每次注册的返回值。来源标识必须唯一，家族名不能为空，字重为 1–1000，斜体标志为 0 或 1。按 CSS 家族顺序、斜体是否匹配、字重差距排序，同分按注册顺序，缺字按此顺序回退。只折叠 ASCII 字母大小写。旧接口将传入的非空名称同时用作来源和家族，默认 400 正体，重复来源现在会报错。每束最多 64 个字体，每个最多 32 MiB，合计最多 128 MiB。宿主需自行注册书内字体。
+
+C++ 宿主可继承 [NativeTextPlatform](../book-core/include/book/core/html_native_text.h)，实现资源读取和选字，通过 `register_style` 注册字体序列。每个实例最多注册 4096 次样式。
+
 `rc_layout_create` 适合样式自包含的章节。它不会从文件系统读取资源，外链样式可能被忽略。对 EPUB 章节，使用 `rc_layout_create_with_resources`，在 options 后传入 `rc_resources_t` 指针。设置 `struct_size = sizeof(rc_resources_t)`，由宿主通过 `resolve` 在书内解析相对路径，用 `read_css` 和 `image_size` 返回 CSS 和图片固有尺寸。限制访问范围，避免直接打开书中指定的任意路径或网址。回调同步执行，不得抛异常。返回的字符串至少保留到下一次回调或排版调用结束。资源查询失败会返回 `RC_ERR_NOT_FOUND`。示例见 [C11 测试](../book-core/tests/reader_core_c_test.c)。
 
 

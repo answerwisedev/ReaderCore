@@ -1,5 +1,7 @@
 # ReaderCore
 
+[2.0 SDK downloads and standalone example](examples/sdk/README.md)
+
 **Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**
 
 English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** · **[Runnable Example](./examples/quickstart_demo.cpp)** · **[Render a page](./examples/render/README.md)**
@@ -253,7 +255,7 @@ Supported target slices out of the box:
 
 ## Versioning
 
-`VERSION` is the single source of truth, paired with matching Git tags (e.g. `v1.2.1`):
+`VERSION` is the single source of truth, paired with matching Git tags (e.g. `v2.0.0`):
 
 - **Patch (`x.y.Z`)**: Bug fixes with unchanged layout output and public APIs.
 - **Minor (`x.Y.0`)**: Backward-compatible new capabilities.

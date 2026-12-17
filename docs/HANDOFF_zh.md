@@ -1,6 +1,6 @@
 # ReaderCore 2.0 开发交接
 
-更新于 2026 年 12 月 17 日。此文面向接手实现的开发者和下一位验收者。请从这里开始，再读[技术规划](ROADMAP_zh.md)、[验收清单](ACCEPTANCE_zh.md)和 [Flow 能力边界](../conformance/experiments/flow.md#scope-and-known-limits)。
+当前版本请先读[第五阶段交付记录](PHASE5_SDK_zh.md)。下文保留 2026 年 12 月 17 日早期快照的交接背景。此文面向接手实现的开发者和下一位验收者。请从这里开始，再读[技术规划](ROADMAP_zh.md)、[验收清单](ACCEPTANCE_zh.md)和 [Flow 能力边界](../conformance/experiments/flow.md#scope-and-known-limits)。
 
 ## 先确认手中是哪份代码
 

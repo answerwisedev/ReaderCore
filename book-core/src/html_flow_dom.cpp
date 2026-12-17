@@ -1417,8 +1417,8 @@ Model read_model(const Element& root, Scene& scene, Platform& platform,
     });
     const auto& m = body->css().get_margins();
     const auto& p = body->css().get_padding();
-    const auto side = [&](const auto& a, const auto& b) {
-        return std::max(0.f, a.calc_percent(axes.width) + b.calc_percent(axes.width));
+    const auto side = [width = axes.width](const auto& a, const auto& b) {
+        return std::max(0.f, a.calc_percent(width) + b.calc_percent(width));
     };
     axes.left = side(m.left, p.left);
     axes.right = side(m.right, p.right);

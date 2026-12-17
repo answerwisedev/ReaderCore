@@ -462,6 +462,16 @@ if (rc_layout_create(xhtml, xhtml_len, "ch01.xhtml", fonts, &opt, &session, err,
 }
 rc_font_bundle_destroy(fonts);
 ```
+
+ABI 1 adds the capability bit `rc_features() & RC_FEATURE_FONT_STYLES`. When linking against an SDK with the new symbol, register additional faces before creating the layout, for example
+```c
+rc_status_t status = rc_font_bundle_add_face(fonts, bold_bytes, bold_len,
+    "MainFont-Bold", "MainFont", 700, 0, err, sizeof(err));
+```
+Check every registration result. Supply a unique source, nonempty family, weight 1–1000 and italic flag 0 or 1. Selection and glyph fallback follow CSS family order (ASCII case folding), italic match, nearest weight and finally registration order. The legacy API uses a supplied nonempty name for both source and family with weight 400 upright. Duplicate sources now fail. Each bundle accepts up to 64 faces, 32 MiB per face and 128 MiB total. Hosts must register embedded fonts themselves.
+
+C++ hosts can derive from [NativeTextPlatform](../book-core/include/book/core/html_native_text.h), implement resource access and font selection, and pass ordered faces to `register_style` (4096 registrations per instance).
+
 Use `rc_layout_create` for self-contained chapters. It does no file I/O and can ignore external styles. For EPUB, pass an `rc_resources_t` pointer after options to `rc_layout_create_with_resources`. Set `struct_size = sizeof(rc_resources_t)`. Resolve relative paths within the book using `resolve`, then supply CSS and intrinsic dimensions through `read_css` and `image_size`. Restrict access to trusted book resources. All callbacks are synchronous and must never throw. Keep returned strings valid until the next callback or the end of layout. Failed resource lookups return `RC_ERR_NOT_FOUND`. See the [C11 test](../book-core/tests/reader_core_c_test.c).
 
 

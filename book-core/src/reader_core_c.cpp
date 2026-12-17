@@ -4,6 +4,7 @@
 #if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
 #include "book/core/html_interaction.h"
 #include "book/core/html_layout.h"
+#include "book/core/html_native_text.h"
 #include "html_scene_limits.h"
 #include "book/core/html_pagination.h"
 #include "book/core/html_scene_cache.h"
@@ -13,10 +14,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -42,8 +46,13 @@ char* dup_cstr(const std::string& s) {
 #if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
 struct rc_font_bundle_t {
     bookcore::text::TextEngine engine;
-    std::vector<bookcore::text::FontFace> faces;
-    std::vector<bookcore::html::GlyphFont> descriptors;
+    struct Face {
+        bookcore::text::FontFace shaper;
+        bookcore::html::GlyphFont descriptor;
+        std::string family;
+    };
+    std::vector<Face> faces;
+    std::size_t bytes = 0;
 };
 
 struct rc_layout_session_t {
@@ -57,37 +66,37 @@ using namespace bookcore::html;
 
 struct MissingResource : std::runtime_error { using std::runtime_error::runtime_error; };
 
-struct BundlePlatform final : Platform {
-    const rc_font_bundle_t& bundle;
-    std::uint32_t next_id = 1;
-    std::vector<float> sizes;
+std::string family_key(std::string name) {
+    for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return name;
+}
 
+struct BundlePlatform final : NativeTextPlatform {
+    const rc_font_bundle_t& bundle;
     const rc_resources_t* resources;
     BundlePlatform(const rc_font_bundle_t& b, const rc_resources_t* r) : bundle(b), resources(r) {}
 
     void font_face(const FontFace&) override {}
-    Font font(const std::vector<std::string>&, float size, int, bool, int, float,
-              const std::vector<FontFeature>&) override {
-        const auto id = next_id++;
-        sizes.push_back(size);
-        if (!bundle.faces.empty()) {
-            const auto m = bundle.faces.front().metrics(size);
-            return {id, m.ascent, m.descent, m.x_height > 0 ? m.x_height : size * 0.5f, size * 0.5f};
+    Font font(const std::vector<std::string>& families, float size, int weight, bool italic,
+              int, float spacing, const std::vector<FontFeature>& features) override {
+        std::vector<std::string> keys;
+        for (const auto& name : families) keys.push_back(family_key(name));
+        using Face = rc_font_bundle_t::Face;
+        std::vector<const Face*> order;
+        for (const auto& face : bundle.faces) order.push_back(&face);
+        const auto rank = [&](const Face* face) {
+            const auto& d = face->descriptor;
+            return std::tuple{std::find(keys.begin(), keys.end(), face->family) - keys.begin(),
+                              d.italic != italic, std::abs(int(d.weight) - weight)};
+        };
+        std::stable_sort(order.begin(), order.end(),
+                         [&](auto a, auto b) { return rank(a) < rank(b); });
+        FlowFonts fonts;
+        for (const auto* face : order) {
+            fonts.faces.push_back(face->shaper);
+            fonts.descriptors.push_back(face->descriptor);
         }
-        return {id, size * 0.8f, size * 0.2f, size * 0.5f, size * 0.5f};
-    }
-    float measure(const std::string& text, std::uint32_t font_id) override {
-        const float size = (font_id > 0 && font_id <= sizes.size()) ? sizes[font_id - 1] : 16.f;
-        if (bundle.faces.empty()) return static_cast<float>(text.size()) * size * 0.5f;
-        bookcore::text::ShapeRequest req;
-        req.utf8 = text;
-        req.font_size = size;
-        const auto shaped = bookcore::text::shape_with_fallback(bundle.faces, req);
-        float advance = 0;
-        for (const auto& run : shaped.runs) {
-            for (const auto& g : run.glyphs.glyphs) advance += g.x_advance;
-        }
-        return advance;
+        return register_style(std::move(fonts), size, spacing, features);
     }
     std::string resolve(const std::string& ref, const std::string& base) override {
         if (!resources || ref.empty() || ref.front() == '#') return ref;
@@ -145,7 +154,52 @@ uint32_t rc_features(void) {
 #if BOOKCORE_ENABLE_MOBI
     mask |= RC_FEATURE_MOBI;
 #endif
+#if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+    mask |= RC_FEATURE_FONT_STYLES | RC_FEATURE_SCENE_VALIDATION;
+#endif
     return mask;
+}
+
+uint32_t rc_scene_cache_version(void) {
+#if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+    return scene_cache_version;
+#else
+    return 0;
+#endif
+}
+
+rc_status_t rc_scene_validate(const uint8_t* bytes, size_t len, char* err, size_t err_cap) {
+    write_error(err, err_cap, "");
+#if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+    if (!bytes || !len) {
+        write_error(err, err_cap, "Missing scene cache");
+        return RC_ERR_INVALID_ARG;
+    }
+    if (len > 256u * 1024 * 1024) {
+        write_error(err, err_cap, "Scene exceeds 256 MiB");
+        return RC_ERR_LIMIT;
+    }
+    try {
+        (void)deserialize_scene({bytes, len});
+        return RC_OK;
+    } catch (const std::invalid_argument& e) {
+        write_error(err, err_cap, e.what());
+        return RC_ERR_INVALID_ARG;
+    } catch (const std::length_error& e) {
+        write_error(err, err_cap, e.what());
+        return RC_ERR_LIMIT;
+    } catch (const std::exception& e) {
+        write_error(err, err_cap, e.what());
+        return RC_ERR_INTERNAL;
+    } catch (...) {
+        write_error(err, err_cap, "Unknown scene error");
+        return RC_ERR_INTERNAL;
+    }
+#else
+    (void)bytes; (void)len;
+    write_error(err, err_cap, "Scene cache unavailable");
+    return RC_ERR_UNSUPPORTED;
+#endif
 }
 
 void rc_free(void* ptr) { std::free(ptr); }
@@ -173,18 +227,40 @@ rc_status_t rc_font_bundle_add_memory(rc_font_bundle_t* bundle,
                                       const uint8_t* data, size_t size,
                                       const char* name,
                                       char* err, size_t err_cap) {
+    if (name && *name)
+        return rc_font_bundle_add_face(bundle, data, size, name, name, 400, 0, err, err_cap);
+#if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+    if (bundle && !bundle->faces.empty()) {
+        char key[48];
+        std::snprintf(key, sizeof(key), "memory-font-%zu", bundle->faces.size());
+        return rc_font_bundle_add_face(bundle, data, size, key, "memory-font", 400, 0, err, err_cap);
+    }
+#endif
+    return rc_font_bundle_add_face(bundle, data, size, "memory-font", "memory-font", 400, 0, err, err_cap);
+}
+
+rc_status_t rc_font_bundle_add_face(rc_font_bundle_t* bundle,
+                                    const uint8_t* data, size_t size,
+                                    const char* source, const char* family,
+                                    uint16_t weight, int italic,
+                                    char* err, size_t err_cap) {
     write_error(err, err_cap, "");
 #if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
-    if (!bundle || !data || size == 0) {
-        write_error(err, err_cap, "Invalid font bundle or empty font buffer");
+    if (!bundle || !data || size == 0 || !source || !*source || !family || !*family ||
+        weight < 1 || weight > 1000 || (italic != 0 && italic != 1)) {
+        write_error(err, err_cap, "Invalid font data, source, family or style");
         return RC_ERR_INVALID_ARG;
     }
     try {
-        std::vector<std::uint8_t> bytes(data, data + size);
-        auto face = bundle->engine.load_font(bytes);
-        bundle->faces.push_back(std::move(face));
-        bundle->descriptors.push_back({name ? std::string(name) : std::string("memory-font"),
-                                       0, 400, false, {}});
+        if (bundle->faces.size() >= 64 || size > 32u * 1024 * 1024 ||
+            size > 128u * 1024 * 1024 - bundle->bytes)
+            throw std::length_error("Font budget exceeded (64 faces, 32 MiB each, 128 MiB total)");
+        for (const auto& face : bundle->faces)
+            if (face.descriptor.source == source)
+                throw std::invalid_argument("Duplicate font source");
+        auto face = bundle->engine.load_font(std::span<const uint8_t>(data, size));
+        bundle->faces.push_back({std::move(face), {source, 0, weight, italic != 0, {}}, family_key(family)});
+        bundle->bytes += size;
         return RC_OK;
     } catch (const std::invalid_argument& e) {
         write_error(err, err_cap, e.what());
@@ -197,7 +273,7 @@ rc_status_t rc_font_bundle_add_memory(rc_font_bundle_t* bundle,
         return RC_ERR_INTERNAL;
     }
 #else
-    (void)bundle; (void)data; (void)size; (void)name;
+    (void)bundle; (void)data; (void)size; (void)source; (void)family; (void)weight; (void)italic;
     write_error(err, err_cap, "HTML/text engine disabled at build time");
     return RC_ERR_UNSUPPORTED;
 #endif
@@ -241,8 +317,8 @@ rc_status_t rc_layout_create_with_resources(const char* source_utf8, size_t sour
         if (options->reader_css && std::strlen(options->reader_css) > detail::reader_style_limit)
             throw std::length_error("Reader stylesheet exceeds 256 KiB");
         BundlePlatform platform(*fonts, resources);
-        FlowFontResolver resolve = [fonts](std::uint32_t) {
-            return FlowFonts{fonts->faces, fonts->descriptors};
+        FlowFontResolver resolve = [&platform](std::uint32_t id) {
+            return platform.flow_fonts(id);
         };
         AutoLayoutOptions opt;
         switch (options->engine) {

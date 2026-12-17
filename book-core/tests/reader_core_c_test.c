@@ -48,6 +48,7 @@ int main(int argc, char** argv) {
     assert((features & RC_FEATURE_HTML) != 0);
     assert((features & RC_FEATURE_TEXT) != 0);
     assert((features & RC_FEATURE_BIDI) != 0);
+    assert((features & RC_FEATURE_FONT_STYLES) != 0);
 
     size_t font_len = 0;
     uint8_t* font_bytes = read_file_bytes(argv[1], &font_len);
@@ -56,6 +57,8 @@ int main(int argc, char** argv) {
     assert(fonts != NULL);
     char err[256] = {0};
     assert(rc_font_bundle_add_memory(fonts, font_bytes, font_len, "FieldJP", err, sizeof(err)) == RC_OK);
+    assert(rc_font_bundle_add_face(fonts, font_bytes, font_len, "FieldJP-bold", "FieldJP",
+                                   700, 0, err, sizeof(err)) == RC_OK);
     free(font_bytes);
 
     /* 1. Flow-first Auto resolves vertical Japanese ruby chapter to Flow and preserves quotes across reflow. */
@@ -78,6 +81,15 @@ int main(int argc, char** argv) {
     size_t blob_len = 0;
     assert(rc_layout_serialize_scene(s1, &blob, &blob_len, err, sizeof(err)) == RC_OK);
     assert(blob != NULL && blob_len > 16);
+    assert((features & RC_FEATURE_SCENE_VALIDATION) && rc_scene_cache_version() == 36);
+    assert(rc_scene_validate(blob, blob_len, err, sizeof(err)) == RC_OK && !*err);
+    assert(rc_scene_validate(blob, SIZE_MAX, err, sizeof(err)) == RC_ERR_LIMIT);
+    assert(rc_scene_validate(blob, 6, err, sizeof(err)) == RC_ERR_INVALID_ARG && *err);
+    blob[8] ^= 1;
+    assert(rc_scene_validate(blob, blob_len, err, sizeof(err)) == RC_ERR_INVALID_ARG && strstr(err, "version"));
+    blob[8] ^= 1;
+    blob[blob_len-1] ^= 1;
+    assert(rc_scene_validate(blob, blob_len, err, sizeof(err)) == RC_ERR_INVALID_ARG && strstr(err, "checksum"));
     rc_free(blob);
 
     /* Capture quote in vertical-rl and verify after reflowing into horizontal-tb! */

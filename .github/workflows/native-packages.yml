@@ -6,9 +6,19 @@ on:
     paths:
       - '.github/workflows/native-packages.yml'
       - 'packaging/**'
+      - 'examples/sdk/**'
+      - 'book-core/src/html_renderer.cpp'
       - 'CMakeLists.txt'
       - 'book-core/CMakeLists.txt'
-      - 'book-core/include/book/core/mobi_publication.h'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'VERSION'
+      - 'book-core/include/**'
+      - 'book-core/src/reader_core_c.cpp'
+      - 'book-core/src/html_native_text.cpp'
+      - 'book-core/tests/reader_core_c*'
+      - 'dictionary-core/include/**'
+      - 'reader-domain/include/**'
       - 'book-core/src/mobi_publication.cpp'
       - 'book-core/tests/mobi_publication_test.cpp'
       - 'book-core/third_party/libmobi/**'
@@ -37,4 +47,4 @@ jobs:
           cmake --build build-mobi-off --parallel 4
           ctest --test-dir build-mobi-off --output-on-failure
       - name: Check both package variants and mixed archives
-        run: python3 packaging/test_native.py build-mobi-on build-mobi-off
+        run: python3 packaging/test_native.py build-mobi-on build-mobi-off --npm-pack
