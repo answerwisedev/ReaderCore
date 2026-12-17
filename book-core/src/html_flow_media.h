@@ -69,6 +69,22 @@ struct FlowImage {
     }
 };
 
+// Fit a group without changing the relative scale of its members. Round
+// block sizes toward zero so their sum stays within the reserved space.
+inline double scale_images(std::vector<Box>& boxes, double scale) {
+    double total = 0;
+    for (auto& box : boxes) {
+        const double height = box.height * scale;
+        box.width = static_cast<float>(box.width * scale);
+        box.height = static_cast<float>(height);
+        if (box.height > height) box.height = std::nextafter(box.height, 0.f);
+        if (!(box.width > 0 && box.height > 0))
+            throw std::length_error("Image cannot fit in the available area");
+        total += box.height;
+    }
+    return total;
+}
+
 struct FlowFigure {
     std::vector<FlowImage> images;
     FloatSide side = FloatSide::None;

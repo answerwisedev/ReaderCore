@@ -232,7 +232,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
     static constexpr std::uint32_t magic = 0x06464c42; // BLF version 6
     // Page choices also depend on UA defaults and fragmentation policy.
     // Invalidate older choices without changing the binary field layout.
-    static constexpr std::uint32_t layout_revision = 15;
+    static constexpr std::uint32_t layout_revision = 16;
 
     std::uint64_t identity(std::string_view revision) const {
         if (revision.empty()) throw std::invalid_argument("Flow needs an external resource revision");
@@ -1338,6 +1338,12 @@ struct FlowCursor::Impl : ParagraphBuffer {
             // The separate table check accounts for parallel cells.
             if (blocks[b].table) return true;
             for (auto kid = kids.rbegin(); kid != kids.rend(); ++kid) {
+                // Check the actual paint tail. A leading caption is
+                // followed by the last picture, not by its own text.
+                const auto* figure = kid->figure.get();
+                const bool has_picture = figure && !figure->text_only && !figure->images.empty();
+                if (has_picture && figure->caption_before)
+                    return image(figure->images.back().path);
                 const auto& pieces = kid->pieces;
                 for (auto it = pieces.rbegin(); it != pieces.rend(); ++it) {
                     if (it->image) return image(it->image->path);
@@ -1355,12 +1361,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
                         }
                     }
                 }
-            }
-            if (blocks[b].figure && !blocks[b].figure->text_only && !blocks[b].figure->images.empty())
-                return image(blocks[b].figure->images.back().path);
-            for (auto kid = blocks[b].child_blocks.rbegin(); kid != blocks[b].child_blocks.rend(); ++kid) {
-                if (kid->figure && !kid->figure->text_only && !kid->figure->images.empty())
-                    return image(kid->figure->images.back().path);
+                if (has_picture) return image(figure->images.back().path);
             }
         }
         return tail == prefix.commands.rend();
@@ -1776,11 +1777,15 @@ struct FlowCursor::Impl : ParagraphBuffer {
         const auto limit = inner_extent(inner_extent(fresh, f.margin.vertical()), f.padding.vertical());
         const auto max_width = f.width > 0 ? f.width : available;
         std::vector<Box> boxes;
-        float max_img_w = 0, total_img_h = 0, total_margin_v = 0;
+        float max_img_w = 0, total_margin_v = 0;
+        double total_img_h = 0;
         if (!f.text_only) {
+            // Apply the page-height constraint to the group once, after
+            // CSS sizing. Capping each member first distorts relative sizes.
+            const auto image_limit = f.images.size() > 1 ? std::numeric_limits<float>::infinity() : limit;
             boxes.reserve(f.images.size());
             for (const auto& img : f.images) {
-                boxes.push_back(img.size(platform, max_width, limit));
+                boxes.push_back(img.size(platform, max_width, image_limit));
                 max_img_w = std::max(max_img_w, boxes.back().width + img.margin.horizontal());
                 total_img_h += boxes.back().height;
                 total_margin_v += img.margin.vertical();
@@ -1822,18 +1827,10 @@ struct FlowCursor::Impl : ParagraphBuffer {
             const auto remaining = inner_extent(inner_extent(limit, label), total_margin_v);
             if (remaining <= 0) throw std::length_error("No space for captioned image");
             if (total_img_h > remaining) {
-                const double scale = double(remaining) / total_img_h;
-                total_img_h = 0;
-                for (auto& img_box : boxes) {
-                    img_box.width = static_cast<float>(img_box.width * scale);
-                    img_box.height = static_cast<float>(img_box.height * scale);
-                    if (!(img_box.width > 0 && img_box.height > 0))
-                        throw std::length_error("Image cannot fit in the available area");
-                    total_img_h += img_box.height;
-                }
+                total_img_h = detail::scale_images(boxes, double(remaining) / total_img_h);
             }
         }
-        const auto picture = f.text_only ? 0.f : total_img_h + total_margin_v;
+        const auto picture = f.text_only ? 0.f : static_cast<float>(total_img_h) + total_margin_v;
         const auto h = (multi_box ? multi_box->height : picture + label) + f.padding.vertical();
         const auto w = width + f.padding.horizontal();
         const auto outer_width = w + f.margin.horizontal();

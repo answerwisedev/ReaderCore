@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace bookcore::html::flow {
@@ -63,12 +64,11 @@ MeasuredFloatBox layout_children_pass(
                 throw std::length_error("Invalid nested figure dimensions inside float");
 
             const float max_w = cf.width > 0 ? std::min(cf.width, avail) : avail;
-            float max_img_w = 0, total_img_h = 0, total_margin_v = 0;
+            float max_img_w = 0, total_margin_v = 0;
             item.images.reserve(cf.images.size());
             for (const auto& img : cf.images) {
-                item.images.push_back(img.size(platform, max_w, limit));
+                item.images.push_back(img.size(platform, max_w, std::numeric_limits<float>::infinity()));
                 max_img_w = std::max(max_img_w, item.images.back().width + img.margin.horizontal());
-                total_img_h += item.images.back().height;
                 total_margin_v += img.margin.vertical();
             }
             const float inner_w = cf.width > 0 ? max_w : std::min(avail, max_img_w);
@@ -82,20 +82,9 @@ MeasuredFloatBox layout_children_pass(
                 item.lines = std::move(laid.lines);
             }
             const float label = cap_h + cf.caption_gap + cf.caption_after;
-            if (label > 0 || item.images.size() > 1) {
-                const float remaining = inner_extent(inner_extent(limit, label), total_margin_v);
-                if (remaining <= 0) throw std::length_error("No space for captioned image inside float");
-                if (total_img_h > remaining) {
-                    const double scale = double(remaining) / total_img_h;
-                    total_img_h = 0;
-                    for (auto& img_box : item.images) {
-                        img_box.width = static_cast<float>(img_box.width * scale);
-                        img_box.height = static_cast<float>(img_box.height * scale);
-                        total_img_h += img_box.height;
-                    }
-                }
-            }
-            const float pic_h = total_img_h + total_margin_v;
+            // Reserve non-scaling geometry first. All pictures share
+            // the remaining space after the last sibling is measured.
+            const float pic_h = total_margin_v;
             item.fig_w = inner_w + cf.padding.horizontal();
             item.fig_h = pic_h + label + cf.padding.vertical();
             item.fig_x = child.content.start + cf.margin.left;
@@ -165,6 +154,25 @@ MeasuredFloatBox measure_float_children(
         measured = layout_children_pass(container, widest, max_height, platform,
                                         layout_paragraph, dummy_widest, dummy_single);
     }
+    double natural = 0;
+    for (const auto& item : measured.children)
+        for (const auto& image : item.images) natural += image.height;
+    if (natural > 0) {
+        const auto available = detail::inner_extent(max_height, measured.height);
+        if (!(available > 0)) throw std::length_error("No space for pictures inside float");
+        const double scale = std::min(1., double(available) / natural);
+        double offset = 0;
+        for (auto& item : measured.children) {
+            item.top += static_cast<float>(offset);
+            if (item.images.empty()) continue;
+            const double added = detail::scale_images(item.images, scale);
+            item.fig_h += static_cast<float>(added);
+            item.box_height = item.fig_h;
+            if (!item.block->figure->caption_before) item.caption_y += static_cast<float>(added);
+            offset += added;
+        }
+        measured.height += static_cast<float>(offset);
+    }
     return measured;
 }
 
@@ -205,6 +213,23 @@ void paint_float_children(
                               child.inline_start_rule, child.inline_end_rule, fill);
             const float inner_x = fx + cf.padding.left;
             const float inner_w = item.fig_w - cf.padding.horizontal();
+            const auto paint_caption = [&] {
+                if (!(item.caption_h > 0)) return;
+                const float cap_x = inner_x + cf.caption_start;
+                float cap_y = child_top + item.caption_y;
+                anchor(cf.caption_id, axes.map(cap_x, cap_y, item.caption_w, item.caption_h, slot));
+                for (const auto& line : item.lines) {
+                    const auto origin = axes.map(cap_x, cap_y, 0, 0, slot);
+                    if (scene.commands.size() + line.commands.size() > detail::scene_command_limit)
+                        throw std::length_error("Flow scene command limit reached");
+                    for (auto cmd : line.commands) {
+                        translate_flow_command(cmd, origin.x, origin.y);
+                        scene.commands.push_back(std::move(cmd));
+                    }
+                    cap_y += line.height;
+                }
+            };
+            if (cf.caption_before) paint_caption();
             float img_y = child_top + item.picture_y;
             for (std::size_t i = 0; i < cf.images.size(); ++i) {
                 const auto& img = cf.images[i];
@@ -221,21 +246,7 @@ void paint_float_children(
                 scene.commands.push_back(std::move(command));
                 img_y += img_box.height + m.vertical();
             }
-            if (item.caption_h > 0) {
-                const float cap_x = inner_x + cf.caption_start;
-                float cap_y = child_top + item.caption_y;
-                anchor(cf.caption_id, axes.map(cap_x, cap_y, item.caption_w, item.caption_h, slot));
-                for (const auto& line : item.lines) {
-                    const auto origin = axes.map(cap_x, cap_y, 0, 0, slot);
-                    if (scene.commands.size() + line.commands.size() > detail::scene_command_limit)
-                        throw std::length_error("Flow scene command limit reached");
-                    for (auto cmd : line.commands) {
-                        translate_flow_command(cmd, origin.x, origin.y);
-                        scene.commands.push_back(std::move(cmd));
-                    }
-                    cap_y += line.height;
-                }
-            }
+            if (!cf.caption_before) paint_caption();
             continue;
         }
 

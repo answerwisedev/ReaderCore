@@ -407,6 +407,72 @@ def check_phase4_advanced(exe, folder):
         require(fd['flowResumes'] == len(fd['pages']) - 1, (mode, fd['flowResumes']))
 
 
+def check_captioned_groups(exe, folder):
+    """Compare both caption orders across a forced break and a constrained float."""
+    quote = folder / 'group.quote'
+    for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
+        vertical = mode != 'horizontal-tb'
+        axis = 'x' if vertical else 'y'
+        extent = 'width' if vertical else 'height'
+        inline = 'height' if vertical else 'width'
+        width, height = (260, 300) if vertical else (300, 260)
+
+        def precedes(a, b):
+            if mode == 'vertical-rl':
+                return a[axis] >= b[axis] + b[extent] - 0.02
+            return a[axis] + a[extent] <= b[axis] + 0.02
+
+        for nested in (False, True):
+            for leading in (False, True):
+                tag = f'group-{mode}-{nested}-{leading}'
+                source = folder / f'{tag}.xhtml'
+                caption = '<figcaption id="caption"><a href="#tail">Morning</a></figcaption>'
+                images = ''.join(
+                    f'<svg id="{key}" xmlns="http://www.w3.org/2000/svg" {inline}="100" {extent}="{size}">'
+                    '<rect width="100%" height="100%" fill="#237c82"/></svg>'
+                    for key, size in [('large', 400), ('small', 100)])
+                body = (caption + images) if leading else (images + caption)
+                group = f'<figure id="pair">{body}</figure>'
+                if nested:
+                    group = ('<div id="box"><p id="title">Field notes</p>' + group +
+                             '<p id="end">Finish</p></div><p id="wrap">Along the coast</p>')
+                source.write_text(f"""<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml">
+<head><style>body,div,p,figure,figcaption{{margin:0;padding:0;font:16px/20px serif}}
+div{{float:left;{inline}:140px;border:2px solid green;margin:0}}
+svg{{display:block;margin:2px}}#tail{{clear:both;break-before:page}}</style></head>
+<body>{group}<p id="tail">Next page</p></body></html>""", encoding='utf-8')
+                # Save and restore a quote only across the same DOM structure.
+                selector = ('--highlight', 'Morning', '--save-quote', str(quote))
+                d = run_render(exe, source, folder, tag, width, height, '--writing-mode', mode,
+                               '--resume', '--cache-replay', *selector)
+                require(not d['warnings'] and not d['missingGlyphs'], (tag, d['warnings']))
+                require(len(d['pages']) == 2 and d['flowResumes'] == 1 and d['cacheBytes'], tag)
+                anchors = {a['id']: a for a in d['anchors']}
+                pair, cap, a, b = (anchors[k] for k in ('pair', 'caption', 'large', 'small'))
+                require(all(inside(pair, r) for r in (cap, a, b)), (tag, 'escaped figure'))
+                require(precedes(a, b) and (precedes(cap, a) if leading else precedes(b, cap)), tag)
+                require(abs(a[extent] - 4 * b[extent]) < 0.02 and abs(a[inline] - b[inline]) < 0.02,
+                        (tag, 'relative scale', a, b))
+                require(anchors['tail']['y'] >= height and len(d['images']) == 2, tag)
+                require(len(d['links']) == 1 and inside(cap, d['links'][0]), (tag, 'caption link'))
+                require(d['selection']['text'] == 'Morning' and d['highlights'] and
+                        all(inside(cap, r) for r in d['highlights']), (tag, 'caption selection'))
+                if nested:
+                    require(inside(anchors['box'], pair) and precedes(anchors['title'], pair)
+                            and precedes(pair, anchors['end']), (tag, 'sibling collision'))
+                    # A paragraph box spans the whole track. Its glyphs must clear the float.
+                    prose = [r for r in d['text'] if r['text'] in ('Along', 'the', 'coast')]
+                    require(len(prose) == 3 and all(r['y' if vertical else 'x'] >=
+                            anchors['box'][inline] - 0.02 for r in prose),
+                            (tag, 'prose overlaps float'))
+                scroll = run_render(exe, source, folder, tag + '-scroll', width, height,
+                                    '--writing-mode', mode, '--continuous', '--cache-replay',
+                                    '--load-quote', str(quote))
+                require(scroll['selection'] == d['selection'] and scroll['highlights'], (tag, 'quote'))
+                actual = next(r for r in scroll['anchors'] if r['id'] == 'large')
+                require(abs(actual[extent] - 400) < 0.02, (tag, 'unexpected scroll shrink', actual))
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as tmp:
@@ -417,6 +483,7 @@ def main():
         check_orthogonal_and_multifig(exe, folder)
         check_backgrounds_decorations_and_tables(exe, folder)
         check_phase4_advanced(exe, folder)
+        check_captioned_groups(exe, folder)
         print('Checked inline SVG plates, EPUB nav lists, preformatted blocks, orthogonal flows, multi-image figures, backgrounds, decorations, tables, vertical MathML/bidi, CJK justification, and multi-block floats')
 
 
