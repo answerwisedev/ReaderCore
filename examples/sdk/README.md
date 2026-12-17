@@ -1,5 +1,7 @@
 # Use the native ReaderCore 2.0 SDK
 
+For Android, use [v2.0.1](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.1) to avoid a hang when rendering SVG text with embedded fonts on Bionic. Apple and HarmonyOS remain at 2.0.0.
+
 Download the [v2.0.0 release](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.0) for your target and check the archive against SHA256SUMS. The npm tarball contains the headers, CMake importer, static libraries, licenses and build manifest. Use a matching C++20 toolchain. C++ consumers must rebuild on upgrades. The C ABI is version 1.
 
 | Package | Contents | Build configuration |

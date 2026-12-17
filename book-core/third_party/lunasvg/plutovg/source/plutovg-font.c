@@ -125,7 +125,9 @@ typedef CRITICAL_SECTION plutovg_mutex_t;
 
 typedef mtx_t plutovg_mutex_t;
 
-#define plutovg_mutex_init(mutex) mtx_init(mutex, mtx_recursive)
+// Bionic requires a base mutex type in addition to the recursive flag.
+// Passing mtx_recursive alone leaves the mutex uninitialized on Android.
+#define plutovg_mutex_init(mutex) mtx_init(mutex, mtx_plain | mtx_recursive)
 #define plutovg_mutex_lock(mutex) mtx_lock(mutex)
 #define plutovg_mutex_unlock(mutex) mtx_unlock(mutex)
 #define plutovg_mutex_destroy(mutex) mtx_destroy(mutex)

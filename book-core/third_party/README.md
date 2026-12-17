@@ -493,7 +493,10 @@ premultiplied-alpha sampling for transformed plain images, replacing nearest
 neighbor; untransformed fast paths and tiled textures are unchanged. The cover
 comparison exposed the jagged image text that motivated this patch. The same
 file uses the last color at coincident gradient stops to start the following
-interval, preserving hard edges in linear and radial gradients. Other vendored
+interval, preserving hard edges in linear and radial gradients.
+In `plutovg/source/plutovg-font.c`, create recursive C11 mutexes with the
+required plain base type so Android initializes the glyph and font caches.
+Other vendored
 LunaSVG/PlutoVG files are unmodified.
 
 `book/core/svg.h` exposes host-neutral dimensions, fragment bounds and

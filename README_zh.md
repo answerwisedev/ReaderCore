@@ -1,5 +1,7 @@
 # ReaderCore
 
+Android 请使用 [2.0.1](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.1)，修复 SVG 文字渲染卡死。其他平台继续使用 2.0.0。
+
 [2.0 SDK 下载与验收](docs/PHASE5_SDK_zh.md)
 
 **可移植、无 WebView 的 C++20 电子书排版、分页、文字塑形、词典与同步域引擎。**

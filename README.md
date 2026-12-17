@@ -1,5 +1,7 @@
 # ReaderCore
 
+Use [2.0.1 for Android](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.1) to fix an SVG text rendering hang. Other platforms remain at 2.0.0.
+
 [2.0 SDK downloads and standalone example](examples/sdk/README.md)
 
 **Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**

@@ -114,7 +114,13 @@ int main(int argc, char** argv) try {
     scene.commands.insert(scene.commands.end(), {clip, image, restore});
     std::ifstream file(argv[2], std::ios::binary);
     MemoryPaintFonts fonts;
-    fonts.add("second", std::vector<uint8_t>{std::istreambuf_iterator<char>(file), {}});
+    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
+    fonts.add("second", bytes);
+    // Exercise the C11 glyph-cache mutex on the target libc, including repeated glyphs.
+    const auto svg = bookcore::svg::render(
+        R"(<svg xmlns="http://www.w3.org/2000/svg" width="160" height="50"><text x="2" y="35" font-family="Body" font-size="30">Book</text></svg>)",
+        160, 50, {}, [&](const std::string&, bool, bool) { return bookcore::svg::Font{"", 0, bytes}; });
+    check(std::any_of(svg.pixels.begin(), svg.pixels.end(), [](auto p) { return p >> 24; }), "missing SVG text");
     Images images;
     for (int i = 0; i < 2; ++i) {
         const auto page = compose_page(scene, pages[i], cfg);
