@@ -9,7 +9,7 @@ namespace {
 
 struct FlatLine {
     const Block* block = nullptr;
-    std::size_t index = 0;
+    std::size_t paragraph_end = 0;
     bool block_first = false;
     bool block_last = false;
     float margin_before = 0;
@@ -56,7 +56,7 @@ OrthogonalPlan plan_orthogonal(const Block& outer, bool parallel,
             const float h = kid.empty_height;
             if (h > 0 || !kid.id.empty() || (kid.background >> 24) ||
                 kid.top_rule.size > 0 || kid.bottom_rule.size > 0) {
-                flat.push_back({&kid, flat.size(), true, true, gap, k_pad_top, k_pad_bottom,
+                flat.push_back({&kid, flat.size() + 1, true, true, gap, k_pad_top, k_pad_bottom,
                                 k_line_x, h, LocalLine{h, {}}});
                 has_prev = true;
                 prev_after = multi ? kid.after : 0.f;
@@ -65,9 +65,10 @@ OrthogonalPlan plan_orthogonal(const Block& outer, bool parallel,
         }
 
         const std::size_t n = prepared.lines.size();
+        const auto paragraph_end = flat.size() + n;
         for (std::size_t i = 0; i < n; ++i) {
             auto& ll = prepared.lines[i];
-            flat.push_back({&kid, flat.size(), i == 0, i + 1 == n,
+            flat.push_back({&kid, paragraph_end, i == 0, i + 1 == n,
                             i == 0 ? gap : 0.f,
                             i == 0 ? k_pad_top : 0.f,
                             i + 1 == n ? k_pad_bottom : 0.f,
@@ -103,6 +104,29 @@ OrthogonalPlan plan_orthogonal(const Block& outer, bool parallel,
                 throw std::length_error("Orthogonal line exceeds available inline track");
             sub_v += needed;
             ++cursor;
+        }
+        // Prefer a complete paragraph or a legal widow/orphan split. If
+        // even a fresh strip is too short, retain the greedy cut for progress.
+        if (cursor < flat.size() && !flat[cursor].block_first) {
+            const auto& next = flat[cursor];
+            auto begin = cursor;
+            while (begin > strip_begin && flat[begin - 1].block == next.block) --begin;
+            const auto remaining = next.paragraph_end - cursor;
+            const auto reserve = std::min(cursor - begin,
+                std::max(remaining, next.block->widows) - remaining);
+            auto cut = cursor - reserve;
+            if (cut - begin < next.block->orphans ||
+                (begin > strip_begin && next.block->avoid_inside))
+                cut = begin;
+            if (cut > strip_begin && cut < cursor) {
+                cursor = cut;
+                sub_v = 0;
+                for (auto i = strip_begin; i < cursor; ++i) {
+                    const auto& line = flat[i];
+                    sub_v += (i == strip_begin ? 0.f : line.margin_before) +
+                             line.pad_top + line.height + line.pad_bottom;
+                }
+            }
         }
         const std::size_t strip_end = cursor;
 

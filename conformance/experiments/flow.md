@@ -38,8 +38,9 @@ rules do not implement general overlapping blocks or margin collapsing.
 First-line indentation and nested floats use the resulting content area.
 Sibling floats intersect that area. The same insets apply after page and
 column breaks. Side rules follow each fragment, with the opening and closing
-rules on the first and last fragments only. Checkpoint layout revision 13
-invalidates breaks computed before vertical/RTL/bottom-caption tables, inline SVG
+rules on the first and last fragments only. Checkpoint layout revision 14
+invalidates previous mixed-mode strip boundaries. The layout engine supports
+vertical, RTL and bottom-caption tables, inline SVG
 media, HTML list markers, preformatted/`nowrap` text, backgrounds, text decorations,
 multi-block orthogonal containers with cross-page strip pagination, horizontal CJK
 `halt` punctuation compression, vertical MathML and bidirectional runs, CSS Text 3
@@ -468,12 +469,15 @@ tests](../sides/README.md) cover both reading directions and both first sides.
   Horizontal paragraphs also support mixed-direction text, including
   `bdi` and `bdo`. Single-block and multi-block orthogonal writing-mode
   containers (e.g. `vertical-rl` or `vertical-lr` inside `horizontal-tb`, or
-  `horizontal-tb` inside vertical) run an atomic sub-layout in their own
+  `horizontal-tb` inside vertical) use their own
   logical axes and project glyphs, ruby, backgrounds, decorations and links
   into physical coordinates. Blocks switching between vertical-rl and
   vertical-lr keep the same inline track and reverse column progression
-  within the block. The sub-layout must fit as a unit. Layout revision 12
-  invalidates earlier Flow checkpoints. Nested tables, figures, media or formulas inside
+  within the block. Oversized blocks split at line boundaries. Strip
+  breaks respect widows, orphans and break-inside where space permits.
+  A cursor reuses one local plan across pages and releases committed paint
+  after the page survives retries. Preparing the first strip still requires
+  shaping the whole mixed block. Nested tables, figures, media or formulas inside
   an orthogonal container, floats inside floats and complex ruby require other
   layout support. Hosts can use `book/core/html_layout.h` (`layout_auto`) to
   prefer Flow. A Rich retry requires a horizontal document and an explicit

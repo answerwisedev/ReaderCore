@@ -5,6 +5,7 @@
 #include "book/core/html_interaction.h"
 #include "book/core/html_scene_cache.h"
 #include "../src/html_checkpoint.h"
+#include "../src/html_flow_orthogonal.h"
 
 #include <cassert>
 #include <algorithm>
@@ -608,6 +609,36 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Four lines fit. Five lines with widows:2 must split 3+2.
+    {
+        flow::Block block;
+        block.writing_mode = bookcore::WritingMode::VerticalRl;
+        block.child_blocks.resize(2);
+        auto& head = block.child_blocks.front();
+        auto& tail = block.child_blocks.back();
+        const auto sizes = [&](int first_count, int second_count, float capacity) {
+            const auto plan = flow::plan_orthogonal(block, true, capacity, 100,
+                [&](const flow::Block& child, float) {
+                    flow::OrthogonalPreparedBlock result;
+                    result.lines.resize(&child == &head ? first_count : second_count, {10, {}});
+                    return result;
+                });
+            std::vector<std::size_t> counts;
+            for (const auto& strip : plan.strips) {
+                counts.push_back(strip.line_end - strip.line_begin);
+                assert(strip.parent_extent == counts.back() * 10);
+            }
+            return counts;
+        };
+        assert((sizes(5, 0, 40) == std::vector<std::size_t>{3, 2}));
+        assert((sizes(3, 3, 40) == std::vector<std::size_t>{3, 3}));
+        assert((sizes(1, 5, 40) == std::vector<std::size_t>{4, 2}));
+        tail.avoid_inside = true;
+        assert((sizes(2, 4, 40) == std::vector<std::size_t>{2, 4}));
+        assert((sizes(0, 5, 40) == std::vector<std::size_t>{3, 2}));
+        assert((sizes(0, 3, 10) == std::vector<std::size_t>{1, 1, 1}));
+    }
+
     // Orthogonal writing-mode blocks: vertical inside horizontal AND horizontal inside vertical.
     {
         const std::string ortho_h =
@@ -689,16 +720,29 @@ int main(int argc, char** argv) {
                 "border:1px solid #363;padding:4px}</style><body>"
                 "<p>Before</p><div id='longpoem'>" + body_ps + "</div><p id='after'>After</p></body>";
             Host lh;
-            FlowCursor lcur(long_ortho, "long-ortho", 180, 180, lh, resolve);
+            std::size_t plans = 0;
+            FlowOptions measured;
+            measured.paragraph_ready = [&](std::size_t, const ParagraphStats&) { ++plans; };
+            FlowCursor lcur(long_ortho, "long-ortho", 180, 180, lh, resolve, measured);
             std::vector<std::vector<std::uint8_t>> cps;
             while (lcur.next()) if (!lcur.done()) cps.push_back(lcur.checkpoint("ortho-split-v1"));
             assert(lcur.pages_emitted() >= 2 && !cps.empty());
+            assert(plans == 16); // 14 children and the two surrounding paragraphs.
             const auto raw = serialize_scene(lcur.scene());
             const auto lsc = deserialize_scene(raw);
-            for (const auto& cp : cps) {
+            for (std::size_t i = 0; i < cps.size(); ++i) {
                 Host rh;
                 FlowCursor resumed(long_ortho, "long-ortho", 180, 180, rh, resolve);
-                resumed.restore(cp, "ortho-split-v1");
+                resumed.restore(cps[i], "ortho-split-v1");
+                assert(resumed.checkpoint("ortho-split-v1") == cps[i]);
+                rh.remaining = 1;
+                throws<Cancel>([&] { resumed.next(); });
+                rh.remaining = -1;
+                assert(resumed.checkpoint("ortho-split-v1") == cps[i]);
+                if (i + 1 < cps.size()) {
+                    assert(resumed.next());
+                    assert(resumed.checkpoint("ortho-split-v1") == cps[i + 1]);
+                }
                 assert(serialize_scene(resumed.finish()) == raw);
             }
             const SceneInteractionIndex lix(lsc);

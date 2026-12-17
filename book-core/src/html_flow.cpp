@@ -232,7 +232,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
     static constexpr std::uint32_t magic = 0x06464c42; // BLF version 6
     // Page choices also depend on UA defaults and fragmentation policy.
     // Invalidate older choices without changing the binary field layout.
-    static constexpr std::uint32_t layout_revision = 13;
+    static constexpr std::uint32_t layout_revision = 14;
 
     std::uint64_t identity(std::string_view revision) const {
         if (revision.empty()) throw std::invalid_argument("Flow needs an external resource revision");
@@ -1596,7 +1596,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
 
     Frontier frontier() const {
         return {scene.commands.size(), scene.anchors.size(), scene.links.size(), link_bytes,
-                block, first, atoms.empty() ? shaped : paragraph_start, measures, frozen,
+                block, first, first || !atoms.empty() ? paragraph_start : shaped, measures, frozen,
                 deferred, table_position};
     }
 
@@ -1680,6 +1680,20 @@ struct FlowCursor::Impl : ParagraphBuffer {
             }
             platform.check_cancelled();
             notes.commit();
+            if (mixed) {
+                if (block >= blocks.size() || mixed->owner != &blocks[block]) {
+                    mixed.reset();
+                } else {
+                    // Only committed strips can be released. Balance trials
+                    // and cancelled pages still need the original commands.
+                    auto& strips = mixed->plan.strips;
+                    while (mixed->retired < strips.size() && strips[mixed->retired].line_end <= first) {
+                        auto& strip = strips[mixed->retired++];
+                        decltype(strip.commands){}.swap(strip.commands);
+                        decltype(strip.anchors){}.swap(strip.anchors);
+                    }
+                }
+            }
             if (table) {
                 if (block < blocks.size() && blocks[block].table && table->owns(*blocks[block].table))
                     table->end_trials();
@@ -1689,6 +1703,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
         } catch (...) {
             column_paragraphs.reset();
             rewind();
+            mixed.reset();
             table.reset();
             throw;
         }
@@ -2076,6 +2091,26 @@ struct FlowCursor::Impl : ParagraphBuffer {
         // cancelled page drops even this state before returning to the host.
         if (table && balancing()) table_work = table->rewind_body();
         else table.reset();
+    }
+
+    // A cursor has fixed viewport and column widths. Only page placement
+    // changes during continuation and balance trials. Keep one local plan.
+    struct MixedLayout {
+        const Block* owner;
+        flow::OrthogonalPlan plan;
+        std::size_t cost;
+        std::size_t retired = 0;
+    };
+    std::optional<MixedLayout> mixed;
+
+    const MixedLayout& mixed_layout(const Block& b) {
+        if (!mixed || mixed->owner != &b) {
+            mixed.reset();
+            std::size_t work = 0;
+            auto plan = prepare_orthogonal(b, work);
+            mixed.emplace(MixedLayout{&b, std::move(plan), work});
+        }
+        return *mixed;
     }
 
     flow::OrthogonalPlan prepare_orthogonal(const Block& b, std::size_t& work) {
@@ -2498,16 +2533,18 @@ struct FlowCursor::Impl : ParagraphBuffer {
                 const auto outer = bands.clear(top, FloatSide::Both);
                 const auto track = b.content.width(axes.inline_size());
                 const auto outer_width = b.margins.width(axes.inline_size());
-                std::size_t work = 0;
-                auto ortho = prepare_orthogonal(b, work);
-                std::size_t strip_i = 0;
-                while (strip_i < ortho.strips.size() && ortho.strips[strip_i].line_begin < first) ++strip_i;
-                if (strip_i == ortho.strips.size() && !ortho.strips.empty()) strip_i = ortho.strips.size() - 1;
+                const auto& prepared = mixed_layout(b);
+                const auto& ortho = prepared.plan;
+                const auto it = std::ranges::lower_bound(ortho.strips, first, {},
+                                                        &flow::OrthogonalStrip::line_begin);
+                if (it == ortho.strips.end() || it->line_begin != first)
+                    throw std::logic_error("Invalid mixed writing-mode boundary");
+                auto strip_i = static_cast<std::size_t>(it - ortho.strips.begin());
                 float cursor_v = outer;
                 bool emitted_any = false;
                 bool completed = false;
                 for (; strip_i < ortho.strips.size(); ++strip_i) {
-                    auto& st = ortho.strips[strip_i];
+                    const auto& st = ortho.strips[strip_i];
                     const bool is_first_strip = strip_i == 0;
                     const bool is_last_strip = strip_i + 1 == ortho.strips.size();
                     const float top_pad = is_first_strip ? b.pad_top : 0.f;
@@ -2522,9 +2559,9 @@ struct FlowCursor::Impl : ParagraphBuffer {
                     }
                     if (scene.commands.size() + st.commands.size() > detail::scene_command_limit)
                         throw std::length_error("Flow scene command limit reached");
-                    if (!emitted_any && !first) {
-                        paragraph_start = shaped;
-                        shaped += work;
+                    if (!emitted_any) {
+                        if (!first) paragraph_start = shaped;
+                        shaped = paragraph_start + prepared.cost;
                         if (shaped > 500000) throw std::length_error("Flow shaping limit reached");
                     }
                     const auto border_box = axes.map(b.margins.start, cursor_v, outer_width, strip_extent, slot);
@@ -2534,7 +2571,8 @@ struct FlowCursor::Impl : ParagraphBuffer {
                         opening_targets(b, border_box);
                         anchor(b.id, border_box);
                     }
-                    for (auto& [aid, abox] : st.anchors) {
+                    for (const auto& [aid, local] : st.anchors) {
+                        auto abox = local;
                         abox.x += content_box.x;
                         abox.y += content_box.y;
                         anchor(aid, abox);
@@ -2553,7 +2591,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
                     if (is_last_strip && b.bottom_rule.size > 0)
                         fill(axes.map(b.margins.start, cursor_v + strip_extent - b.bottom_rule.size,
                                       outer_width, b.bottom_rule.size, slot), b.bottom_rule.color);
-                    for (auto& cmd : st.commands) {
+                    for (auto cmd : st.commands) {
                         flow::translate_flow_command(cmd, content_box.x, content_box.y);
                         scene.commands.push_back(std::move(cmd));
                     }
@@ -2833,14 +2871,17 @@ void FlowCursor::restore(std::span<const std::uint8_t> bytes, std::string_view r
     try {
         cursor.platform.check_cancelled();
         cursor.validate_tables(block, position, consumed);
-        std::optional<flow::OrthogonalPlan> ortho_resume;
+        const flow::OrthogonalPlan* ortho_resume = nullptr;
         if (first) {
             if (cursor.blocks[block].table) throw std::invalid_argument("Table has paragraph checkpoint");
             if (cursor.blocks[block].figure) throw std::invalid_argument("Interrupted atomic figure");
             const auto& paragraph = cursor.blocks[block];
             if (paragraph.writing_mode) {
-                std::size_t ortho_work = 0;
-                ortho_resume = cursor.prepare_orthogonal(paragraph, ortho_work);
+                const auto& prepared = cursor.mixed_layout(paragraph);
+                ortho_resume = &prepared.plan;
+                cursor.paragraph_start = shaped;
+                cursor.shaped += prepared.cost;
+                if (cursor.shaped > 500000) throw std::length_error("Flow shaping limit reached");
                 const bool valid_boundary = std::ranges::any_of(ortho_resume->strips,
                     [&](const auto& st) { return st.line_begin == first && first > 0; });
                 if (!valid_boundary) throw std::invalid_argument("Invalid orthogonal continuation");
@@ -2898,7 +2939,8 @@ void FlowCursor::restore(std::span<const std::uint8_t> bytes, std::string_view r
             throw std::invalid_argument("Invalid paragraph continuation");
         cursor.notes.restore(std::move(pending), prefix, consumed, cursor.nodes);
     } catch (...) {
-        cursor.shaped = cursor.first = 0;
+        cursor.mixed.reset();
+        cursor.shaped = cursor.paragraph_start = cursor.first = 0;
         cursor.scene.commands.clear();
         cursor.table.reset();
         cursor.measures.clear();
