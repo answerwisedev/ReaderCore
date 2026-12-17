@@ -232,7 +232,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
     static constexpr std::uint32_t magic = 0x06464c42; // BLF version 6
     // Page choices also depend on UA defaults and fragmentation policy.
     // Invalidate older choices without changing the binary field layout.
-    static constexpr std::uint32_t layout_revision = 14;
+    static constexpr std::uint32_t layout_revision = 15;
 
     std::uint64_t identity(std::string_view revision) const {
         if (revision.empty()) throw std::invalid_argument("Flow needs an external resource revision");
@@ -2118,7 +2118,11 @@ struct FlowCursor::Impl : ParagraphBuffer {
         const auto track = b.content.width(axes.inline_size());
         const auto capacity = std::max(0.f, page_limit() - b.pad_top - b.pad_bottom);
         const auto max_block = parallel ? capacity : track;
-        const auto fresh_inline = parallel ? track : capacity;
+        // A scrolling surface has unbounded block extent, but a line of
+        // orthogonal text still needs a finite measure. Honor an explicit
+        // author size, otherwise use the initial containing viewport.
+        const auto fresh_inline = parallel ? track :
+            (options.continuous && b.child_inline_size <= 0 ? axes.block_size() : capacity);
         const float child_inline = b.child_inline_size > 0
             ? std::min(b.child_inline_size, fresh_inline) : fresh_inline;
         ParagraphScope scratch(*this);
@@ -2137,7 +2141,18 @@ struct FlowCursor::Impl : ParagraphBuffer {
             [&](const Block& kid, float avail) -> flow::OrthogonalPreparedBlock {
                 prepare(kid, avail);
                 double widest = 0;
-                for (const auto& line : lines) widest = std::max(widest, line_width(line, kid.justify));
+                for (const auto& line : lines) {
+                    // Justified non-final lines have already been allocated
+                    // the available track. Only shrink natural-width lines.
+                    if (kid.justify && line.end && line.end < atoms.size() && !atoms[line.end - 1].newline) {
+                        widest = avail;
+                        break;
+                    }
+                    auto width = line_width(line, false);
+                    if (!line.begin && kid.indent > 0 && width + kid.indent <= avail)
+                        width += kid.indent;
+                    widest = std::max(widest, width);
+                }
                 return {local_lines(kid, avail), static_cast<float>(widest)};
             });
         work = shaped;

@@ -639,6 +639,80 @@ int main(int argc, char** argv) {
         assert((sizes(0, 3, 10) == std::vector<std::size_t>{1, 1, 1}));
     }
 
+    // An auto-sized container with only child paragraphs is not an empty
+    // bookmark. Preserve its contents and feed forced breaks to the pager.
+    for (const std::string parent : {"horizontal-tb", "vertical-rl", "vertical-lr"}) {
+        const std::string child = parent == "vertical-rl" ? "horizontal-tb" : "vertical-rl";
+        const std::string head = "<style>html{writing-mode:" + parent +
+            "}body,p,div{margin:0;padding:0;font:16px/22px serif}#book{writing-mode:" + child +
+            "}#one{text-align:center}#two{text-align:right}#three{text-indent:8px}";
+        const std::string body =
+            "</style><body><p>Before</p><div id='book'><p id='one'>春の朝</p>"
+            "<p id='two'><a href='#one'>海辺</a></p><p id='three'>駅</p></div><p>After</p></body>";
+        const auto doc = head + "#one{break-after:left}#two{break-before:right;break-after:page}" + body;
+        for (bool scroll : {false, true}) {
+            Host host;
+            FlowOptions opts;
+            opts.continuous = scroll;
+            FlowCursor cur(doc, "auto-sized", 300, 400, host, resolve, opts);
+            std::vector<std::vector<std::uint8_t>> cps;
+            while (cur.next()) if (!cur.done()) cps.push_back(cur.checkpoint("mixed-breaks"));
+            assert(cur.pages_emitted() == (scroll ? 1 : 3));
+            const auto& scene = cur.scene();
+            const SceneInteractionIndex links(scene);
+            const SceneTextIndex index(scene);
+            assert(index.count_text("春の朝") == 1 && index.count_text("海辺") == 1);
+            assert(index.count_text("駅") == 1 && scene.links.size() == 1);
+            assert(scene.links.front().href == "#one");
+            assert(links.element_anchor("book") && links.element_anchor("one") &&
+                   links.element_anchor("two") && links.element_anchor("three"));
+            const auto second = links.element_anchor("two")->bounds;
+            const auto hit = scene.links.front().bounds;
+            assert(second.width > 0 && second.height > 0);
+            assert(hit.x >= second.x - 0.01f && hit.y >= second.y - 0.01f);
+            assert(hit.x + hit.width <= second.x + second.width + 0.01f);
+            assert(hit.y + hit.height <= second.y + second.height + 0.01f);
+            bool checked_center = false;
+            for (const auto& cmd : scene.commands) {
+                if (cmd.kind != CommandKind::Text || cmd.text.find("春") == std::string::npos) continue;
+                checked_center = true;
+                const auto first = links.element_anchor("one")->bounds;
+                assert(cmd.box.x >= first.x - 0.01f && cmd.box.y >= first.y - 0.01f);
+                assert(cmd.box.x + cmd.box.width <= first.x + first.width + 0.01f);
+                assert(cmd.box.y + cmd.box.height <= first.y + first.height + 0.01f);
+            }
+            assert(checked_center);
+            const auto quote = index.capture_selector(index.find_text("海辺").front());
+            assert(quote && quote->exact == "海辺");
+            if (!scroll) {
+                assert(scene.fragmentation_breaks.at(1).page_side == FragmentationPageSide::Right);
+                assert(second.y >= 400 && second.y < 800);
+                assert(links.element_anchor("three")->bounds.y >= 800);
+            }
+            for (const auto& cp : cps) {
+                Host cold;
+                FlowCursor resumed(doc, "auto-sized", 300, 400, cold, resolve, opts);
+                resumed.restore(cp, "mixed-breaks");
+                const auto& restored = resumed.finish();
+                assert(resolve_text_quote(restored, *quote));
+                assert(serialize_scene(restored) == serialize_scene(scene));
+            }
+        }
+
+        Host host;
+        FlowOptions opts;
+        opts.columns = FlowColumns{.count = 2, .gap = 12, .fill = ColumnFill::Auto};
+        FlowCursor columns(head + "#two{break-before:column}" + body,
+                           "mixed-columns", 360, 480, host, resolve, opts);
+        const auto result = columns.finish();
+        const SceneInteractionIndex ids(result);
+        assert(columns.pages_emitted() == 1);
+        const auto one = ids.element_anchor("one"), two = ids.element_anchor("two");
+        assert(one && two);
+        if (parent == "horizontal-tb") assert(one->bounds.x < 180 && two->bounds.x > 180);
+        else assert(one->bounds.y < 240 && two->bounds.y > 240);
+    }
+
     // Orthogonal writing-mode blocks: vertical inside horizontal AND horizontal inside vertical.
     {
         const std::string ortho_h =

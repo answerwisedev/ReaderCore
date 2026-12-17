@@ -7,7 +7,7 @@ namespace bookcore::html::flow {
 namespace {
 bool transparent(const Block& b) {
     if (b.figure) return b.figure->side != FloatSide::None;
-    return !b.table && std::none_of(b.pieces.begin(), b.pieces.end(),
+    return !b.table && b.child_blocks.empty() && std::none_of(b.pieces.begin(), b.pieces.end(),
         [](const Source& s) { return s.image || s.math || !s.base.empty(); });
 }
 } // namespace
@@ -42,7 +42,7 @@ void KeepEdges::resolve(std::vector<Block>& blocks, bool continuous) {
     float gap = 0;
     std::size_t count = 0;
     for (auto& b : blocks) {
-        if (b.footnote_id.empty() && b.pieces.empty() && !b.figure && !b.table &&
+        if (b.footnote_id.empty() && b.pieces.empty() && b.child_blocks.empty() && !b.figure && !b.table &&
             !b.empty_height && !b.pad_top && !b.pad_bottom && b.clear == FloatSide::None) {
             pending = true;
             for (auto& frame : b.enclosures)

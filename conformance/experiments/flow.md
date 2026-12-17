@@ -38,7 +38,7 @@ rules do not implement general overlapping blocks or margin collapsing.
 First-line indentation and nested floats use the resulting content area.
 Sibling floats intersect that area. The same insets apply after page and
 column breaks. Side rules follow each fragment, with the opening and closing
-rules on the first and last fragments only. Checkpoint layout revision 14
+rules on the first and last fragments only. Checkpoint layout revision 15
 invalidates previous mixed-mode strip boundaries. The layout engine supports
 vertical, RTL and bottom-caption tables, inline SVG
 media, HTML list markers, preformatted/`nowrap` text, backgrounds, text decorations,
@@ -477,7 +477,14 @@ tests](../sides/README.md) cover both reading directions and both first sides.
   breaks respect widows, orphans and break-inside where space permits.
   A cursor reuses one local plan across pages and releases committed paint
   after the page survives retries. Preparing the first strip still requires
-  shaping the whole mixed block. Nested tables, figures, media or formulas inside
+  shaping the mixed block up to its next forced boundary.
+  Auto-sized containers retain child paragraphs even without any padding or
+  explicit height. Orthogonal lines in continuous mode use the initial
+  viewport when no inline size is specified. Center and end alignment use
+  the final inline measure. In paged mode, forced page breaks between child
+  paragraphs, including named sides, are resolved by the parent pager.
+  Column breaks apply when the parent has multiple columns.
+  Nested tables, figures, media or formulas inside
   an orthogonal container, floats inside floats and complex ruby require other
   layout support. Hosts can use `book/core/html_layout.h` (`layout_auto`) to
   prefer Flow. A Rich retry requires a horizontal document and an explicit

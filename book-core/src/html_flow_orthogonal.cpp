@@ -179,10 +179,15 @@ OrthogonalPlan plan_orthogonal(const Block& outer, bool parallel,
                     push_fill(sub.map(kid->margins.start, block_end - kid->bottom_rule.size,
                                       k_outer_w, kid->bottom_rule.size, 0), kid->bottom_rule.color);
             }
+            // Local line positions include alignment against the original
+            // measure. Rebase them to the final shrink-to-fit inline size.
+            const float delta = used_inline - child_inline;
+            const float shift = kid->align == Alignment::Right ? delta :
+                                kid->align == Alignment::Center ? delta / 2 : 0.f;
             float line_v = block_top;
             for (std::size_t k = i; k < j; ++k) {
                 line_v += flat[k].pad_top;
-                const auto origin = sub.map(flat[k].line_x, line_v, 0, 0, 0);
+                const auto origin = sub.map(flat[k].line_x + shift, line_v, 0, 0, 0);
                 for (auto& cmd : flat[k].local.commands) {
                     translate_flow_command(cmd, origin.x, origin.y);
                     strip.commands.push_back(std::move(cmd));

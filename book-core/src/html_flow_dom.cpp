@@ -1127,12 +1127,59 @@ void wrap_children(std::vector<Block>& blocks, std::size_t start, Block& outer, 
     tail.pad_bottom += closing;
 }
 
+// Lift forced boundaries into the parent story so the ordinary pager
+// handles named sides, multicolumn breaks and checkpoint positions. Keep
+// the opening anchor and decoration on the first fragment only.
+void append_mixed_fragments(std::vector<Block>& blocks, Block outer) {
+    auto children = std::move(outer.child_blocks);
+    outer.child_blocks.clear();
+    const auto& head = children.front();
+    if (head.force_before) outer.force_before = head.force_before;
+    outer.column_before = !outer.force_before && (outer.column_before || head.column_before);
+    outer.avoid_before |= head.avoid_before;
+
+    const auto& tail = children.back();
+    if (!outer.force_after) outer.force_after = tail.force_after;
+    outer.column_after = !outer.force_after && (outer.column_after || tail.column_after);
+    outer.avoid_after |= tail.avoid_after;
+
+    auto begin = children.begin();
+    for (auto it = std::next(begin); it != children.end(); ++it) {
+        const auto& prev = *std::prev(it);
+        if (!prev.force_after && !prev.column_after && !it->force_before && !it->column_before)
+            continue;
+        auto part = outer;
+        part.after = part.pad_bottom = 0;
+        part.bottom_rule = {};
+        part.force_after = prev.force_after;
+        part.column_after = prev.column_after;
+        part.avoid_after = false;
+        part.child_blocks.assign(std::make_move_iterator(begin), std::make_move_iterator(it));
+        blocks.push_back(std::move(part));
+
+        outer.id.clear();
+        outer.opening_ids.clear();
+        outer.marker.reset();
+        outer.clear = FloatSide::None;
+        outer.before = outer.pad_top = 0;
+        outer.top_rule = {};
+        outer.force_before = it->force_before;
+        outer.column_before = it->column_before;
+        outer.avoid_before = false;
+        begin = it;
+    }
+    if (begin == children.begin()) outer.child_blocks = std::move(children);
+    else outer.child_blocks.assign(std::make_move_iterator(begin), std::make_move_iterator(children.end()));
+    blocks.push_back(std::move(outer));
+}
+
 struct StoryBuilder {
     std::vector<Block>& blocks;
     std::vector<NoteRange>& candidates;
     std::unordered_set<std::string>& note_ids;
     std::size_t& cells;
     std::size_t frames = 0;
+    bool continuous = false;
 
     void append(const Element&, const Style&, const FlowMediaContext&, unsigned);
 };
@@ -1291,7 +1338,7 @@ void StoryBuilder::append(const Element& container, const Style& parent,
             FlowMediaContext sub_media{media.platform, media.path,
                                        b.child_inline_size > 0 ? b.child_inline_size : media.height,
                                        orthogonal ? b.content.width(media.width) : media.height,
-                                       media.links, media.runs, sub_axes, false, nullptr, false, false};
+                                       media.links, media.runs, sub_axes, false, nullptr, media.multicolumn, false};
             const bool saved_v = media.runs.vertical;
             const auto saved_body = media.runs.body;
             media.runs.vertical = child_vertical;
@@ -1305,7 +1352,7 @@ void StoryBuilder::append(const Element& container, const Style& parent,
                 std::vector<NoteRange> sub_notes;
                 std::unordered_set<std::string> sub_note_ids;
                 std::size_t sub_cells = 0;
-                StoryBuilder sub_builder{b.child_blocks, sub_notes, sub_note_ids, sub_cells, frames};
+                StoryBuilder sub_builder{b.child_blocks, sub_notes, sub_note_ids, sub_cells, frames, continuous};
                 sub_builder.append(child, style, sub_media, depth + 1);
                 frames = sub_builder.frames;
                 if (b.child_blocks.size() > 256)
@@ -1327,7 +1374,10 @@ void StoryBuilder::append(const Element& container, const Style& parent,
             collect(child, style, mode, paragraph_media, b, &blocks);
         }
         if (item_marker) b.marker = std::move(item_marker);
-        finish_text(blocks, start, b);
+        if (!continuous && b.writing_mode && !b.child_blocks.empty())
+            append_mixed_fragments(blocks, std::move(b));
+        else
+            finish_text(blocks, start, b);
     }
 
     flush();
@@ -1391,7 +1441,7 @@ Model read_model(const Element& root, Scene& scene, Platform& platform,
     std::vector<NoteRange> candidates;
     std::unordered_set<std::string> note_ids;
     std::size_t cells = 0;
-    StoryBuilder{blocks, candidates, note_ids, cells}.append(body, parent, media, 0);
+    StoryBuilder{blocks, candidates, note_ids, cells, 0, options.continuous}.append(body, parent, media, 0);
     finalize_blocks(model, candidates, note_ids, options.continuous);
     page_markers = std::move(runs.page_markers);
     hidden_nodes = std::move(runs.hidden_nodes);
