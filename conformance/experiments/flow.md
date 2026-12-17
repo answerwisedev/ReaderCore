@@ -11,7 +11,7 @@ places each line in a finite page area. The previous page cannot acquire a
 new line once the next page starts. The experiment covers horizontal text
 with illustrations, tables, local footnotes and a subset of Presentation
 MathML, plus both vertical column progressions for text, illustrations,
-tables and local footnotes.
+tables, local footnotes and upright mathematics.
 
 The default [rich chapter path](pagination.md) still handles general floats,
 tables, links, figures, notes and [simple inline fractions](../publication/README.md#inline-fractions).
@@ -38,8 +38,8 @@ rules do not implement general overlapping blocks or margin collapsing.
 First-line indentation and nested floats use the resulting content area.
 Sibling floats intersect that area. The same insets apply after page and
 column breaks. Side rules follow each fragment, with the opening and closing
-rules on the first and last fragments only. Checkpoint layout revision 17
-invalidates earlier page boundaries after changes to caption fragmentation. The layout engine supports
+rules on the first and last fragments only. Checkpoint layout revision 19
+invalidates earlier page boundaries after changes to floating block fragmentation. The layout engine supports
 vertical, RTL and bottom-caption tables, inline SVG
 media, HTML list markers, preformatted/`nowrap` text, backgrounds, text decorations,
 multi-block orthogonal containers with cross-page strip pagination, horizontal CJK
@@ -258,10 +258,10 @@ on the inline axis distribute spare space after fitting the picture.
   borders and gaps. All block images in the float share the remaining block
   extent in proportion to their sizes after inline and CSS constraints.
   If a full caption leaves no space for the pictures on a fresh track,
-  an in-flow figure splits at caption line boundaries. The group appears
+  a normal or floating figure splits at caption line boundaries. The group appears
   once, with the last lines of a leading caption or the first lines of a
   trailing caption. The cursor reconstructs the split from the source atom
-  offset on resume. Floats stay atomic. A track must have room for at least
+  offset on resume. A track must have room for at least
   one caption line alongside the group and its box spacing. A leading caption
   is painted before the images, including when the figure is inside a float.
   Restart validation follows that order at a page break after the figure.
@@ -271,7 +271,19 @@ on the inline axis distribute spare space after fitting the picture.
   float a short text block or a leading span. A float encountered after text
   starts a separate, unindented continuation. The preceding line cannot be
   refilled around this float.
-- When a float would cross a sheet edge, [the queue](../../book-core/src/html_flow_deferred.h)
+- A floating figure with a split caption stays at the source cursor.
+  Each fragment occupies its own exclusion band on the requested side.
+  Following prose can wrap beside the final fragment. Earlier fragments
+  finish their tracks before later prose starts. A plain text float or
+  multi-block sidebar that cannot fit a fresh track also continues at line
+  or child boundaries. For tall sidebars the cursor retains one measured
+  plan, moves whole children where possible and splits oversized text and
+  captions. Each track scales its pictures together. A checkpoint stores
+  the next fragment ordinal for a sidebar and the source atom for a plain
+  text float or figure. Cold resume checks painted text and image occurrences
+  against that frontier. Nested floats, tables and perpendicular writing
+  inside the sidebar remain outside this model.
+- When a whole float would cross a sheet edge, [the queue](../../book-core/src/html_flow_deferred.h)
   holds up to 64 figures in source order. Normal prose can use the remaining
   space. At capacity a further figure waits at the source cursor. Matching
   clearance, forced breaks, block illustrations and tables stop overtaking.
@@ -509,10 +521,9 @@ tests](../sides/README.md) cover both reading directions and both first sides.
   Ordinary whitespace collapses and real source bytes remain addressable;
   `white-space: pre`, `pre-wrap`, `pre-line` and `nowrap` are supported while
   wrapping oversized unbroken runs safely at grapheme boundaries.
-  `::first-line`, `::first-letter`, non-static positioning and vertical
-  bidirectional paragraphs are rejected. An explicit reader writing mode
+  `::first-line`, `::first-letter` and non-static positioning are rejected. An explicit reader writing mode
   overrides the root writing mode independently of the text direction.
-- Horizontal bidi runs are ordered for each line. Directional controls for
+- Bidi runs are ordered for each line, including sideways runs in vertical text. Directional controls for
   styled spans are analysis inputs only. Commands retain logical source
   order and the original UTF-8 ranges. Contextual shaping can see through
   a color change in a joining sequence.

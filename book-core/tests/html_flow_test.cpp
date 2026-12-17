@@ -952,6 +952,42 @@ int main(int argc, char** argv) {
         assert(max_right > 118.f && max_right <= 120.5f);
     }
 
+    // The checkpoint fragment ordinal must agree with the painted prefix,
+    // even when an attacker recomputes the transport checksum.
+    {
+        std::string doc = "<style>body,p,aside{margin:0;font:14px/20px serif}"
+                          "aside{float:right;width:100px}</style><aside><p>Heading</p><p>";
+        for (int i = 0; i < 70; ++i) doc += "Word ";
+        doc += "</p></aside><p>After</p>";
+        Host h;
+        FlowCursor cur(doc, "sidebar", 260, 120, h, resolve);
+        assert(cur.next() && !cur.done());
+        const auto saved = cur.checkpoint("sidebar-v1");
+        h.remaining = 0;
+        throws<Cancel>([&] { cur.next(); });
+        h.remaining = -1;
+        assert(cur.checkpoint("sidebar-v1") == saved);
+        const auto expected = serialize_scene(cur.finish());
+        assert(cur.pages_emitted() > 3);
+        detail::CheckpointReader reader{saved};
+        reader.word(); reader.wide(); reader.word(); reader.word();
+        const auto offset = saved.size() - reader.data.size();
+        assert(reader.word() == 1);
+        for (auto index : {2u, 0xffffffffu}) {
+            Host fresh;
+            FlowCursor resumed(doc, "sidebar", 260, 120, fresh, resolve);
+            detail::CheckpointWriter bad;
+            bad.data.assign(saved.begin(), saved.begin() + offset);
+            bad.word(index);
+            bad.data.insert(bad.data.end(), reader.data.begin(), reader.data.end() - 8);
+            bad.wide(detail::checksum(bad.data));
+            throws<std::invalid_argument>([&] { resumed.restore(bad.data, "sidebar-v1"); });
+            assert(!resumed.pages_emitted() && resumed.scene().commands.empty());
+            resumed.restore(saved, "sidebar-v1");
+            assert(serialize_scene(resumed.finish()) == expected);
+        }
+    }
+
     // Complex floats: multi-block floating sidebar with borders, list, nested image,
     // competing left + right floats, clear: both, leading figcaption, and checkpoint resume.
     for (const std::string direction : {"horizontal-tb", "vertical-rl"}) {

@@ -724,6 +724,8 @@ Block figure_block(const Element& element, const Style& parent, const FlowMediaC
             }
         } else {
             block_style(b, element, style, basis);
+            b.orphans = std::max(1, css.get_orphans());
+            b.widows = std::max(1, css.get_widows());
             collect(element, style, mode, media, b);
         }
     } else throw FlowUnsupported("Unsupported flow float: " + name);

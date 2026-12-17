@@ -63,6 +63,10 @@ if(READER_CORE_BUILD_TESTS)
         add_test(NAME reader_render_${group} COMMAND "${Python3_EXECUTABLE}"
             "${PROJECT_SOURCE_DIR}/conformance/${group}/check.py" "$<TARGET_FILE:reader-render>")
     endforeach()
+    add_test(NAME reader_render_flow_matrix COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/conformance/experiments/rich_vs_flow.py" "$<TARGET_FILE:reader-render>" --check)
+    add_test(NAME reader_render_math COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/conformance/math/check.py" "$<TARGET_FILE:reader-render>")
     add_test(NAME reader_render_bidi_flow COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/conformance/typography/check_bidi.py" "$<TARGET_FILE:reader-render>")
     add_test(NAME reader_render_updates COMMAND "${Python3_EXECUTABLE}"

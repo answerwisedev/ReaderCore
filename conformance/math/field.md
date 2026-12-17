@@ -16,6 +16,11 @@ python3 conformance/math/check.py build-reference/examples/reader-render \
   --out /tmp/reader-math
 ```
 
+The `speech` section in `report.json` covers horizontal text and both
+vertical progressions. For each page the check matches every spoken formula
+to its MathML alternative, source range and page-local highlight bounds.
+The reference viewer below shows the horizontal layouts.
+
 Open `/tmp/reader-math/index.html` directly from disk. Keep the directory
 together. The Chinese and English viewer lets you click an expression,
 switch type size or page shape and follow the same expression into its new

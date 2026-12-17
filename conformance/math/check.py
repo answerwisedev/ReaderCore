@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 sys.dont_write_bytecode = True
 from publication import NAME, SOURCE, build
-from geometry import BODY, FORMULAS, check_ink, check_layout, check_selection, require
+from geometry import BODY, FORMULAS, inside, check_ink, check_layout, check_selection, require
 
 
 PROFILES = ((320, 480, 1), (390, 640, 1), (568, 320, 1), (900, 560, 2))
@@ -113,6 +113,53 @@ def run_layout(exe, book, work, out, saved, profile, size, strategy):
     return result, sources
 
 
+def check_math_speech(exe, book, work):
+    """Match spoken alternatives and page-local highlights to original MathML."""
+    result = {}
+    reference = None
+    for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
+        layout, image = work / 'speech.json', work / 'speech.png'
+        page, count = 1, 1
+        seen = []
+        while page <= count:
+            subprocess.run([exe, book, '--writing-mode', mode, '--width', '460', '--height', '680',
+                            '--reading-order', '--page', str(page), '--resume', '--cache-replay',
+                            '--json', layout, '--output', image], check=True, timeout=30,
+                           stdout=subprocess.DEVNULL)
+            scene = json.loads(layout.read_text(encoding='utf-8'))
+            count = len(scene['pages'])
+            require(scene['writingMode'] == mode and scene['flowResumes'] == count - 1 and
+                    scene['cacheBytes'] and not scene['missingGlyphs'] and not scene['warnings'], mode)
+            order = scene['readingOrder']
+            nodes = {n['node']: n for n in order['nodes'] if n['role'] == 'math'}
+            speech = [s for s in order['speech'] if s['node'] in nodes]
+            require([nodes[s['node']]['id'] for s in speech] == list(FORMULAS) ==
+                    [m['id'] for m in scene['math']], (mode, 'formula order'))
+            logical = [(s['text'], s['ranges']) for s in order['speech']]
+            if reference is None:
+                reference = logical
+            require(reference == logical, (mode, page, 'changed reading order or source ranges'))
+            viewport = scene['pages'][page - 1]
+            for step, formula in zip(speech, scene['math']):
+                key = formula['id']
+                require(step['text'] == FORMULAS[key].get('alttext') and formula['mathFont'],
+                        (mode, key, 'speech or math font'))
+                root = formula['nodes'][0]
+                require(step['ranges'][0]['start'] == root['start'] and
+                        step['ranges'][-1]['end'] == root['end'], (mode, key, 'source'))
+                local = dict(root, y=root['y'] - viewport['top'])
+                visible = viewport['top'] <= root['y'] < viewport['bottom']
+                require(bool(step['highlights']) == visible, (mode, page, key, 'wrong page'))
+                if visible:
+                    require(inside(local, dict(x=0, y=0, width=460, height=680)) and
+                            all(inside(r, local) for r in step['highlights']), (mode, key, 'bounds'))
+                    seen.append(key)
+            page += 1
+        require(seen == list(FORMULAS), (mode, 'missing or duplicated highlights', seen))
+        result[mode] = dict(pages=count, formulas=seen)
+    return result
+
+
 def check(exe, work, out):
     digest = sha256(exe.read_bytes()).hexdigest()
     book = publication(work)
@@ -134,9 +181,10 @@ def check(exe, work, out):
                     cases.append(result)
                 except Exception as error:
                     raise AssertionError((profile, size, strategy)) from error
+    speech = check_math_speech(exe, book, work)
     require(sha256(exe.read_bytes()).hexdigest() == digest, "Renderer changed during test")
     report = dict(rendererSHA256=digest, bookSHA256=sha256(book.read_bytes()).hexdigest(), book=NAME,
-                  layouts=len(cases), formulas=len(cases) * len(FORMULAS), quotes=quotes, cases=cases,
+                  speech=speech, layouts=len(cases), formulas=len(cases) * len(FORMULAS), quotes=quotes, cases=cases,
                   selections=len(cases) * len(quotes),
                   alternatives={k: m.get("alttext") for k, m in FORMULAS.items()})
     for key in ("pages", "flowResumes", "nodes", "inkGlyphs", "inkRules"):

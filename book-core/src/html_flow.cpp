@@ -110,19 +110,14 @@ struct ReflowInput {
     std::vector<detail::ParagraphItem> items;
 };
 
-// A caption continuation uses the same source-atom frontier as prose.
-// Each part is measured against a fresh track, never a preceding page gap.
-struct CaptionPart {
-    std::size_t atom, begin, end;
-    float height;
-    bool picture;
-};
+using CaptionPart = flow::FloatPart;
 
 // A citation can require another paragraph while its own line is still
 // being fitted. Swap only the paragraph workspace, never the document,
 // font handles, confirmed commands or the source continuation.
 struct ParagraphBuffer {
     std::vector<CaptionPart> caption_parts;
+    std::vector<flow::MeasuredFloatBox> float_parts;
     float measure = 0;
     std::vector<float> measures;
     std::unique_ptr<ReflowInput> reflow;
@@ -241,7 +236,7 @@ struct FlowCursor::Impl : ParagraphBuffer {
     static constexpr std::uint32_t magic = 0x06464c42; // BLF version 6
     // Page choices also depend on UA defaults and fragmentation policy.
     // Invalidate older choices without changing the binary field layout.
-    static constexpr std::uint32_t layout_revision = 17;
+    static constexpr std::uint32_t layout_revision = 19;
 
     std::uint64_t identity(std::string_view revision) const {
         if (revision.empty()) throw std::invalid_argument("Flow needs an external resource revision");
@@ -1805,68 +1800,13 @@ struct FlowCursor::Impl : ParagraphBuffer {
         caption_parts.clear();
         prepare(b, caption_width);
         if (lines.empty()) return;
+        std::vector<flow::FloatLine> rows;
+        rows.reserve(lines.size());
+        for (const auto& line : lines) rows.push_back({line.begin, line.extent});
         const auto room = detail::inner_extent(limit, f.caption_gap + f.caption_after);
-        const auto shared = detail::inner_extent(room, image_margins);
-        float full = 0;
-        for (const auto& line : lines) full += line.extent;
-        if (full < shared || f.side != FloatSide::None || options.continuous) {
-            caption_parts.push_back({0, 0, lines.size(), full, true});
-            return;
-        }
-
-        // Keep the caption edge adjacent to the picture, preserving the
-        // configured widow/orphan count when it leaves space for the image.
-        const auto n = lines.size();
-        const auto wanted = f.caption_before ? b.widows : b.orphans;
-        std::size_t together = 0;
-        float edge = 0;
-        const auto opposite = f.caption_before ? b.orphans : b.widows;
-        while (together + 1 < n) {
-            const auto i = f.caption_before ? n - 1 - together : together;
-            if (edge + lines[i].extent >= shared) break;
-            // Fill spare space without further shrinking the picture or
-            // leaving a lone line in the adjacent fragment.
-            if (together >= wanted &&
-                (n - together <= opposite || edge + lines[i].extent + image_height > shared)) break;
-            edge += lines[i].extent;
-            ++together;
-        }
-        if (!together) throw std::length_error("Cannot fit image and one caption line");
-        CaptionPart attached = f.caption_before
-            ? CaptionPart{lines[n - together].begin, n - together, n, edge, true}
-            : CaptionPart{0, 0, together, edge, true};
-        if (!f.caption_before) caption_parts.push_back(attached);
-
-        const auto stop = f.caption_before ? n - together : n;
-        for (auto begin = f.caption_before ? std::size_t{0} : together; begin < stop;) {
-            platform.check_cancelled();
-            auto end = begin;
-            float h = 0;
-            while (end < stop && h + lines[end].extent <= room) h += lines[end++].extent;
-            if (end == begin) throw std::length_error("Caption line exceeds page extent");
-            if (end < stop && stop - end < b.widows) {
-                const auto move = b.widows - (stop - end);
-                if (end - begin >= b.orphans + move) {
-                    end -= move;
-                    h = 0;
-                    for (auto i = begin; i < end; ++i) h += lines[i].extent;
-                }
-            }
-            caption_parts.push_back({lines[begin].begin, begin, end, h, false});
-            begin = end;
-        }
-        if (f.caption_before) {
-            // The maximum attached suffix minimizes the number of tracks.
-            // Fill the preceding track first so prose can follow the image.
-            auto& previous = caption_parts.back();
-            while (n - previous.end > wanted && previous.height + lines[previous.end].extent <= room)
-                previous.height += lines[previous.end++].extent;
-            attached.begin = previous.end;
-            attached.atom = lines[attached.begin].begin;
-            attached.height = 0;
-            for (auto i = attached.begin; i < n; ++i) attached.height += lines[i].extent;
-            caption_parts.push_back(attached);
-        }
+        caption_parts = flow::split_float_lines(rows, room, b.orphans, b.widows,
+            !f.text_only, !f.text_only && f.caption_before, image_margins, image_height,
+            options.continuous, platform);
     }
 
     const CaptionPart& caption_at(std::size_t atom) const {
@@ -1876,8 +1816,12 @@ struct FlowCursor::Impl : ParagraphBuffer {
         return *it;
     }
 
-    bool place_figure(const Block& b, FloatBands& bands, float& v, float slot, float available_height,
-                      float fresh_inset, bool* more = nullptr) {
+    struct FigureGeometry {
+        float available, fresh, limit, width;
+        FigureMetrics metrics;
+    };
+
+    FigureGeometry figure_geometry(const Block& b, float fresh_inset) {
         const auto& f = *b.figure;
         using detail::inner_extent;
         const auto available = inner_extent(inner_extent(b.content.width(axes.inline_size()), f.margin.horizontal()),
@@ -1885,17 +1829,19 @@ struct FlowCursor::Impl : ParagraphBuffer {
         const auto fresh = inner_extent(page_limit(), fresh_inset);
         const auto limit = inner_extent(inner_extent(fresh, f.margin.vertical()), f.padding.vertical());
         const auto max_width = f.width > 0 ? f.width : available;
-        auto [boxes, max_img_w, total_margin_v, total_img_h] = measure_images(b, max_width, limit);
-        float width = f.width > 0 ? f.width : f.text_only ? available : max_img_w;
+        auto metrics = measure_images(b, max_width, limit);
+        float width = f.width > 0 ? f.width : f.text_only ? available : metrics.width;
         if (!(width > 0 && width <= available && limit > 0))
             throw std::length_error("Invalid figure dimensions");
-        measures.clear();
-        std::optional<flow::MeasuredFloatBox> multi_box;
-        float caption = 0;
-        const CaptionPart* part = nullptr;
-        const auto caption_width = inner_extent(width, f.caption_start + f.caption_end);
-        if (!b.child_blocks.empty()) {
-            multi_box = flow::measure_float_children(
+        return {available, fresh, limit, width, std::move(metrics)};
+    }
+
+    void prepare_float(const Block& b, float width, float limit) {
+        if (!first || float_parts.empty()) {
+            const auto& f = *b.figure;
+            const auto start = shaped;
+            const auto index = first;
+            float_parts = flow::measure_float_children(
                 b, width, limit, f.width < 0, platform,
                 [&](const Block& kid, float avail) -> flow::FloatChildLayout {
                     prepare(kid, avail);
@@ -1903,21 +1849,52 @@ struct FlowCursor::Impl : ParagraphBuffer {
                     for (const auto& line : lines) widest = std::max(widest, line_width(line, kid.justify));
                     return {local_lines(kid, avail), static_cast<float>(widest)};
                 });
+            paragraph_start = start;
+            first = index;
+        }
+        if (first >= float_parts.size()) throw std::invalid_argument("Invalid float fragment");
+    }
+
+    // Deferred placement and cold resume must use the same shrink-to-fit
+    // measure as ordinary placement, including auto-sized SVG figures.
+    void prepare_figure_caption(const Block& b) {
+        const auto& f = *b.figure;
+        const auto geometry = figure_geometry(b, b.pad_top + b.pad_bottom);
+        if (!b.child_blocks.empty()) {
+            prepare_float(b, geometry.width, geometry.limit);
+            return;
+        }
+        const auto width = detail::inner_extent(geometry.width, f.caption_start + f.caption_end);
+        if (!(width > 0)) throw std::length_error("No inline space for caption");
+        plan_caption(b, width, geometry.limit, geometry.metrics.margins, geometry.metrics.height);
+    }
+
+    bool place_figure(const Block& b, FloatBands& bands, float& v, float slot, float available_height,
+                      float fresh_inset, bool* more = nullptr) {
+        const auto& f = *b.figure;
+        using detail::inner_extent;
+        auto [available, fresh, limit, width, metrics] = figure_geometry(b, fresh_inset);
+        auto& boxes = metrics.boxes;
+        const auto total_margin_v = metrics.margins;
+        auto total_img_h = metrics.height;
+        measures.clear();
+        const flow::MeasuredFloatBox* multi_box = nullptr;
+        float caption = 0;
+        const CaptionPart* part = nullptr;
+        const auto caption_width = inner_extent(width, f.caption_start + f.caption_end);
+        if (!b.child_blocks.empty()) {
+            prepare_float(b, width, limit);
+            multi_box = &float_parts[first];
             width = multi_box->width;
         } else if (!b.pieces.empty()) {
             if (!(caption_width > 0)) throw std::length_error("No inline space for caption");
-            if (!f.text_only) {
-                if (!first || atoms.empty()) plan_caption(b, caption_width, limit, total_margin_v, total_img_h);
-                if (!caption_parts.empty()) {
-                    part = &caption_at(first);
-                    caption = part->height;
-                }
-            } else {
-                prepare(b, caption_width);
-                for (const auto& line : lines) caption += line.extent;
-                if (f.width < 0 && lines.size() == 1)
-                    width = std::min(width, static_cast<float>(line_width(lines.front(), b.justify)));
+            if (!first || atoms.empty()) plan_caption(b, caption_width, limit, total_margin_v, total_img_h);
+            if (!caption_parts.empty()) {
+                part = &caption_at(first);
+                caption = part->height;
             }
+            if (f.text_only && f.width < 0 && lines.size() == 1)
+                width = std::min(width, static_cast<float>(line_width(lines.front(), b.justify)));
         } else {
             lines.clear();
             atoms.clear();
@@ -1938,6 +1915,10 @@ struct FlowCursor::Impl : ParagraphBuffer {
         const auto outer_height = h + f.margin.vertical();
         if (!(outer_width > 0 && outer_height > 0 && outer_height <= fresh))
             throw std::length_error("Figure and caption do not fit on a full page");
+        const bool opening = multi_box ? !first : !part || !part->begin;
+        const bool closing = multi_box ? first + 1 == float_parts.size() : !part || part->end == lines.size();
+        if (more) *more = !closing;
+        else if (!closing) throw std::invalid_argument("Deferred float cannot contain a partial caption");
         const float top = bands.clear(v, b.clear);
         Box box;
         if (f.side == FloatSide::None) {
@@ -1954,9 +1935,6 @@ struct FlowCursor::Impl : ParagraphBuffer {
         if (f.side == FloatSide::None && f.auto_start)
             x += (available - width) / (f.auto_end ? 2 : 1);
         const auto bounds = axes.map(x, y, w, h, slot);
-        const bool opening = !part || !part->begin;
-        const bool closing = !part || part->end == lines.size();
-        if (more) *more = !closing;
         if (opening) {
             opening_targets(b, bounds);
             anchor(b.id, bounds);
@@ -1975,6 +1953,8 @@ struct FlowCursor::Impl : ParagraphBuffer {
                 [&](const Box& rect, std::uint32_t color) { fill(rect, color); },
                 [&](const std::string& id, const Box& rect) { anchor(id, rect); },
                 [&](const Block& child, const Box& rect) { opening_targets(child, rect); });
+            if (!closing) ++first;
+            else float_parts.clear();
             return true;
         }
         const auto paint_caption = [&](float cap_y) {
@@ -2625,20 +2605,30 @@ struct FlowCursor::Impl : ParagraphBuffer {
                 top = parent + b.pad_top;
                 const auto cost = first ? paragraph_start : shaped;
                 bool more_caption = false;
-                if (delay == block || !waiting.empty() ||
+                const bool blocked = delay == block || !waiting.empty();
+                if (blocked ||
                     !place_figure(b, bands, top, slot, body_limit(page) - b.pad_bottom,
                                   b.pad_top + b.pad_bottom, &more_caption)) {
                     if (!occupied && shortened()) throw flow::ShortColumn{};
                     if (!occupied) throw std::length_error("Figure cannot be placed on a fresh page");
                     shaped = cost;
                     atoms.clear();
-                    if (options.continuous || !waiting.enqueue(b, block)) break;
+                    if (options.continuous || first || more_caption) break;
+                    // The queue can only replay whole floats. If another
+                    // float blocked measurement, check the caption before
+                    // letting subsequent prose pass it.
+                    if (blocked && (!b.child_blocks.empty() || !b.pieces.empty())) {
+                        ParagraphScope scratch(*this);
+                        prepare_figure_caption(b);
+                        if (float_parts.size() > 1 || caption_parts.size() > 1) break;
+                    }
+                    if (!waiting.enqueue(b, block)) break;
                     if (b.figure->in_paragraph && parent <= body_limit(page)) {
                         v = parent;
                         gap = 0;
                     }
                 } else {
-                    if (!delay && body_ink && keep.pending && !keep.cut && !keep.first_float &&
+                    if (begins && !delay && body_ink && keep.pending && !keep.cut && !keep.first_float &&
                         b.figure->side != FloatSide::None && !b.force_before && !b.force_after &&
                         !b.column_before && !b.column_after)
                         keep.first_float = block;
@@ -3003,17 +2993,13 @@ void FlowCursor::restore(std::span<const std::uint8_t> bytes, std::string_view r
             if (cursor.blocks[block].table) throw std::invalid_argument("Table has paragraph checkpoint");
             const auto& paragraph = cursor.blocks[block];
             if (paragraph.figure) {
-                const auto& f = *paragraph.figure;
-                if (f.text_only || f.side != FloatSide::None || paragraph.pieces.empty() ||
-                    !cursor.measures.empty() || cursor.frozen || !waiting.empty() || !(f.width > 0))
+                if ((paragraph.child_blocks.empty() && paragraph.pieces.empty()) ||
+                    !cursor.measures.empty() || cursor.frozen || !waiting.empty())
                     throw std::invalid_argument("Interrupted atomic figure");
-                using detail::inner_extent;
-                const auto fresh = inner_extent(cursor.page_limit(), paragraph.pad_top + paragraph.pad_bottom);
-                const auto limit = inner_extent(inner_extent(fresh, f.margin.vertical()), f.padding.vertical());
-                const auto metrics = cursor.measure_images(paragraph, f.width, limit);
-                cursor.plan_caption(paragraph, inner_extent(f.width, f.caption_start + f.caption_end),
-                                    limit, metrics.margins, metrics.height);
-                cursor.caption_at(first);
+                cursor.prepare_figure_caption(paragraph);
+                if (paragraph.child_blocks.empty()) cursor.caption_at(first);
+                else if (first >= cursor.float_parts.size())
+                    throw std::invalid_argument("Invalid float continuation");
             } else if (paragraph.writing_mode) {
                 const auto& prepared = cursor.mixed_layout(paragraph);
                 ortho_resume = &prepared.plan;
@@ -3039,7 +3025,16 @@ void FlowCursor::restore(std::span<const std::uint8_t> bytes, std::string_view r
             flow::BodyCoverage coverage;
             if (first && cursor.blocks[block].figure && !cursor.blocks[block].figure->caption_before)
                 for (const auto& img : cursor.blocks[block].figure->images) ++coverage.images[img.path];
-            if (ortho_resume) {
+            if (first && cursor.blocks[block].figure && !cursor.blocks[block].child_blocks.empty()) {
+                for (std::size_t i = 0; i < first; ++i) {
+                    for (const auto& child : cursor.float_parts[i].children) {
+                        if (!child.images.empty())
+                            for (const auto& img : child.block->figure->images) ++coverage.images[img.path];
+                        for (const auto& line : child.lines)
+                            for (const auto& cmd : line.commands) coverage.add(cmd);
+                    }
+                }
+            } else if (ortho_resume) {
                 for (const auto& st : ortho_resume->strips) {
                     if (st.line_end > first) break;
                     for (const auto& cmd : st.commands) coverage.add(cmd);

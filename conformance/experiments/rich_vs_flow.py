@@ -6,6 +6,7 @@ Run from the ReaderCore root with a Release build:
       --out build-reference/rich-vs-flow.json
 """
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -81,11 +82,16 @@ def extract_body_stats(path: Path):
                 chunks.append(child.tail)
 
     walk(body)
-    return {"textLen": len("".join("".join(chunks).split())), "images": imgs}
+    text = "".join("".join(chunks).split())
+    return {"textLen": len(text), "textSHA256": sha256(text.encode()).hexdigest(), "images": imgs}
 
 
 def run_with_rusage(cmd):
     t0 = time.perf_counter()
+    if not hasattr(os, "wait4") or not hasattr(os, "waitstatus_to_exitcode"):
+        result = subprocess.run(cmd, capture_output=True, encoding="utf-8")
+        wall_ms = (time.perf_counter() - t0) * 1000.0
+        return result.returncode, result.stdout, result.stderr, wall_ms, None
     # Waiting for rusage before draining a pipe can block a verbose child.
     with TemporaryFile(mode="w+", encoding="utf-8") as out, TemporaryFile(
             mode="w+", encoding="utf-8") as err:
@@ -127,13 +133,24 @@ def probe(exe: Path, fixture: Path, extra_args, width: int, height: int):
                 "rc": rc,
                 "error": lines[-1] if lines else f"exit {rc}",
                 "wallMs": round(wall_ms, 2),
-                "rssMiB": round(rss_bytes / (1024 * 1024), 2),
+                "rssMiB": round(rss_bytes / (1024 * 1024), 2) if rss_bytes is not None else None,
             }
         data = json.loads(out_json.read_text(encoding="utf-8"))
         painted = "".join(
             "".join(t.get("text", "") for t in data.get("text", []) if t.get("node", 0) != 0).split()
         )
+        # Paint order can differ from DOM order for floats and footnotes.
+        runs = sorted((r for r in data["text"] if r["node"]), key=lambda r: (r["node"], r["begin"]))
+        logical = "".join("".join(r["text"] for r in runs).split())
         problems = []
+        if "--writing-mode" in extra_args:
+            mode = extra_args[extra_args.index("--writing-mode") + 1]
+            if mode != "auto" and data["writingMode"] != mode:
+                problems.append("requested writing mode was ignored")
+            if data["warnings"]:
+                problems.append("Flow diagnostics")
+            if "--resume" in extra_args and data["flowResumes"] != len(data["pages"]) - 1:
+                problems.append("skipped flow continuation")
         if data.get("missingGlyphs", 0):
             problems.append("missing glyphs")
         if not painted or not data.get("pages") or not out_png.is_file():
@@ -150,6 +167,7 @@ def probe(exe: Path, fixture: Path, extra_args, width: int, height: int):
             "writingMode": data.get("writingMode"),
             "pages": len(data.get("pages", [])),
             "paintedTextLen": len(painted),
+            "logicalSHA256": sha256(logical.encode()).hexdigest(),
             "images": len(data.get("images", [])),
             "links": len(data.get("links", [])),
             "missingGlyphs": data.get("missingGlyphs", 0),
@@ -162,7 +180,7 @@ def probe(exe: Path, fixture: Path, extra_args, width: int, height: int):
             "cacheBytes": data.get("cacheBytes", 0),
             "timingsMs": data.get("timingsMs", {}),
             "wallMs": round(wall_ms, 2),
-            "rssMiB": round(rss_bytes / (1024 * 1024), 2),
+            "rssMiB": round(rss_bytes / (1024 * 1024), 2) if rss_bytes is not None else None,
         }
 
 
@@ -173,7 +191,7 @@ def main():
     ap.add_argument("--height", type=int, default=640)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--check", action="store_true",
-                    help="fail on basic Rich/Flow regressions, excluding forced vertical modes")
+                    help="fail on basic Rich/Flow regressions, including both forced vertical modes")
     args = ap.parse_args()
 
     exe = args.exe.resolve()
@@ -197,11 +215,13 @@ def main():
                                   args.width, args.height)
         # These full Flow fixtures retain source text without synthetic hyphens.
         # Previews may be partial and Rich includes generated characters.
-        for key in ("flow_auto_full", "flow_opt_full"):
+        for key in ("flow_auto_full", "flow_opt_full", "flow_vrl", "flow_vlr"):
             mode = modes[key]
             if mode["ok"]:
                 if mode["paintedTextLen"] != stats["textLen"]:
                     mode["issues"].append("source text length mismatch")
+                if mode["logicalSHA256"] != stats.get("textSHA256"):
+                    mode["issues"].append("source text mismatch")
                 if mode["images"] != stats["images"]:
                     mode["issues"].append("source image count mismatch")
                 mode["ok"] = not mode["issues"]
@@ -219,7 +239,7 @@ def main():
     if args.check:
         failures = [(row["name"], key, mode["issues"])
                     for row in rows for key, mode in row["modes"].items()
-                    if key not in ("flow_vrl", "flow_vlr") and not mode["ok"]]
+                    if not mode["ok"]]
         if failures:
             raise SystemExit(f"Failed checks: {failures}")
 

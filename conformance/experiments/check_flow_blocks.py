@@ -473,7 +473,7 @@ svg{{display:block;margin:2px}}#tail{{clear:both;break-before:page}}</style></he
                 require(abs(actual[extent] - 400) < 0.02, (tag, 'unexpected scroll shrink', actual))
 
 
-def check_long_captions(exe, folder):
+def check_long_captions(exe, folder, side='none'):
     sentences = [f'River at station {i}.' for i in range(1, 46)]
     expected = ''.join(('Before' + ''.join(sentences) + 'After').split())
     sentences[14] = '<a href="#tail">' + sentences[14] + '</a>'
@@ -483,13 +483,15 @@ def check_long_captions(exe, folder):
     for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
         vertical = mode != 'horizontal-tb'
         for leading in (False, True):
-            name = f'long-caption-{mode}-{leading}'
+            name = f'long-caption-{mode}-{leading}-{side}'
+            dim = 'height' if vertical else 'width'
+            sizing = f'{dim}:120px;' if side == 'left' else ''
             source = folder / f'{name}.xhtml'
             quote = folder / f'{name}.json'
             body = caption + image if leading else image + caption
             source.write_text(f"""<!DOCTYPE html><html><head><style>
 body,p,figure,figcaption{{margin:0;padding:0;font:16px/20px serif;hyphens:none}}
-figure{{border:1px solid green;padding:4px;background:#efe}}
+figure{{float:{side};{sizing}border:1px solid green;padding:4px;background:#efe}}
 figcaption{{margin:3px 0;orphans:2;widows:2}}</style></head><body>
 <p>Before</p><figure id="fig">{body}</figure><p id="tail">After</p></body></html>""",
                               encoding='utf-8')
@@ -509,6 +511,14 @@ figcaption{{margin:3px 0;orphans:2;widows:2}}</style></head><body>
                     require(sum(a['id'] == key for a in d['anchors']) == 1, (tag, key))
                 runs = [r for r in d['text'] if r['node']]
                 require(''.join(''.join(r['text'] for r in runs).split()) == expected, tag)
+                if side != 'none':
+                    # The final track must allow the following prose beside
+                    # the float. Compare logical inline bounds in that track.
+                    last, prose = runs[-2:]
+                    pos = 'y' if vertical else 'x'
+                    require(last['y'] // h == prose['y'] // h, (tag, 'lost wrap'))
+                    left, right = (last, prose) if side == 'left' else (prose, last)
+                    require(left[pos] + left[dim] <= right[pos] + 0.02, (tag, 'float collision'))
                 edge = runs[-2] if leading else runs[1]
                 picture = d['images'][0]
                 require(edge['y'] // h == picture['y'] // h, (tag, 'detached caption'))
@@ -518,6 +528,90 @@ figcaption{{margin:3px 0;orphans:2;widows:2}}</style></head><body>
                     a, b = b, a
                 require(a[axis] + a[size] <= b[axis] + 0.02, (tag, 'overlap'))
             scroll = run_render(exe, source, folder, name + '-scroll', 220, 200,
+                                '--writing-mode', mode, '--continuous', '--cache-replay',
+                                '--load-quote', str(quote))
+            require(scroll['selection'] == d['selection'] and scroll['highlights'], name)
+
+
+def check_queued_captions(exe, folder):
+    # The first float is deferred, so the second cannot be placed yet.
+    # Prose may pass a queued whole figure, never a partial caption.
+    for long in (False, True):
+        tag = f'queued-caption-{long}'
+        source = folder / f'{tag}.xhtml'
+        caption = 'River at station. ' * 30 if long else 'Short'
+        source.write_text(f"""<!DOCTYPE html><html><head><style>
+body,p,figure,figcaption{{margin:0;padding:0;font:16px/20px serif}}
+figure{{float:left;width:130px}}</style></head><body>
+<p>Before<br/>Second<br/>Third</p>
+<svg id="queued" style="float:right" xmlns="http://www.w3.org/2000/svg" width="150" height="170">
+<rect width="100%" height="100%"/></svg>
+<figure id="fig"><svg xmlns="http://www.w3.org/2000/svg" width="100" height="80">
+<rect width="100%" height="100%"/></svg><figcaption>{caption}</figcaption></figure>
+<p>After</p></body></html>""", encoding='utf-8')
+        d = run_render(exe, source, folder, tag, 260, 200, '--writing-mode', 'auto',
+                       '--resume', '--cache-replay')
+        require(not d['warnings'] and len(d['images']) == 2 and d['cacheBytes'], tag)
+        require(d['flowResumes'] == len(d['pages']) - 1, tag)
+        queued, figure = d['images']
+        require(200 <= queued['y'] < 400 <= figure['y'], (tag, 'queue order'))
+        after = next(r for r in d['text'] if r['text'] == 'After')
+        require(after['y'] > figure['y'] if long else after['y'] < 200, (tag, 'prose order'))
+
+
+def check_sidebar_continuations(exe, folder):
+    for mode in ('horizontal-tb', 'vertical-rl', 'vertical-lr'):
+        vertical = mode != 'horizontal-tb'
+        dim, axis = ('height', 'y') if vertical else ('width', 'x')
+        for kind in ('plain', 'prose', 'leading', 'trailing'):
+            name = f'sidebar-{mode}-{kind}'
+            source = folder / f'{name}.xhtml'
+            quote = folder / f'{name}.quote'
+            text = ' '.join(f'Bay {i}.' for i in range(1, 50))
+            art = ('<svg id="art" xmlns="http://www.w3.org/2000/svg" width="80" height="64">'
+                   '<rect width="100%" height="100%" fill="teal"/></svg>')
+            label = 'Map' if kind == 'prose' else text
+            cap = f'<figcaption id="cap">{label}</figcaption>'
+            pair = cap + art if kind == 'leading' else art + cap
+            extra = f'<p id="notes">{text}</p>' if kind == 'prose' else ''
+            body = (text if kind == 'plain' else
+                    f'<p id="title">Title</p>{extra}<figure id="fig">{pair}</figure><p id="end">End</p>')
+            expected = text if kind == 'plain' else 'Title' + text + ('Map' if extra else '') + 'End'
+            source.write_text(f"""<!DOCTYPE html><html><head><style>
+body,p,figure,figcaption,aside{{margin:0;padding:0;font:16px/20px serif;hyphens:none}}
+aside{{float:right;{dim}:120px;border:1px solid teal;padding:4px;background:#efe}}
+figure{{border:1px solid green;padding:2px}}#clear{{clear:both}}
+</style></head><body><p>Before</p><aside id="side">{body}</aside>
+<p>Wrap</p><p id="clear">Clear</p></body></html>""", encoding='utf-8')
+            for columns in (1, 2):
+                tag = f'{name}-{columns}'
+                inline = 260 if columns == 1 else 544
+                w, h = (200, inline) if vertical else (inline, 200)
+                d = run_render(exe, source, folder, tag, w, h, '--writing-mode', mode,
+                               '--columns', str(columns), '--column-fill', 'balance',
+                               '--resume', '--cache-replay', '--highlight', 'Bay 24',
+                               '--save-quote', str(quote))
+                require(not d['warnings'] and not d['missingGlyphs'], (tag, d['warnings']))
+                require(len(d['pages']) > 1 and d['cacheBytes'] and
+                        d['flowResumes'] == len(d['pages']) - 1, tag)
+                runs = [r for r in d['text'] if r['node']]
+                actual = ''.join(''.join(r['text'] for r in runs).split())
+                require(actual == 'Before' + ''.join(expected.split()) + 'WrapClear', (tag, actual))
+                ids = [a['id'] for a in d['anchors']]
+                require(len(ids) == len(set(ids)) and 'side' in ids and 'clear' in ids, (tag, ids))
+                require(len(d['images']) == int(kind != 'plain'), tag)
+                if kind != 'plain':
+                    require({'art', 'cap', 'fig', 'title', 'end'} <= set(ids), (tag, ids))
+                require(d['highlights'] and d['selection']['text'] == 'Bay 24', tag)
+                if columns == 1:
+                    last, wrap, clear = runs[-3:]
+                    require(last['y'] // h == wrap['y'] // h and
+                            wrap[axis] + wrap[dim] <= last[axis] + 0.02, (tag, 'wrap'))
+                    if last['y'] // h == clear['y'] // h:
+                        a, b = (clear, last) if mode == 'vertical-rl' else (last, clear)
+                        pos, size = ('x', 'width') if vertical else ('y', 'height')
+                        require(a[pos] + a[size] <= b[pos] + 0.02, (tag, 'clear'))
+            scroll = run_render(exe, source, folder, name + '-scroll', 260, 260,
                                 '--writing-mode', mode, '--continuous', '--cache-replay',
                                 '--load-quote', str(quote))
             require(scroll['selection'] == d['selection'] and scroll['highlights'], name)
@@ -534,7 +628,10 @@ def main():
         check_backgrounds_decorations_and_tables(exe, folder)
         check_phase4_advanced(exe, folder)
         check_captioned_groups(exe, folder)
-        check_long_captions(exe, folder)
+        check_queued_captions(exe, folder)
+        check_sidebar_continuations(exe, folder)
+        for side in ('none', 'left', 'right'):
+            check_long_captions(exe, folder, side)
         print('Checked inline SVG plates, EPUB nav lists, preformatted blocks, orthogonal flows, multi-image figures, backgrounds, decorations, tables, vertical MathML/bidi, CJK justification, multi-block floats, and caption continuations')
 
 
