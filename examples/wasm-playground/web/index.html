@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ReaderCore — Native C++20 EPUB &amp; Typography Engine (WebAssembly Playground)</title>
+  <meta name="description" content="Try ReaderCore live in your browser: a portable, WebView-free C++20 e-book layout, pagination, MathML, vertical CJK, and SVG engine compiled to WebAssembly." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name">ReaderCore</span>
+      <span class="badge" id="version-badge">v2.0.1</span>
+      <span class="badge badge-muted">C++20 &rarr; WebAssembly &middot; Zero WebView</span>
+    </div>
+    <div class="topbar-actions">
+      <label class="btn btn-primary" for="file-input">Open .epub / .mobi</label>
+      <input id="file-input" type="file" accept=".epub,.mobi,.azw,.azw3,.xhtml,.html,.htm" hidden />
+      <a class="btn btn-ghost" href="https://github.com/answerwisedev/ReaderCore/blob/main/examples/sdk/README.md" target="_blank" rel="noopener">C11 ABI / SDK</a>
+      <a class="btn btn-ghost" href="https://github.com/answerwisedev/ReaderCore" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <nav class="sample-bar" aria-label="Built-in conformance specimens">
+    <div class="sample-list" id="sample-list"></div>
+    <div class="sample-meta" id="book-meta">Loading engine...</div>
+  </nav>
+
+  <main class="workspace">
+    <section class="stage">
+      <div class="stage-banner" id="sample-hint">
+        Click any word or MathML operand on the canvas (or drag to select). Resize font or switch columns to watch TextQuoteSelector relocate across reflow.
+      </div>
+
+      <div class="relocation-toast" id="relocation-toast" hidden></div>
+      <div class="error-banner" id="error-banner" hidden></div>
+
+      <div class="canvas-frame">
+        <div class="sheet-wrap" id="sheet-wrap">
+          <canvas id="page-canvas" width="390" height="640"></canvas>
+          <div class="loading-overlay" id="loading-overlay">
+            <div class="spinner"></div>
+            <div class="loading-text" id="loading-text">Initializing C++20 WebAssembly runtime...</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pager">
+        <button class="btn btn-subtle" id="prev-page" type="button" title="Previous page (Left arrow)">&larr; Prev</button>
+        <select class="chapter-select" id="chapter-select" aria-label="Chapter"></select>
+        <span class="page-indicator" id="page-indicator">Page 1 / 1</span>
+        <button class="btn btn-subtle" id="next-page" type="button" title="Next page (Right arrow)">Next &rarr;</button>
+      </div>
+
+      <div class="telemetry" aria-label="Live engine telemetry">
+        <div class="metric">
+          <span class="metric-label">Engine</span>
+          <span class="metric-value" id="stat-engine">&mdash;</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Writing Mode</span>
+          <span class="metric-value" id="stat-mode">&mdash;</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Layout</span>
+          <span class="metric-value" id="stat-layout">&mdash;</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Paint</span>
+          <span class="metric-value" id="stat-paint">&mdash;</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Commands</span>
+          <span class="metric-value" id="stat-cmds">&mdash;</span>
+        </div>
+        <button class="metric metric-btn" id="stat-sha-btn" type="button" title="Click to copy full RGBA SHA-256 digest">
+          <span class="metric-label">RGBA SHA-256</span>
+          <span class="metric-value" id="stat-sha">&mdash;</span>
+        </button>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Layout Controls</h2>
+          <button class="btn-link" id="reset-controls" type="button">Reset</button>
+        </div>
+
+        <div class="controls-grid">
+          <label class="control">
+            <span>Viewport</span>
+            <select id="ctrl-viewport">
+              <option value="390x640">390 &times; 640 (Phone)</option>
+              <option value="472x648">472 &times; 648 (Vertical)</option>
+              <option value="600x800">600 &times; 800 (E-Ink)</option>
+              <option value="760x640">760 &times; 640 (Spread / 2-Col)</option>
+            </select>
+          </label>
+
+          <label class="control">
+            <span>Writing Mode</span>
+            <select id="ctrl-writing">
+              <option value="auto">Auto (Publisher)</option>
+              <option value="horizontal-tb">horizontal-tb</option>
+              <option value="vertical-rl">vertical-rl</option>
+              <option value="vertical-lr">vertical-lr</option>
+            </select>
+          </label>
+
+          <label class="control">
+            <span>Columns</span>
+            <select id="ctrl-columns">
+              <option value="1">1 Column</option>
+              <option value="2">2 Columns (Balanced)</option>
+            </select>
+          </label>
+
+          <label class="control">
+            <span>Line Breaking</span>
+            <select id="ctrl-paragraph">
+              <option value="optimized">Optimized (Knuth-Plass)</option>
+              <option value="greedy">Greedy</option>
+            </select>
+          </label>
+
+          <label class="control">
+            <span>Layout Lane</span>
+            <select id="ctrl-engine">
+              <option value="auto">Auto (Flow &rarr; Rich)</option>
+              <option value="flow">Flow Only</option>
+              <option value="rich">Rich Fallback (litehtml)</option>
+            </select>
+          </label>
+
+          <label class="control">
+            <span>Paper Theme</span>
+            <select id="ctrl-theme">
+              <option value="publisher">Publisher CSS</option>
+              <option value="paper">Warm Paper</option>
+              <option value="sepia">Sepia</option>
+              <option value="dark">Ink Dark</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="control-row">
+          <div class="control-row-top">
+            <span>Font Size Override</span>
+            <label class="checkbox-label">
+              <input type="checkbox" id="ctrl-publisher-font" checked />
+              Publisher CSS
+            </label>
+          </div>
+          <div class="slider-row">
+            <input type="range" id="ctrl-fontsize" min="14" max="30" step="1" value="19" disabled />
+            <span class="mono-pill" id="ctrl-fontsize-val">Auto</span>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <div class="control-row-top">
+            <span>Search Chapter</span>
+            <span class="muted-small" id="search-status"></span>
+          </div>
+          <div class="search-row">
+            <input type="search" id="ctrl-search" placeholder="Find text (SceneTextIndex::find_text)..." />
+            <button class="btn btn-subtle" id="search-clear" type="button">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel panel-grow">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="inspector" role="tab" aria-selected="true" type="button">Selection &amp; Math</button>
+          <button class="tab" data-tab="displaylist" role="tab" aria-selected="false" type="button">Display List</button>
+          <button class="tab" data-tab="proof" role="tab" aria-selected="false" type="button">Architecture</button>
+        </div>
+
+        <div class="tab-body" id="tab-inspector">
+          <div id="inspector-empty" class="empty-state">
+            <p>Click or drag across text on the canvas to capture a portable <code>TextQuoteSelector</code>, or click any MathML formula to inspect its AST operand via <code>MathNavigator</code>.</p>
+          </div>
+          <div id="inspector-content" hidden></div>
+        </div>
+
+        <div class="tab-body" id="tab-displaylist" hidden>
+          <div class="sub-label">Scene Command Histogram</div>
+          <div id="cmd-bars" class="cmd-bars"></div>
+          <div class="sub-label" style="margin-top: 14px;">PageComposition Fragments</div>
+          <pre class="code-box" id="page-json">{}</pre>
+        </div>
+
+        <div class="tab-body" id="tab-proof" hidden>
+          <p class="proof-note">
+            <strong>Zero WebView, zero DOM text.</strong> Inspect the page canvas in DevTools: it is a single <code>&lt;canvas&gt;</code> updated from raw RGBA memory painted by C++20 <strong>HarfBuzz + FreeType + SheenBidi + libunibreak + LunaSVG + PlutoVG</strong> inside WebAssembly.
+          </p>
+          <div class="proof-block">
+            <div class="sub-label">Loaded Fonts (in MEMFS)</div>
+            <ul class="font-list" id="font-list"></ul>
+            <label class="btn btn-subtle btn-full" for="font-input">Add Custom .ttf / .otf Font</label>
+            <input id="font-input" type="file" accept=".ttf,.otf,.ttc" hidden />
+          </div>
+          <div class="proof-block">
+            <div class="sub-label">Physical Hardware Benchmarks (v2.0.1)</div>
+            <table class="mini-table">
+              <thead>
+                <tr><th>Metric</th><th>iPhone A15</th><th>SD 695</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>1,500-para first page</td><td>34.1 ms</td><td>54.6 ms</td></tr>
+                <tr><td>Cancel stop (P50)</td><td>0.12 ms</td><td>0.21 ms</td></tr>
+                <tr><td>80-cycle soak</td><td>36.0 MiB</td><td>44.2 MiB</td></tr>
+                <tr><td>801 real chapters</td><td>0 errors</td><td>0 errors</td></tr>
+                <tr><td>3-OS PNG SHA-256</td><td colspan="2">Bit-identical</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="proof-note muted-small">
+            All files you drop here are processed 100% locally in your browser's WebAssembly heap. Nothing is uploaded. Dual-licensed AGPL-3.0 / Commercial.
+          </p>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="drop-overlay" id="drop-overlay" hidden>
+    <div class="drop-card">
+      <div class="drop-title">Drop .epub, .mobi, .azw3, or .xhtml</div>
+      <div class="drop-sub">Parsed, shaped, and rasterized 100% locally in C++20 WebAssembly. Zero uploads.</div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

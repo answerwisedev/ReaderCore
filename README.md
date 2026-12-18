@@ -6,7 +6,7 @@ Use [2.0.1 for Android](https://github.com/answerwisedev/ReaderCore/releases/tag
 
 **Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**
 
-English | [简体中文](./README_zh.md) · **[Usage Guide](./docs/USAGE.md)** · **[Runnable Example](./examples/quickstart_demo.cpp)** · **[Render a page](./examples/render/README.md)**
+English | [简体中文](./README_zh.md) · **[Live WASM Playground](https://answerwisedev.github.io/ReaderCore/)** · **[Usage Guide](./docs/USAGE.md)** · **[Runnable Example](./examples/quickstart_demo.cpp)** · **[Render a page](./examples/render/README.md)**
 
 [Experimental page layout](./conformance/experiments/flow.md) and [two reproducible EPUBs](./conformance/experiments/README.md) cover Japanese vertical text, cross-column selections, resumable pages, long footnotes and illustration fitting. The reference host opts in explicitly. The [illustrated EPUB and offline gallery](./conformance/illustrated/README.md) demonstrate floating pictures, wrapped captions and reflow at each page boundary. The [table sample](./conformance/tables/README.md) covers repeated headings, merged cells and selecting text across a split row. The [footnote EPUB](./conformance/footnotes/README.md) shows page-bottom notes, return links and the same text in continuous reading.
 

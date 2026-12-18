@@ -1,0 +1,70 @@
+name: Deploy WebAssembly Playground to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/wasm-playground/**"
+      - "examples/render/resources.*"
+      - "examples/render/text_platform.*"
+      - "book-core/**"
+      - "conformance/**"
+      - "VERSION"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.7
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Build ReaderCore WebAssembly Playground
+        run: |
+          emcmake cmake -S examples/wasm-playground -B build-wasm \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm --parallel
+
+      - name: Assemble static site with conformance samples and fonts
+        run: |
+          python3 examples/wasm-playground/prepare_samples.py \
+            --wasm-dir build-wasm \
+            --out dist-pages
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
