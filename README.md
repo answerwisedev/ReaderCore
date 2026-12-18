@@ -96,6 +96,10 @@ flowchart TB
 
 ## Key Capabilities
 
+<p align="center">
+  <img src="./docs/assets/engine-showcase.png" alt="Native ReaderCore C++20 output: CSS floats with inline SVG and rowspan tables, Presentation MathML with OpenType MATH metrics, Japanese vertical-rl with Ruby and text-combine-upright, and page-bottom promoted footnotes" width="100%" />
+</p>
+
 ### 1. Book Parsing & Container Normalization (`book-core`)
 - **EPUB 2 & EPUB 3** (`book/core/epub_publication.h`): Strict bounded XML/OPF/navigation parsing, normalized book-root-relative hrefs, spine/manifest fallback chain resolution, cover discovery, and surgical metadata editing.
 - **Kindle MOBI / AZW / AZW3** (`book/core/mobi_publication.h`): Reconstructs publications directly into BookCore's persistent HTML package directory with deterministic `partNNNNN` / `flowNNNNN` / `resourceNNNNN` hrefs—preserving reading positions and text anchors without materializing an intermediate `.epub` ZIP.
@@ -115,6 +119,23 @@ flowchart TB
 
 ### 4. Deterministic Sync Domain (`reader-domain`)
 - Reference three-way merge (`reader::domain::merge_record` and C ABI `reader_domain_merge_record`) covering tombstones, restores, legacy reconciliation, unknown-field preservation, and canonical JSON output.
+
+---
+
+## On-Device Benchmarks
+
+Measured on physical hardware across macOS arm64, iPhone 13 mini (Apple A15 Bionic, iOS 27.2.1), and OnePlus `CPH2523` (Snapdragon 695, Android 14), using identical embedded fonts (`NotoSerif`, `NotoSerifCJK`, `NotoNaskhArabic`, `NotoSansMath`) and the same EPUB corpus (12 books, 801 chapters, >225 MB):
+
+| Metric | macOS arm64 | iPhone 13 mini (A15) | OnePlus CPH2523 (SD 695) |
+| --- | --- | --- | --- |
+| Cross-platform PNG SHA-256 parity | Match (`f702e2bd...`, `2b79c24b...`) | Bit-identical | Bit-identical |
+| 1,500-paragraph chapter (188 p): first stable page | 9.4 ms | 34.1 ms | 54.6 ms |
+| Reflow cancellation stop (P50 / P95) | 0.14 / 0.25 ms | 0.12 / 0.72 ms | 0.21 / 0.56 ms |
+| 80-cycle soak RSS / `phys_footprint` (3.4 MB book) | — | 36.08 -> 36.00 MiB | 44.20 -> 44.25 MiB |
+| Multi-threaded Flow + Painter + SVG stress | 758.5 ops/s (8T, 0 err) | 676.8 ops/s (6T, 0 err) | 215.8 ops/s (8T, 0 err) |
+| 12-EPUB real corpus (801 chapters) | 0 errors, 79.5% Flow | 0 errors | 0 errors |
+
+Scene cache (v36) round-trip, byte-level checkpoint resume, and cross-reflow `TextQuoteSelector` relocation passed at 100% across the tested corpus.
 
 ---
 
