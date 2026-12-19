@@ -1,8 +1,6 @@
-# Use the native ReaderCore 2.0 SDK
+# Use the native ReaderCore 2.1 SDK
 
-For Android, use [v2.0.1](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.1) to avoid a hang when rendering SVG text with embedded fonts on Bionic. Apple and HarmonyOS remain at 2.0.0.
-
-Download the [v2.0.0 release](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.0) for your target and check the archive against SHA256SUMS. The npm tarball contains the headers, CMake importer, static libraries, licenses and build manifest. Use a matching C++20 toolchain. C++ consumers must rebuild on upgrades. The C ABI is version 1.
+Download the [v2.1.0 release](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.1.0) for your target and check the archive against SHA256SUMS. The npm tarball contains the headers, CMake importer, static libraries, licenses and build manifest. Use a matching C++20 toolchain. C++ consumers must rebuild on upgrades. The C ABI is version 1.
 
 | Package | Contents | Build configuration |
 | --- | --- | --- |
@@ -14,9 +12,9 @@ Run from the tagged source root on Apple Silicon. Only the two example files and
 
 ```sh
 mkdir -p build-sdk/native
-tar -xzf answerkit-reader-core-apple-2.0.0.tgz -C build-sdk/native
+tar -xzf answerkit-reader-core-apple-2.1.0.tgz -C build-sdk/native
 cmake -S examples/sdk -B build-sdk/host -DPACKAGE="$PWD/build-sdk/native/package" \
-  -DREADER_CORE_REQUIRED_REVISION="$(git rev-parse 'v2.0.0^{commit}')"
+  -DREADER_CORE_REQUIRED_REVISION="$(git rev-parse 'v2.1.0^{commit}')"
 cmake --build build-sdk/host
 build-sdk/host/reader_sdk_demo conformance/experiments/fonts/FieldJP-Regular.otf \
   conformance/fonts/SourceSerif4-Regular.otf build-sdk/page.png

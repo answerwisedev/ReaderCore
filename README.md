@@ -1,8 +1,8 @@
 # ReaderCore
 
-Use [2.0.1 for Android](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.1) to fix an SVG text rendering hang. Other platforms remain at 2.0.0.
+Latest release: [v2.1.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.1.0) across Apple, Android, HarmonyOS, and WebAssembly (Flow support for `sup`/`sub` baseline shifts, clickable linked inline images, `<hr>` rules, GIF header dimensions, and Flow layout revision 20).
 
-[2.0 SDK downloads and standalone example](examples/sdk/README.md)
+[2.1 SDK downloads and standalone example](examples/sdk/README.md)
 
 **Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**
 

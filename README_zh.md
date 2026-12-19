@@ -1,8 +1,8 @@
 # ReaderCore
 
-Android 请使用 [2.0.1](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.0.1)，修复 SVG 文字渲染卡死。其他平台继续使用 2.0.0。
+最新版本：[v2.1.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.1.0) 全端同步发布（Flow 原生支持 `sup`/`sub` 上下标偏移、可点击行内图、`<hr>` 横线、GIF 尺寸探测与 Flow 布局修订号 20）。
 
-[2.0 SDK 下载与验收](docs/PHASE5_SDK_zh.md)
+[2.1 SDK 下载与验收](docs/PHASE5_SDK_zh.md) · **[在线 WASM 试玩](https://answerwisedev.github.io/ReaderCore/)**
 
 **可移植、无 WebView 的 C++20 电子书排版、分页、文字塑形、词典与同步域引擎。**
 
