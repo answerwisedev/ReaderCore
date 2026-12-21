@@ -60,6 +60,19 @@ int main(int argc, char** argv) {
             "plain.xhtml",300,480,host,options);
         assert(rich.diagnostics.engine == api::Engine::Rich && !called);
         assert(rich.diagnostics.requested.columns && !rich.diagnostics.requested.math);
+        // Text nodes keep default column properties; ordinary text must not
+        // report a multi-column request (regression: every text node did).
+        for (const char* plain : {"<body><p></p></body>", "<body><p>plain English text</p></body>",
+                                  "<body><p>普通中文正文</p></body>"}) {
+            const auto single = api::layout(plain,"single.xhtml",300,480,host);
+            assert(!single.diagnostics.requested.columns);
+        }
+        const auto authored = api::layout("<body><div style='column-count:2'><p>a</p><p>b</p></div></body>",
+            "columns.xhtml",300,480,host);
+        assert(authored.diagnostics.requested.columns);
+        const auto by_width = api::layout("<body style='column-width:10em'><p>a</p></body>",
+            "width.xhtml",300,480,host);
+        assert(by_width.diagnostics.requested.columns);
         const std::string doc = "<style>html,body{writing-mode:vertical-lr}</style><body><p>春</p></body>";
         const auto pending = api::layout(doc,"vertical.xhtml",300,480,host);
         assert(pending.diagnostics.needs_fonts && pending.diagnostics.requested.vertical_lr);

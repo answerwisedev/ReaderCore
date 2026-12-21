@@ -3097,9 +3097,11 @@ Page layout(const std::string& source,const std::string& href,float width,float 
         auto& flags = diag.requested;
         auto scan = [&](auto& self, const std::shared_ptr<litehtml::element>& el) -> void {
             if (!el || el->css().get_display() == litehtml::display_none) return;
-            if (el->css().has_columns()) flags.columns = true;
             if (el->get_tagName() && litehtml::lowcase(el->get_tagName()) == "math") flags.math = true;
             if (auto tag = std::dynamic_pointer_cast<litehtml::html_tag>(el)) {
+                // Only elements compute column properties. Text nodes keep a
+                // default column-width that is not the predefined `auto`.
+                if (el->css().has_columns()) flags.columns = true;
                 const auto mode = tag->flow_keyword(litehtml::_id("writing-mode"));
                 flags.vertical_rl |= mode == "vertical-rl";
                 flags.vertical_lr |= mode == "vertical-lr";
