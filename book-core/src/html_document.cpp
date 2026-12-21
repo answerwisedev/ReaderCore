@@ -1,4 +1,7 @@
 #include "book/core/html_document.h"
+#if BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+#include "book/core/reader.h"
+#endif
 #include "html_fonts.h"
 #include "html_scene_limits.h"
 #include "html_fragmentation.h"
@@ -2854,7 +2857,8 @@ static Scene layout_impl(
         const std::string& reader_styles, const std::string& document_language,
         const std::function<void(const Scene&)>* preview_ready = nullptr,
         float preview_top = 0, float preview_bottom = 0,
-        const LayoutStageCallback* stage_ready = nullptr, bool fixed = false) {
+        const LayoutStageCallback* stage_ready = nullptr, bool fixed = false,
+        const std::function<std::optional<Scene>(const std::shared_ptr<litehtml::element>&, const Scene&)>& select = {}) {
     const auto stage = [&](LayoutStage value) {
         if (stage_ready && *stage_ready) (*stage_ready)(value);
     };
@@ -2874,6 +2878,9 @@ static Scene layout_impl(
     detail::collect_reading_order(doc->root(), container.scene, platform, path);
     stage(LayoutStage::DocumentCreated);
     platform.check_cancelled();
+    if (select) {
+        if (auto scene = select(doc->root(),container.scene)) return std::move(*scene);
+    }
     bool preview_published = false;
     const auto root_tag = std::dynamic_pointer_cast<litehtml::html_tag>(doc->root());
     auto preview_defer_reason = root_tag && root_tag->has_first_line_styles()
@@ -3067,3 +3074,69 @@ Scene layout_staged(
                        &preview_ready, preview_top, preview_bottom, &stage_ready);
 }
 } // namespace bookcore::html
+
+#if BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+namespace bookcore::reader {
+Page fixed_page(const std::string&,const std::string&,float,float,html::Platform&,const Options&);
+
+static size_t missing(const html::Scene& scene) {
+    size_t count = 0;
+    for (const auto& cmd : scene.commands) if (cmd.shaped_text)
+        for (const auto& run : cmd.shaped_text->runs)
+            for (const auto& glyph : run.glyphs) if (!glyph.id) ++count;
+    return count;
+}
+
+Page layout(const std::string& source,const std::string& href,float width,float height,
+            html::Platform& platform,const Options& options) {
+    if (!options.fixed_media.empty()) return fixed_page(source,href,width,height,platform,options);
+    Page page;
+    auto& diag = page.diagnostics;
+    std::optional<html::Scene> incomplete;
+    auto select = [&](const auto& root,const html::Scene& seed) -> std::optional<html::Scene> {
+        auto& flags = diag.requested;
+        auto scan = [&](auto& self, const std::shared_ptr<litehtml::element>& el) -> void {
+            if (!el || el->css().get_display() == litehtml::display_none) return;
+            if (el->css().has_columns()) flags.columns = true;
+            if (el->get_tagName() && litehtml::lowcase(el->get_tagName()) == "math") flags.math = true;
+            if (auto tag = std::dynamic_pointer_cast<litehtml::html_tag>(el)) {
+                const auto mode = tag->flow_keyword(litehtml::_id("writing-mode"));
+                flags.vertical_rl |= mode == "vertical-rl";
+                flags.vertical_lr |= mode == "vertical-lr";
+            }
+            for (const auto& child : el->children()) self(self,child);
+        };
+        scan(scan,root);
+        if (!flags.requires_flow()) return {};
+        if (!options.fonts) { diag.needs_fonts = true; return {}; }
+        html::AutoLayoutOptions flow;
+        flow.engine = html::LayoutEnginePreference::FlowOnly;
+        flow.document_language = options.language;
+        flow.reader_styles = options.styles;
+        try {
+            auto result = html::layout_auto(source,href,width,height,platform,
+                [&](uint32_t id){return options.fonts(id,seed);},flow);
+            if (missing(result.scene)) { incomplete = std::move(result.scene); return {}; }
+            diag.engine = Engine::Flow;
+            return std::move(result.scene);
+        } catch (const html::FlowUnsupported& error) {
+            diag.fallback = error.what();
+            return {};
+        }
+    };
+    auto preview = [&](const html::Scene& scene){ if (!incomplete) options.preview(scene); };
+    std::function<void(const html::Scene&)> callback = preview;
+    page.scene = html::layout_impl(source,href,width,height,platform,options.styles,options.language,
+        options.preview ? &callback : nullptr,options.top,options.bottom,&options.stage,false,select);
+    if (incomplete) {
+        if (missing(*incomplete) <= missing(page.scene)) {
+            page.scene = std::move(*incomplete);
+            diag.engine = Engine::Flow;
+        } else diag.fallback = "Incomplete Flow font coverage";
+    }
+    // Keep an alternate engine's rejection separate from author CSS warnings.
+    // The chosen scene describes only the capabilities actually used.
+    return page;
+}
+}
+#endif

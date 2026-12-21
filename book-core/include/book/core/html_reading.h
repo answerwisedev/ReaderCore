@@ -1,4 +1,5 @@
 #pragma once
+#include <unordered_set>
 
 #include "book/core/html_interaction.h"
 
@@ -75,4 +76,13 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// DOM IDs that start a new spoken block. A paint window may omit reading data.
+inline std::unordered_set<std::uint32_t> speech_paragraphs(const Scene& scene) {
+    std::unordered_set<std::uint32_t> result;
+    if (!scene.reading_order) return result;
+    ReadingIndex index(scene);
+    for (const auto& step : index.sequence())
+        if (step.separator == "\n") result.insert(index.node(step.node).source.start.node);
+    return result;
+}
 } // namespace bookcore::html

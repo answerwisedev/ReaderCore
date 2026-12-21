@@ -10,6 +10,10 @@
 #include <tuple>
 
 namespace bookcore::epub {
+bool is_fixed(const SpineItem& item) {
+    return item.rendition.layout == RenditionLayout::PrePaginated ||
+           fixed_document_type(item.media_type) == FixedDocumentType::Svg;
+}
 namespace {
 void check(FixedViewport v) {
     if (!(v.width > 0 && v.height > 0 && std::isfinite(v.width) && std::isfinite(v.height)))
@@ -23,10 +27,7 @@ bool facing(const Rendition& r, FixedViewport display, SpreadPreference preferen
            (r.spread == RenditionSpread::Auto && preference == SpreadPreference::Facing);
 }
 
-bool fixed(const SpineItem& item) {
-    return item.rendition.layout == RenditionLayout::PrePaginated ||
-           fixed_document_type(item.media_type) == FixedDocumentType::Svg;
-}
+
 } // namespace
 
 RenditionPlan::RenditionPlan(const Publication& book, FixedViewport display, SpreadPreference preference)
@@ -47,7 +48,7 @@ RenditionPlan::RenditionPlan(const Publication& book, FixedViewport display, Spr
         // canvas. Only pair sheets when the author opted into pagination.
         const bool pair = item.rendition.layout == RenditionLayout::PrePaginated &&
                           facing(item.rendition, display, preference);
-        auto side = fixed(item) ? PageSpread::Center : item.rendition.side;
+        auto side = is_fixed(item) ? PageSpread::Center : item.rendition.side;
         if (pair) {
             side = item.rendition.side;
             if (side == PageSpread::Auto) side = pending ? trailing : leading;
@@ -68,7 +69,7 @@ RenditionPlan::RenditionPlan(const Publication& book, FixedViewport display, Spr
         }
         indices_[i] = views_.size();
         if (previous) views_[indices_[*previous]].next = i;
-        views_.push_back({{{i, side}}, fixed(item), previous, std::nullopt});
+        views_.push_back({{{i, side}}, is_fixed(item), previous, std::nullopt});
         previous = i;
         pending.reset();
         if (pair && side == leading) pending = indices_[i];
@@ -88,7 +89,7 @@ RenditionPlan::RenditionPlan(const Publication& book, FixedViewport display, Spr
             continue;
         }
         indices_[i] = views_.size();
-        views_.push_back({{{i, PageSpread::Center}}, fixed(book.spine[i]), std::nullopt, next});
+        views_.push_back({{{i, PageSpread::Center}}, is_fixed(book.spine[i]), std::nullopt, next});
     }
     previous.reset();
     for (std::size_t i = 0; i < book.spine.size(); ++i) {

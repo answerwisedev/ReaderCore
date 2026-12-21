@@ -7,6 +7,7 @@
 #include <memory>
 
 namespace bookcore::epub {
+[[nodiscard]] bool is_fixed(const SpineItem& item);
 
 // Publisher uses the available display orientation for auto and landscape.
 // Single suppresses synthetic spreads. Facing also pairs auto pages on a

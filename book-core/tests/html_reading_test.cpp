@@ -3,6 +3,7 @@
 #endif
 #include "book/core/epub_fixed.h"
 #include "book/core/html_reading.h"
+#include "book/core/reading_behavior.h"
 #include "book/core/html_scene_cache.h"
 
 #include <algorithm>
@@ -195,6 +196,29 @@ void semantics() {
 } // namespace
 
 int main() {
+    using bookcore::reading::utterances;
+    using bookcore::reading::spread;
+    for (int n = 1; n < 200; ++n) for (int padding : {0,1}) {
+        int visited = 0, last = -1;
+        for (int at = 0; at >= 0;) {
+            const auto group = spread(at,n,2,padding);
+            assert(group.first == at && group.previous == last);
+            for (int i = at; i < n && spread(i,n,2,padding).first == at; ++i) {
+                assert(i == visited);
+                ++visited;
+            }
+            last = at;
+            at = group.next;
+        }
+        assert(visited == n);
+    }
+    const auto parts = utterances(u" 3.14! ”Test.”\n春眠不觉晓。");
+    assert(parts.size() == 3 && parts[0].start == 1 && parts[0].end == 6);
+    const auto emoji = utterances(u"x🙂y", 2);
+    assert(emoji.size() == 3 && emoji[1].start == 1 && emoji[1].end == 3);
+    assert(utterances(u"春眠不觉晓，处处闻啼鸟。夜来风雨声", 10).front().end == 6);
+    assert(utterances(u"1,234.56 test.", 8).front().end == 8);
+
     tree();
     speech_offsets();
     speech_boundaries();

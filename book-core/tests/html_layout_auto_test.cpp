@@ -1,4 +1,4 @@
-#include "book/core/html_layout.h"
+#include "book/core/reader.h"
 #include "book/core/html_interaction.h"
 #include "book/core/text_engine.h"
 
@@ -45,6 +45,45 @@ int main(int argc, char** argv) {
         return FlowFonts{{face}, {GlyphFont{"FieldJP", 0, 400, false, {}}}};
     };
 
+    {
+        namespace api = bookcore::reader;
+        TestPlatform host;
+        api::Options options;
+        bool called = false;
+        options.fonts = [&](uint32_t id,const Scene& seed) {
+            called = true;
+            assert(!seed.text_nodes.empty());
+            return resolve(id);
+        };
+        const auto rich = api::layout("<style>.unused{writing-mode:vertical-rl}body{column-count:2}</style>"
+            "<body><p>plain</p><div style='display:none'><math><mi>x</mi></math></div></body>",
+            "plain.xhtml",300,480,host,options);
+        assert(rich.diagnostics.engine == api::Engine::Rich && !called);
+        assert(rich.diagnostics.requested.columns && !rich.diagnostics.requested.math);
+        const std::string doc = "<style>html,body{writing-mode:vertical-lr}</style><body><p>春</p></body>";
+        const auto pending = api::layout(doc,"vertical.xhtml",300,480,host);
+        assert(pending.diagnostics.needs_fonts && pending.diagnostics.requested.vertical_lr);
+        const auto vertical = api::layout(doc,"vertical.xhtml",300,480,host,options);
+        assert(called && vertical.diagnostics.engine == api::Engine::Flow);
+        options.fonts = [](uint32_t,const Scene&) -> FlowFonts { throw FlowUnsupported("no font"); };
+        const auto rejected = api::layout(doc,"vertical.xhtml",300,480,host,options);
+        assert(rejected.diagnostics.engine==api::Engine::Rich && !rejected.diagnostics.fallback.empty());
+        assert(std::find(rejected.scene.warnings.begin(),rejected.scene.warnings.end(),
+                         rejected.diagnostics.fallback)==rejected.scene.warnings.end());
+    }
+
+    {
+        TestPlatform host;
+        bookcore::reader::Options options;
+        options.project_fixed = true;
+        options.fixed_media = "application/xhtml+xml";
+        const auto projected = bookcore::reader::layout(
+            "<html><head><meta name='viewport' content='width=600,height=400'/></head>"
+            "<body><a href='next.xhtml'>next</a></body></html>","page.xhtml",300,400,host,options);
+        assert(projected.diagnostics.engine == bookcore::reader::Engine::Fixed);
+        assert(!projected.placement && projected.scene.width==300 && projected.scene.height==400);
+        assert(!projected.scene.links.empty() && projected.scene.links.front().bounds.y>=100);
+    }
     // 1. Flow-eligible chapters (including vertical-rl + ruby + backgrounds) resolve to Flow.
     {
         TestPlatform host;

@@ -232,6 +232,7 @@ if (BOOKCORE_BUILD_HTML)
             src/html_flow_typography.cpp
             src/html_flow_vertical.cpp
             src/html_layout.cpp
+            src/reader.cpp
             src/html_paragraph.cpp
         )
     endif()
