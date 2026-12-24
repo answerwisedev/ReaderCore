@@ -31,11 +31,13 @@ else()
     target_compile_options(reader_render_host PUBLIC -Wall -Wextra -Wpedantic)
 endif()
 
+# The migration baseline runs it next to reader-render, also without the tests.
+add_executable(reader-m0-probe m0_probe.cpp)
+target_link_libraries(reader-m0-probe PRIVATE reader_render_host)
+set_target_properties(reader-m0-probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/..")
+
 if(READER_CORE_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    add_executable(reader-m0-probe m0_probe.cpp)
-    target_link_libraries(reader-m0-probe PRIVATE reader_render_host)
-    set_target_properties(reader-m0-probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/..")
     add_test(NAME reader_render_m0 COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/conformance/migration/baseline.py" "$<TARGET_FILE:reader-render>"
         --probe "$<TARGET_FILE:reader-m0-probe>" --out "${CMAKE_BINARY_DIR}/m0/baseline.json")

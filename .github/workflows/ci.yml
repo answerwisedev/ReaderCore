@@ -77,7 +77,9 @@ jobs:
             -DREADER_CORE_BUILD_DICTIONARY=OFF -DREADER_CORE_BUILD_DOMAIN=OFF \
             "-DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link,address,undefined" \
             "-DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer"
-          cmake --build build-fuzz --target reader-layout-fuzz --parallel
+          set -o pipefail
+          cmake --build build-fuzz --target reader-layout-fuzz --parallel 2>&1 | tee build.log ||
+            { grep -m 8 -E "error:|undefined reference|cannot find" build.log | sed 's/^/::error::/'; exit 1; }
 
       - name: Fuzz
         run: |
@@ -112,16 +114,18 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DREADER_CORE_BUILD_EXAMPLES=ON -DREADER_CORE_BUILD_DICTIONARY=OFF -DREADER_CORE_BUILD_DOMAIN=OFF
-          cmake --build build --target reader-render reader-m0-probe --parallel
+          set -o pipefail
+          cmake --build build --target reader-render reader-m0-probe --parallel 2>&1 | tee build.log ||
+            { grep -m 8 -E "error:|undefined reference|cannot find" build.log | sed 's/^/::error::/'; exit 1; }
 
       - name: Fetch pinned books
-        run: python3 conformance/migration/fetch_corpus.py build/m0/books
+        run: python3 conformance/migration/fetch_corpus.py build/m0/books --skip-changed
 
       - name: Run baseline
         run: |
           args=()
-          for id in $(python3 -c "import json;print(' '.join(b['id'] for b in json.load(open('conformance/migration/public_corpus.json'))['books']))"); do
-            args+=(--epub "build/m0/books/$id.epub")
+          for book in build/m0/books/*.epub; do
+            args+=(--epub "$book")
           done
           # Render errors are findings to report, not a reason to drop the measurements.
           python3 conformance/migration/baseline.py build/examples/reader-render "${args[@]}" \

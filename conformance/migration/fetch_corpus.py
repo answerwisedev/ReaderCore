@@ -7,6 +7,11 @@ of its own and rejects any file whose SHA-256 differs from the manifest.
 
     python3 conformance/migration/fetch_corpus.py build-reference/m0/books/public
     python3 conformance/migration/fetch_corpus.py DIR --pin   # record new digests
+    python3 conformance/migration/fetch_corpus.py DIR --skip-changed
+
+Sites regenerate their files from time to time. With --skip-changed such a
+book, or one that cannot be fetched, is left out with a warning; the run fails
+only when fewer than half of the books remain.
 """
 import argparse
 from hashlib import sha256
@@ -51,14 +56,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dir", type=Path)
     parser.add_argument("--pin", action="store_true", help="write missing digests to the manifest")
+    parser.add_argument("--skip-changed", action="store_true", help="leave out books that changed or cannot be fetched")
     args = parser.parse_args()
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     args.dir.mkdir(parents=True, exist_ok=True)
     changed = False
+    skipped = 0
+
+    def refuse(reason):
+        if not args.skip_changed:
+            raise SystemExit(reason)
+        print(f"::warning::left out {reason}", flush=True)
+
     for book in manifest["books"]:
         target = args.dir / f"{book['id']}.epub"
         if not target.exists():
-            target.write_bytes(download(book["url"]))
+            try:
+                target.write_bytes(download(book["url"]))
+            except (OSError, ValueError) as error:
+                refuse(f"{book['id']}: {error}")
+                skipped += 1
+                continue
             time.sleep(1)
         actual = sha256(target.read_bytes()).hexdigest()
         if book.get("sha256") in (None, ""):
@@ -67,8 +85,12 @@ def main():
             book["sha256"], changed = actual, True
         elif actual != book["sha256"]:
             target.unlink()
-            raise SystemExit(f"{book['id']}: SHA-256 {actual} does not match the manifest")
+            refuse(f"{book['id']}: SHA-256 {actual} does not match the manifest")
+            skipped += 1
+            continue
         print(f"{book['id']}  {actual[:12]}  {book['license']}")
+    if skipped * 2 > len(manifest["books"]):
+        raise SystemExit(f"{skipped} of {len(manifest['books'])} books are missing")
     if changed:
         MANIFEST.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
