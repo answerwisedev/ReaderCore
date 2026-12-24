@@ -642,8 +642,8 @@ int main(int argc, char** argv) {
             const auto bordered = test.layout("<div style='background:#eee;border:1px solid;border-radius:8px'>X</div>");
             assert(bordered.warnings.empty());
         }
-        // A details element shows its summary and content
-        // (open or not, without a marker); an object shows its fallback.
+        // A details element shows its summary on a line of its own and its
+        // content (open or not, without a marker); an object shows its fallback.
         {
             const auto scene = test.layout("<details><summary>Alpha</summary> tail<p>Beta</p></details>"
                                            "<p>x <object data='a.svg' type='image/svg+xml'>Fallback</object> y</p>");
@@ -651,7 +651,7 @@ int main(int argc, char** argv) {
             const auto at = [&](std::string_view w) {
                 return std::ranges::find_if(scene.commands, [&](const auto& c) { return c.text == w; })->box;
             };
-            assert(at("tail").y == at("Alpha").y && at("Beta").y > at("Alpha").y);
+            assert(at("tail").y > at("Alpha").y && at("Beta").y > at("tail").y);
             assert(at("Fallback").y == at("x").y && at("y").x > at("Fallback").x);
         }
         // The chapter start is not a page break: the first block keeps its
@@ -1768,6 +1768,92 @@ int main(int argc, char** argv) {
             return x;
         };
         assert(table(" style='text-transform:uppercase'") > table("") + 5);
+    }
+    // Quotes, counters and other generated text.
+    {
+        const auto painted = [&](const std::string& body, const std::string& css = {}) {
+            std::string out;
+            for (const auto& c : test.layout(body, 400, {}, css).commands) if (c.kind == CommandKind::Text) out += c.text;
+            return out;
+        };
+        // The marks follow the language and the depth, and authors can change or drop them.
+        const std::string nested = "<q>a<q>b</q></q>";
+        assert(painted("<p>" + nested + "</p>") == "“a‘b’”");
+        assert(painted("<p lang='de-AT'>" + nested + "</p>") == "„a‚b‘“");
+        assert(painted("<p lang='ja'>" + nested + "</p>") == "「a『b』」");
+        assert(painted("<p>" + nested + nested + "</p>", "p{quotes:'<' '>' '[' ']'}") == "<a[b]><a[b]>");
+        assert(painted("<p>" + nested + "</p>", "q{quotes:none}") == "ab");
+        assert(painted("<p>" + nested + "</p>", "q::before,q::after{content:none}") == "ab");
+        assert(painted("<p>" + nested + "</p>", "q::before,q::after{content:''}") == "ab");
+        assert(painted("<p class='o'>a</p><p class='o e'>b</p>",
+                       ".o::before{content:open-quote}.o::after{content:no-close-quote}.e::after{content:close-quote}") == "“a“b”");
+        // They are no text of the book.
+        for (const auto& n : test.layout("<p>" + nested + "</p>").text_nodes) assert(n.text.find("“") == std::string::npos);
+
+        // Styles of counters; several rules and a reset count one element once.
+        assert(painted("<h2>a</h2><h2 class='x'>b</h2>", "body{counter-reset:s 3}h2{counter-increment:s}h2.x{counter-increment:s}"
+                       "h2::before{content:counter(s, upper-roman) '/' counter(s,lower-alpha) ' '}") == "IV/d aV/e b");
+        assert(painted("<h2>a</h2>", "h2{counter-reset:s 4;counter-increment:s 2}h2::before{content:counter(s)}") == "6a");
+        assert(painted("<p>a</p><p>b</p>", "p::before{counter-increment:s -2;content:counter(s)}") == "-2a-2b");
+        assert(painted("<div><p>a</p><p style='display:none'>x</p><p>b</p></div>",
+                       "div{counter-reset:s}p{counter-increment:s}p::before{content:counter(s)}") == "1a2b");
+        assert(painted("<ol><li>a<ol><li>b</li><li>c</li></ol></li><li>d</li></ol>",
+                       "ol{list-style:none;counter-reset:i}li{counter-increment:i}li::before{content:counters(i,'.') ' '}") ==
+               "1 a1.1 b1.2 c2 d");
+        std::string repeated;
+        for (int i = 0; i < 1000; ++i) repeated += " counter(s) '中–'";
+        assert(painted("<p>a</p>", "p::before{content:" + repeated + "}").size() == 7001);
+        // What cannot be generated leaves the simpler declaration before it in force.
+        assert(painted("<p>a</p>", "p::before{content:'x';content:element(y)}") == "xa");
+        assert(painted("<p title='T'>a</p>", "p::before{content:attr(title) '!' / 'alt'}") == "T!a");
+
+        // Generated boxes do not count as elements.
+        const auto colored = [&](const std::string& body, const std::string& css, std::string_view word) {
+            for (const auto& c : test.layout(body, 400, {}, css).commands)
+                if (c.kind == CommandKind::Text && c.text == word) return c.color != 0xff000000;
+            return false;
+        };
+        assert(colored("<div><p>a</p></div>", "div::before{content:'x'}p:first-child{color:red}", "a"));
+        assert(colored("<div><p>a</p></div>", "div::after{content:'x'}p:only-child{color:red}", "a"));
+        assert(!colored("<p>a</p>", "p::before{content:'x'}*{color:black}p + p{color:red}", "a"));
+
+        // @supports and @layer.
+        const auto applies = [&](const std::string& rule) { return colored("<p>a</p>", rule + "{p{color:red}}", "a"); };
+        assert(applies("@supports (display: block)") && !applies("@supports (display: nonsense)"));
+        assert(!applies("@supports not (display: block)") && applies("@supports not (unknown: 1)"));
+        assert(applies("@supports (color: red) and (selector(::before))") && !applies("@supports selector(::marker)"));
+        assert(applies("@supports (unknown: 1) or ((color: red) and (not (unknown: 1)))"));
+        assert(!applies("@supports (color: red) and (color: blue) or (color: red)"));
+        assert(applies("@layer base") && applies("@media all{@supports (color: red){p{color:red}}}@layer x"));
+
+        // epub:switch shows one branch.
+        const std::string svg = "http://www.w3.org/2000/svg", other = "http://www.xml-cml.org/schema";
+        const auto choice = [&](const std::string& space, const std::string& next) {
+            return painted("<p><epub:switch><epub:case required-namespace='" + space + "'>a</epub:case><epub:case required-namespace='" +
+                           next + "'>b</epub:case><epub:default>c</epub:default></epub:switch></p>");
+        };
+        assert(choice(other, other) == "c" && choice(svg, other) == "a" && choice(other, svg) == "b" && choice(svg, svg) == "a");
+
+        // Defaults of HTML.
+        assert(painted("<dialog>x</dialog><dialog open=''>y</dialog>") == "y");
+        const auto first_letter_x = [&](const std::string& body) {
+            for (const auto& c : test.layout(body).commands)
+                if (c.kind == CommandKind::Text) for (const auto& run : c.shaped_text->runs)
+                    for (const auto& glyph : run.glyphs) if (glyph.source_begin == 0) return c.box.x + glyph.x;
+            return -1.f;
+        };
+        assert(first_letter_x("<p><bdo dir='rtl'>abc</bdo></p>") > first_letter_x("<p>abc</p>") + 5);
+        // Figures of the font's choice.
+        const auto figures = [&](const std::string& css) {
+            std::vector<std::uint32_t> ids;
+            for (const auto& c : test.layout("<p>1984</p>", 400, {}, css).commands)
+                if (c.kind == CommandKind::Text) for (const auto& run : c.shaped_text->runs)
+                    for (const auto& glyph : run.glyphs) ids.push_back(glyph.id);
+            return ids;
+        };
+        const auto usual = figures("");
+        assert(usual.size() == 4 && figures("p{font-variant-numeric:oldstyle-nums}") != usual);
+        assert(figures("p{font-variant-numeric:oldstyle-nums lining-nums}") == usual);
     }
     return 0;
 }

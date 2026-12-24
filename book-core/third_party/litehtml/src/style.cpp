@@ -88,6 +88,53 @@ static bool parse_text_emphasis_style_value(const css_token_vector& tokens, stri
 	return !result.empty();
 }
 
+// Declarations with parts nobody here can generate are dropped, so that a
+// simpler one before them applies.
+static bool valid_content(css_token_vector tokens)
+{
+	remove_whitespace(tokens);
+	if (tokens.size() == 1 && is_one_of(tokens[0].ident(), "none", "normal")) return true;
+	for (const auto& token : tokens)
+	{
+		if (token.ch == '/') return &token != &tokens[0];
+		if (token.type == STRING || token.type == URL ||
+			is_one_of(token.ident(), "open-quote", "close-quote", "no-open-quote", "no-close-quote")) continue;
+		if (token.type != CV_FUNCTION) return false;
+		auto params = token.value;
+		remove_whitespace(params);
+		if (params.empty()) return false;
+		const auto name = lowcase(token.name);
+		if (name == "url" ? params[0].type != STRING : params[0].type != IDENT) return false;
+		if (!is_one_of(name, "attr", "url", "counter", "counters")) return false;
+		if (name == "counters" && (params.size() < 3 || params[1].ch != ',' || params[2].type != STRING)) return false;
+	}
+	return !tokens.empty();
+}
+
+static bool parse_font_variant_numeric_value(const css_token_vector& tokens, string& result)
+{
+	if (tokens.size() == 1 && tokens[0].ident() == "normal")
+	{
+		result = "normal";
+		return true;
+	}
+	static const char* const groups[] = {"lining-nums;oldstyle-nums", "proportional-nums;tabular-nums",
+		"diagonal-fractions;stacked-fractions", "ordinal", "slashed-zero"};
+	bool used[std::size(groups)] = {};
+	result.clear();
+	for (const auto& token : tokens)
+	{
+		const auto ident = token.ident();
+		std::size_t group = 0;
+		while (group < std::size(groups) && (ident.empty() || value_index(ident, groups[group]) < 0)) ++group;
+		if (group == std::size(groups) || used[group]) return false;
+		used[group] = true;
+		if (!result.empty()) result += ' ';
+		result += ident;
+	}
+	return !result.empty();
+}
+
 static bool parse_font_variant_ligatures_value(const css_token_vector& tokens, string& result)
 {
 	if (tokens.size() == 1 && is_one_of(tokens[0].ident(), "normal", "none"))
@@ -222,7 +269,7 @@ std::map<string_id, string> style::m_valid_values =
 std::map<string_id, vector<string_id>> shorthands =
 {
 	{ _overflow_, {_overflow_x_, _overflow_y_}},
-	{ _font_, {_font_style_, _font_variant_, _font_variant_ligatures_, _font_kerning_,
+	{ _font_, {_font_style_, _font_variant_, _font_variant_ligatures_, _font_variant_numeric_, _font_kerning_,
 		_font_feature_settings_, _font_weight_, _font_size_, _line_height_, _font_family_}},
 	// Synthesis controls are independent of the `font` shorthand.
 	{ _font_synthesis_, {_font_synthesis_weight_, _font_synthesis_style_,
@@ -738,10 +785,10 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 		return inherit_property(name, important);
 	if (name == _text_decoration_skip_ink_ && ident == "initial")
 		return add_parsed_property(name, property_value(int(text_decoration_skip_ink_auto), important));
-	if (ident == "unset" && is_one_of(name, _font_kerning_, _font_variant_ligatures_,
+	if (ident == "unset" && is_one_of(name, _font_kerning_, _font_variant_ligatures_, _font_variant_numeric_,
 		_font_feature_settings_))
 		return inherit_property(name, important);
-	if (ident == "initial" && is_one_of(name, _font_kerning_, _font_variant_ligatures_,
+	if (ident == "initial" && is_one_of(name, _font_kerning_, _font_variant_ligatures_, _font_variant_numeric_,
 		_font_feature_settings_))
 	{
 		if (name == _font_kerning_)
@@ -1142,6 +1189,11 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 			add_parsed_property(name, property_value(str, important));
 		break;
 
+	case _font_variant_numeric_:
+		if (parse_font_variant_numeric_value(value, str))
+			add_parsed_property(name, property_value(str, important));
+		break;
+
 	case _font_feature_settings_:
 		if (parse_font_feature_settings_value(value, str))
 			add_parsed_property(name, property_value(str, important));
@@ -1240,10 +1292,25 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	}
 
 	case _content_:
-		// TODO: parse it properly here
-		str = get_repr(value, 0, -1, true);
-		add_parsed_property(name, property_value(str, important));
+		if (valid_content(value)) add_parsed_property(name, property_value(value, important));
 		break;
+
+	case _quotes_: // auto | none | [<string> <string>]+
+	{
+		string_vector marks;  // empty: auto, one: none
+		if (ident == "none") marks.push_back(ident);
+		else if (ident != "auto" && ident != "initial")
+		{
+			for (const auto& tok : value)
+			{
+				if (tok.type != STRING) return;
+				marks.push_back(tok.str);
+			}
+			if (marks.empty() || marks.size() % 2) return;
+		}
+		add_parsed_property(name, property_value(marks, important));
+		break;
+	}
 
 	//  ==================================  OTHER  ==================================
 
@@ -2163,6 +2230,7 @@ void style::parse_font(css_token_vector tokens, bool important)
 	// in its grammar. Otherwise inherited OpenType controls would incorrectly
 	// leak through an author declaration such as `font: 16px serif`.
 	add_parsed_property(_font_variant_ligatures_, property_value(string("normal"), important));
+	add_parsed_property(_font_variant_numeric_, property_value(string("normal"), important));
 	add_parsed_property(_font_kerning_, property_value(int(font_kerning_auto), important));
 	add_parsed_property(_font_feature_settings_, property_value(string("normal"), important));
 	add_parsed_property(_font_weight_,  property_value(weight,      important));

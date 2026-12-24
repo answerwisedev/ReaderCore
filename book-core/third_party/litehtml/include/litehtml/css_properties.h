@@ -107,6 +107,7 @@ namespace litehtml
 		int						m_font_variant = font_variant_normal;
 		int						m_font_kerning = font_kerning_auto;
 		string					m_font_variant_ligatures;
+		string					m_font_variant_numeric;
 		string					m_font_feature_settings;
 		int						m_text_decoration_line = text_decoration_line_none;
 		std::vector<const css_properties*> m_decoration_origins;
@@ -123,7 +124,6 @@ namespace litehtml
 		text_transform			m_text_transform;
 		web_color				m_color;
 		string					m_cursor;
-		string					m_content;
 		border_collapse			m_border_collapse;
 		table_layout m_table_layout = table_layout_auto;
 		css_length				m_css_border_spacing_x;
@@ -352,8 +352,6 @@ namespace litehtml
 		const string& get_cursor() const;
 		void set_cursor(const string& cursor);
 
-		const string& get_content() const;
-		void set_content(const string& content);
 
 		border_collapse get_border_collapse() const;
 		table_layout get_table_layout() const { return m_table_layout; }
@@ -722,8 +720,6 @@ namespace litehtml
 	inline const string& css_properties::get_cursor() const { return m_cursor; }
 	inline void css_properties::set_cursor(const string& cursor) { m_cursor = cursor; }
 
-	inline const string& css_properties::get_content() const { return m_content; }
-	inline void css_properties::set_content(const string& content) { m_content = content; }
 
 	inline border_collapse css_properties::get_border_collapse() const
 	{

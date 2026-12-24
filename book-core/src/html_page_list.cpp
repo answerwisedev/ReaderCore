@@ -34,18 +34,16 @@ ListMarker::Shape list_marker_shape(litehtml::list_style_type type) {
     }
 }
 
-std::string format_list_marker(litehtml::list_style_type type, int index) {
+std::string format_counter(litehtml::list_style_type type, int index) {
     namespace cvt = litehtml::num_cvt;
     // Counters without a representation are decimal (CSS Counter Styles 3).
-    const auto counter = [&](const std::string& value, const char* suffix = ".") {
-        return (value.empty() ? std::to_string(index) : value) + suffix;
-    };
+    const auto counter = [&](const std::string& value) { return value.empty() ? std::to_string(index) : value; };
     const bool roman = index > 0 && index < 4000;
     switch (type) {
-    case litehtml::list_style_type_none:
-    case litehtml::list_style_type_disc:
-    case litehtml::list_style_type_circle:
-    case litehtml::list_style_type_square: return {};
+    case litehtml::list_style_type_none: return {};
+    case litehtml::list_style_type_disc: return "\u2022";
+    case litehtml::list_style_type_circle: return "\u25e6";
+    case litehtml::list_style_type_square: return "\u25aa";
     case litehtml::list_style_type_decimal_leading_zero:
         return counter(index > -10 && index < 10 ? (index < 0 ? "-0" : "0") + std::to_string(std::abs(index)) : "");
     case litehtml::list_style_type_lower_alpha:
@@ -62,9 +60,14 @@ std::string format_list_marker(litehtml::list_style_type type, int index) {
     case litehtml::list_style_type_hiragana_iroha: return counter(cvt::to_hiragana_iroha(index));
     case litehtml::list_style_type_katakana: return counter(cvt::to_katakana(index));
     case litehtml::list_style_type_katakana_iroha: return counter(cvt::to_katakana_iroha(index));
-    case litehtml::list_style_type_cjk_ideographic: return counter(cvt::to_cjk_ideographic(index), "\u3001");
+    case litehtml::list_style_type_cjk_ideographic: return counter(cvt::to_cjk_ideographic(index));
     default: return counter("");
     }
+}
+
+std::string format_list_marker(litehtml::list_style_type type, int index) {
+    if (type == litehtml::list_style_type_none || list_marker_shape(type) != ListMarker::Shape::None) return {};
+    return format_counter(type, index) + (type == litehtml::list_style_type_cjk_ideographic ? "\u3001" : ".");
 }
 
 } // namespace bookcore::html::typeset

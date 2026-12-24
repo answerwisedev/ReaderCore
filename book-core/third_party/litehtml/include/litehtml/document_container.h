@@ -47,6 +47,8 @@ namespace litehtml
 		// BookCore extension: original descriptor tokens, before computed fonts.
 		virtual void font_face(const css_token_vector&, const string&) {}
 		virtual std::vector<string> grapheme_clusters(const string& text);
+		// The text of counter() in a list style.
+		virtual string format_counter(list_style_type, int value) { return std::to_string(value); }
 		// Resolve HTML dir=auto / unicode-bidi:plaintext using UAX #9 P2/P3.
 		virtual css_direction resolve_text_direction(const string&, css_direction fallback)
 		{ return fallback == direction_rtl ? direction_rtl : direction_ltr; }

@@ -176,6 +176,13 @@ litehtml::element::ptr litehtml::html_tag::select_one( const css_selector& selec
 	return nullptr;
 }
 
+// Text and generated boxes are no elements to selectors.
+static bool is_element(const litehtml::element::ptr& el)
+{
+	return el->css().get_display() != litehtml::display_inline_text &&
+		el->tag() != litehtml::__tag_before_ && el->tag() != litehtml::__tag_after_;
+}
+
 void litehtml::html_tag::apply_local_stylesheet(const litehtml::css& stylesheet)
 {
 	std::vector<std::size_t> offsets;
@@ -209,36 +216,16 @@ void litehtml::html_tag::apply_local_stylesheet(const litehtml::css& stylesheet)
 			{
 				auto apply_before_after = [&]()
 					{
-						const auto& content_property = sel->m_style->get_property(_content_);
-						bool content_none = content_property.is<string>() && content_property.get<string>() == "none";
-						bool create = !content_none && (sel->m_right.m_attrs.size() > 1 || sel->m_right.m_tag != star_id);
-
-						element::ptr el;
+						// A box without content is dropped again by generate_content().
 						if(apply & select_match_with_after)
 						{
-							el = get_element_after(*sel->m_style, create);
+							get_element_after(*sel->m_style, true)->add_style(*sel->m_style);
 						} else if(apply & select_match_with_before)
 						{
-							el = get_element_before(*sel->m_style, create);
+							get_element_before(*sel->m_style, true)->add_style(*sel->m_style);
 						} else
 						{
 							return;
-						}
-						if(el)
-						{
-							if(!content_none)
-							{
-								el->add_style(*sel->m_style);
-							} else
-							{
-								el->parent()->removeChild(el);
-							}
-						} else
-						{
-							if(!content_none)
-							{
-								add_style(*sel->m_style);
-							}
 						}
 						us->m_used = true;
 					};
@@ -292,7 +279,8 @@ void litehtml::html_tag::apply_stylesheet(const litehtml::css& stylesheet)
 	apply_local_stylesheet(stylesheet);
 	for(auto& el : m_children)
 	{
-		if(el->css().get_display() != display_inline_text)
+		// ::before and ::after have rules of their own, matched above.
+		if(is_element(el))
 		{
 			el->apply_stylesheet(stylesheet);
 		}
@@ -1046,7 +1034,7 @@ bool html_tag::is_nth_child(const element::ptr& el, int num, int off, bool of_ty
 	int idx = 1;
 	for(const auto& child : m_children)
 	{
-		if(child->css().get_display() != display_inline_text)
+		if(is_element(child))
 		{
 			if( (!of_type && selector_list.empty()) ||
 				(of_type && child->tag() == el->tag()) || child->select(selector_list) )
@@ -1112,7 +1100,7 @@ litehtml::element::ptr litehtml::html_tag::find_adjacent_sibling( const element:
 	element::ptr ret;
 	for(auto& e : m_children)
 	{
-		if(e->css().get_display() != display_inline_text)
+		if(is_element(e))
 		{
 			if(e == el)
 			{
@@ -1149,7 +1137,7 @@ litehtml::element::ptr litehtml::html_tag::find_sibling(const element::ptr& el, 
 	element::ptr ret = nullptr;
 	for(auto& e : m_children)
 	{
-		if(e->css().get_display() != display_inline_text)
+		if(is_element(e))
 		{
 			if(e == el)
 			{
@@ -1182,7 +1170,7 @@ bool litehtml::html_tag::is_only_child(const element::ptr& el, bool of_type) con
 	int child_count = 0;
 	for(const auto& child : m_children)
 	{
-		if(child->css().get_display() != display_inline_text)
+		if(is_element(child))
 		{
 			if( !of_type || (of_type && el->tag() == child->tag()) )
 			{
@@ -1230,31 +1218,9 @@ litehtml::element::ptr litehtml::html_tag::get_element_after(const style& style,
 	return nullptr;
 }
 
-void litehtml::html_tag::handle_counter_properties()
-{
-	const auto& reset_property = m_style.get_property(_counter_reset_);
-	if (reset_property.is<string_vector>()) {
-		auto reset_function = [&](const string_id&name_id, const int value) {
-			reset_counter(name_id, value);
-		};
-		parse_counter_tokens(reset_property.get<string_vector>(), 0, reset_function);
-		return;
-	}
-
-	const auto& inc_property = m_style.get_property(_counter_increment_);
-	if (inc_property.is<string_vector>()) {
-		auto inc_function = [&](const string_id&name_id, const int value) {
-			increment_counter(name_id, value);
-		};
-		parse_counter_tokens(inc_property.get<string_vector>(), 1, inc_function);
-		return;
-	}
-}
-
 void litehtml::html_tag::add_style(const style& style)
 {
 	m_style.combine(style);
-	handle_counter_properties();
 }
 
 void litehtml::html_tag::refresh_styles()

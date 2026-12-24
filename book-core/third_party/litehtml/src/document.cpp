@@ -2,6 +2,7 @@
 #include "document.h"
 #include "stylesheet.h"
 #include "html_tag.h"
+#include "el_before_after.h"
 #include "el_text.h"
 #include "el_para.h"
 #include "el_space.h"
@@ -183,6 +184,10 @@ document::ptr document::createFromString(
 		doc->m_root->apply_stylesheet(doc->m_user_css);
 		check_cancelled();
 		container->report_layout_stage("reader_styles_applied");
+
+		content_state content;
+		doc->m_root->generate_content(content);
+		check_cancelled();
 
 		// Initialize element::m_css
 		doc->m_root->compute_styles();

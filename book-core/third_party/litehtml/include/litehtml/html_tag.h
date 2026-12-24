@@ -125,7 +125,7 @@ namespace litehtml
 
 	private:
 		void apply_local_stylesheet(const litehtml::css& stylesheet);
-		void				handle_counter_properties();
+		void				generate_content(content_state& state) override;
 
 	};
 

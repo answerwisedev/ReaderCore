@@ -351,7 +351,6 @@ void litehtml::css_properties::compute(html_tag* el, const document::ptr& doc)
 	doc->cvt_units(m_css_offsets.bottom, m_font_metrics, 0);
 
 	m_z_index = el->get_property<css_length>(_z_index_, false, _auto, offset(m_z_index));
-	m_content = el->get_property<string>(_content_, false, "", offset(m_content));
 	m_cursor = el->get_property<string>(_cursor_, true, "auto", offset(m_cursor));
 
 	m_css_text_indent = el->get_property<css_length>(_text_indent_, true, 0, offset(m_css_text_indent));
@@ -581,6 +580,7 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
 	m_font_variant		=              el->get_property<int>(       _font_variant_,		true, font_variant_normal,						offset(m_font_variant));
 	m_font_kerning		=              el->get_property<int>(       _font_kerning_,		true, font_kerning_auto,						offset(m_font_kerning));
 	m_font_variant_ligatures = el->get_property<string>(_font_variant_ligatures_, true, "normal", offset(m_font_variant_ligatures));
+	m_font_variant_numeric = el->get_property<string>(_font_variant_numeric_, true, "normal", offset(m_font_variant_numeric));
 	m_font_feature_settings = el->get_property<string>(_font_feature_settings_, true, "normal", offset(m_font_feature_settings));
 	bool propagate_decoration = !is_one_of(m_display, display_inline_block, display_inline_table, display_inline_flex) &&
 								m_float == float_none && !is_one_of(m_el_position, element_position_absolute, element_position_fixed);
@@ -712,6 +712,13 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
 		descr.small_caps = true;
 	}
 	add_ligature_features(m_font_variant_ligatures, descr.features);
+	static const std::pair<const char*, const char*> numeric[] = {
+		{"lining-nums", "lnum"}, {"oldstyle-nums", "onum"}, {"proportional-nums", "pnum"}, {"tabular-nums", "tnum"},
+		{"diagonal-fractions", "frac"}, {"stacked-fractions", "afrc"}, {"ordinal", "ordn"}, {"slashed-zero", "zero"}};
+	if (m_font_variant_numeric != "normal")
+		for (const auto& token : split_string(m_font_variant_numeric))
+			for (const auto& [name, tag] : numeric)
+				if (token == name) add_font_feature(descr.features, tag, 1);
 	if (descr.letter_spacing != 0) {
 		add_font_feature(descr.features, "liga", 0);
 		add_font_feature(descr.features, "clig", 0);

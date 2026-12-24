@@ -132,6 +132,19 @@ painters describe earlier local versions. Local integration patches are:
 - `css_properties.cpp`, `font_description.h`, `types.h`: tell `font-variant:
   small-caps` apart from a bare `smcp` feature in the font key, and carry the
   handle of the reduced font that stands in for missing small capitals.
+- `el_before_after.h/.cpp`, `document.cpp`, `html_tag.h/.cpp`, `element.h/.cpp`,
+  `style.cpp`, `document_container.h`: fill `::before`/`::after` in one pass in
+  document order once the cascade is complete, instead of while rules are
+  applied. This pass holds the counters (reset before increment, scopes, list
+  styles formatted by the host), `quotes` and its nesting. `content` keeps its
+  tokens, and declarations that cannot be generated are dropped. Generated boxes
+  are no elements to structural selectors.
+- `stylesheet.cpp`: evaluate `@supports` and read its rules, and those of
+  `@layer`, in place.
+- `master_css.h`: quotation marks of `q`, branches of `epub:switch`, `bdo[dir]`,
+  and the HTML defaults of `small`, `big`, `dfn`, `var`, `address`, `dialog`,
+  `details`, `summary`, `fieldset` and `legend`.
+- `style.cpp`, `css_properties.h/.cpp`: `font-variant-numeric` as font features.
 - `style.cpp`: canonicalize the EPUB 3 `-epub-text-emphasis-*` properties and
   the `-epub-`/`-webkit-word-break` compatibility spellings to their existing
   unprefixed cascade slots. Vertical-only EPUB properties remain diagnosed

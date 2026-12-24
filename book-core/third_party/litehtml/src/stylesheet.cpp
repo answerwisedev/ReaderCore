@@ -38,6 +38,48 @@ css_selector::vector clone_selector_templates(const css_selector::vector& templa
 }
 }
 
+
+// Conditions nested deeper than this do not hold.
+static constexpr int supports_depth = 32;
+static bool supports_condition(css_token_vector tokens, const document::ptr& doc, int depth);
+
+// One term: (condition), (property: value) or selector(...).
+static bool supports_term(const css_token& term, const document::ptr& doc, int depth)
+{
+	if (term.type == CV_FUNCTION)
+		return lowcase(term.name) == "selector" &&
+			!parse_selector_list(term.value, strict_mode, doc ? doc->mode() : no_quirks_mode).empty();
+	if (term.type != ROUND_BLOCK || depth >= supports_depth) return false;
+	auto inner = term.value;
+	remove_whitespace(inner);
+	if (inner.size() < 2 || inner[0].type != IDENT || inner[1].ch != ':') return supports_condition(inner, doc, depth + 1);
+	bool nested = false;
+	style probe;
+	probe.add(style::compile_declarations(term.value, nested));
+	return !nested && !probe.empty();
+}
+
+static bool supports_condition(css_token_vector tokens, const document::ptr& doc, int depth)
+{
+	remove_whitespace(tokens);
+	if (tokens.size() == 2 && lowcase(tokens[0].ident()) == "not") return !supports_term(tokens[1], doc, depth);
+	if (tokens.size() % 2 == 0) return false;
+	const auto joint = tokens.size() > 1 ? lowcase(tokens[1].ident()) : "and";
+	if (joint != "and" && joint != "or") return false;
+	bool result = joint == "and";
+	for (std::size_t i = 0; i < tokens.size(); ++i)
+	{
+		if (i % 2)
+		{
+			if (lowcase(tokens[i].ident()) != joint) return false;
+			continue;
+		}
+		const bool term = supports_term(tokens[i], doc, depth);
+		result = joint == "and" ? result && term : result || term;
+	}
+	return result;
+}
+
 // https://www.w3.org/TR/css-syntax-3/#parse-a-css-stylesheet
 template<class Input> // Input == string or css_token_vector
 void css::parse_css_stylesheet(const Input& input, string baseurl, document::ptr doc, media_query_list_list::ptr media, bool top_level)
@@ -79,6 +121,15 @@ void css::parse_css_stylesheet(const Input& input, string baseurl, document::ptr
 				if (!media->is_used()) continue;
 			}
 			doc->container()->font_face(rule->block.value, baseurl);
+			continue;
+		}
+		// https://www.w3.org/TR/css-conditional-3/#at-supports
+		// A layer is read in place: its order among the others is not kept.
+		if (const auto name = lowcase(rule->name); (name == "supports" || name == "layer") && rule->block.type == CURLY_BLOCK)
+		{
+			if (name == "layer" || supports_condition(rule->prelude, doc, 0))
+				parse_css_stylesheet(rule->block.value, baseurl, doc, media, false);
+			import_allowed = false;
 			continue;
 		}
 		switch (_id(lowcase(rule->name)))

@@ -37,7 +37,6 @@ namespace litehtml
 		element::ptr _add_before_after(int type, const style& style);
 
 	private:
-		std::map<string_id, int>	m_counter_values;
 		// UTF-8 byte range of the start tag in the parsed source; {0, 0} for
 		// generated elements (anonymous boxes, pseudo-elements).
 		std::uint32_t				m_source_begin = 0;
@@ -101,6 +100,8 @@ namespace litehtml
 		virtual bool				set_pseudo_class(string_id cls, bool add);
 		virtual bool				set_class(const char* pclass, bool add);
 		virtual bool				is_replaced() const;
+		// Counters, quotes and the text of ::before and ::after, once every rule is known.
+		virtual void				generate_content(struct content_state&) {}
 		virtual void				compute_styles(bool recursive = true);
 
 		virtual void				get_text(string& text) const;
@@ -134,16 +135,9 @@ namespace litehtml
 			return _add_before_after(1, style);
 		}
 
-		string				get_counter_value(const string& counter_name);
-		string				get_counters_value(const string_vector& parameters);
-		void				increment_counter(const string_id& counter_name_id, const int increment = 1);
-		void				reset_counter(const string_id& counter_name_id, const int value = 0);
 
 
 	private:
-		std::vector<element::ptr> get_siblings_before() const;
-		bool				find_counter(const string_id& counter_name_id, std::map<string_id, int>::iterator& map_iterator);
-		void				parse_counter_tokens(const string_vector& tokens, const int default_value, std::function<void(const string_id&, const int)> handler) const;
 	};
 
 	//////////////////////////////////////////////////////////////////////////

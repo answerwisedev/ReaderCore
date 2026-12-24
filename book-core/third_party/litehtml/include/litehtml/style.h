@@ -83,6 +83,7 @@ namespace litehtml
 		void add_property(string_id name, const string& val,              const string& baseurl = "", bool important = false, document_container* container = nullptr);
 
 		const property_value& get_property(string_id name) const;
+		bool empty() const { return m_properties.empty(); }
 
 		void combine(const style& src);
 		void clear()

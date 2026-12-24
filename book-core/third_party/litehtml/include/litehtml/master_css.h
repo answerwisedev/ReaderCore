@@ -14,7 +14,17 @@ html {
 [dir="rtl"] { direction: rtl; unicode-bidi: isolate; }
 [dir="auto"] { bookcore-direction-auto: yes; unicode-bidi: plaintext; }
 bdo { unicode-bidi: bidi-override; }
+bdo[dir] { unicode-bidi: isolate-override; }
 bdi { unicode-bidi: isolate; }
+q::before { content: open-quote; }
+q::after { content: close-quote; }
+
+/* EPUB 3: of the namespaces a case can require, these two are drawn here.
+   The first such case replaces the others and the default. */
+epub\:case { display: none; }
+epub\:case[required-namespace="http://www.w3.org/1998/Math/MathML"], epub\:case[required-namespace="http://www.w3.org/2000/svg"] { display: inline; }
+epub\:case[required-namespace="http://www.w3.org/1998/Math/MathML"] ~ epub\:case, epub\:case[required-namespace="http://www.w3.org/2000/svg"] ~ epub\:case,
+epub\:case[required-namespace="http://www.w3.org/1998/Math/MathML"] ~ epub\:default, epub\:case[required-namespace="http://www.w3.org/2000/svg"] ~ epub\:default { display: none; }
 
 /* HTML ruby UA semantics; author styles retain normal cascade precedence. */
 ruby { display: ruby; }
@@ -62,7 +72,7 @@ b, strong {
 	font-weight:bold;
 }
 
-i, em, cite {
+i, em, cite, dfn, var, address {
 	display:inline; 
 	font-style:italic;
 }
@@ -377,6 +387,22 @@ input[type="hidden"] {
 article, aside, footer, header, hgroup, nav, section 
 {
 	display: block;
+}
+
+small {
+	font-size: smaller;
+}
+
+big {
+	font-size: larger;
+}
+
+address, details, dialog, fieldset, legend, main, search, summary {
+	display: block;
+}
+
+dialog:not([open]) {
+	display: none;
 }
 
 sub {

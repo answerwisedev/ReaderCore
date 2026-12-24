@@ -2,6 +2,7 @@
 #include "html_fonts.h"
 #include "html_markup.h"
 #include "html_page_input.h"
+#include "html_page_list.h"
 #include "html_reading_input.h"
 #include "html_scene_limits.h"
 #include "html_text.h"
@@ -382,6 +383,9 @@ public:
     litehtml::pixel_t pt_to_px(float p) const override { return p * 96 / 72; }
     litehtml::pixel_t device_pixel_ratio() const override { return platform.device_scale(); }
     litehtml::pixel_t get_default_font_size() const override { return 16; }
+    std::string format_counter(litehtml::list_style_type type, int value) override {
+        return typeset::format_counter(type, value);
+    }
     // The platform's sans family when the publication does not choose one.
     const char* get_default_font_name() const override { return "sans-serif"; }
     void set_base_url(const char* url) override { base = resolve(url, base.c_str()); }

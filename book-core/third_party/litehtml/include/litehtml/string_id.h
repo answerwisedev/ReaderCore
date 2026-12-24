@@ -265,6 +265,7 @@ STRING_ID(
 	_font_style_,
 	_font_variant_,
 	_font_variant_ligatures_,
+	_font_variant_numeric_,
 	_font_kerning_,
 	_font_feature_settings_,
 	_font_synthesis_,
@@ -369,6 +370,7 @@ STRING_ID(
 	_order_,
 
 	_counter_reset_,
+	_quotes_,
 	_counter_increment_,
 
 	// some CSS dimensions
