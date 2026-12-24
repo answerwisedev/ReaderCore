@@ -1,8 +1,8 @@
 # ReaderCore
 
-最新版本：[v2.1.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.1.0) 全端同步发布（Flow 原生支持 `sup`/`sub` 上下标偏移、可点击行内图、`<hr>` 横线、GIF 尺寸探测与 Flow 布局修订号 20）。
+最新版本：[v3.0.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v3.0.0) 全端同步发布。单一排版引擎取代 Flow 和 Rich，C ABI 为 2，场景缓存版本为 38。2.x 的客户端需要去掉引擎选项并重新编译。
 
-[2.1 SDK 下载与验收](docs/PHASE5_SDK_zh.md) · **[在线 WASM 试玩](https://answerwisedev.github.io/ReaderCore/)**
+[3.0 SDK 下载与示例](examples/sdk/README.md) · **[在线 WASM 试玩](https://answerwisedev.github.io/ReaderCore/)**
 
 **可移植、无 WebView 的 C++20 电子书排版、分页、文字塑形、词典与同步域引擎。**
 

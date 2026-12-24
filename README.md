@@ -1,8 +1,8 @@
 # ReaderCore
 
-Latest release: [v2.1.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v2.1.0) across Apple, Android, HarmonyOS, and WebAssembly (Flow support for `sup`/`sub` baseline shifts, clickable linked inline images, `<hr>` rules, GIF header dimensions, and Flow layout revision 20).
+Latest release: [v3.0.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v3.0.0) across Apple, Android, HarmonyOS, and WebAssembly. One layout engine replaces Flow and Rich, C ABI 2, scene cache version 38. Clients of 2.x have to drop the engine option and rebuild.
 
-[2.1 SDK downloads and standalone example](examples/sdk/README.md)
+[3.0 SDK downloads and standalone example](examples/sdk/README.md)
 
 **Portable, WebView-free C++20 E-Book Layout, Pagination, Typography, Dictionary & Sync-Domain Engine.**
 
@@ -124,7 +124,7 @@ flowchart TB
 
 ## On-Device Benchmarks
 
-Measured on physical hardware across macOS arm64, iPhone 13 mini (Apple A15 Bionic, iOS 27.2.1), and OnePlus `CPH2523` (Snapdragon 695, Android 14), using identical embedded fonts (`NotoSerif`, `NotoSerifCJK`, `NotoNaskhArabic`, `NotoSansMath`) and the same EPUB corpus (12 books, 801 chapters, >225 MB):
+Measured with ReaderCore 2.x on physical hardware across macOS arm64, iPhone 13 mini (Apple A15 Bionic, iOS 27.2.1), and OnePlus `CPH2523` (Snapdragon 695, Android 14), using identical embedded fonts (`NotoSerif`, `NotoSerifCJK`, `NotoNaskhArabic`, `NotoSansMath`) and the same EPUB corpus (12 books, 801 chapters, >225 MB):
 
 | Metric | macOS arm64 | iPhone 13 mini (A15) | OnePlus CPH2523 (SD 695) |
 | --- | --- | --- | --- |
