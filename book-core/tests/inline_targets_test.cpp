@@ -1596,5 +1596,57 @@ int main(int argc, char** argv) {
         assert(mixed.warnings.size() <= 1 && !plain_content(mixed) && SceneTextIndex(mixed).find_text("Img").size() == 1 &&
                nodeless_text(mixed).find('x') != std::string::npos);
     }
+    // A picture that cannot be read shows its alternative text, which is no
+    // text of the book, and the link around it can still be followed.
+    {
+        const auto shown = [&](const std::string& body, const std::string& css = {}) {
+            const auto scene = test.layout(body, 400, {}, css);
+            assert(!plain_content(scene));
+            return nodeless_text(scene);
+        };
+        for (const std::string css : {"", "img{width:100%;height:80px;display:block}", ".i{width:1em;height:1em}", ".i{float:left}"}) {
+            const auto scene = test.layout("<p>One <img class='i' src='gone.png' alt=' A red  fox '/> two</p>", 400, {}, css);
+            assert(nodeless_text(scene).find("fox") != std::string::npos && SceneTextIndex(scene).find_text("fox").empty());
+            assert(scene.warnings == std::vector<std::string>{"Missing image: gone.png"});
+            // It stands in lines like the text around it.
+            for (const auto& c : scene.commands)
+                if (c.kind == CommandKind::Text) assert(c.box.height <= 24 && c.box.x >= 0 && c.box.x + c.box.width <= 300);
+        }
+        assert(shown("<p>A<img src='dot.png' alt='Dot'/>B</p>").empty());
+        assert(shown("<p>A<img src='gone.png' alt=''/><img src='gone.png' alt='  '/><img src='gone.png'/>B</p>").empty());
+        assert(shown("<p style='display:none'><img src='gone.png' alt='Hidden'/></p><p>B</p>").empty());
+        assert(shown("<figure><img src='gone.png' alt='Map'/><figcaption>Caption</figcaption></figure>").find("Map") == 0);
+        assert(shown("<table><tr><td><img src='gone.png' alt='Cell'/></td></tr></table>").find("Cell") == 0);
+        std::string longest = "<p><img src='gone.png' alt='";
+        for (int i = 0; i < 4000; ++i) longest += "\u6587";
+        const auto cut = shown(longest + "'/></p>");
+        assert(cut.size() > 400 && cut.size() < 500 && cut.ends_with("\u2026"));
+
+        const std::string icon = "<img src='gone.png'/>", note = "<li id='n' class='duokan-footnote-item'>Kept</li>";
+        for (const std::string alt : {"", " alt='note'", " alt='The whole text of a note is kept in here by some of the books'"}) {
+            const auto scene = test.layout("<p>One<a id='back' href='#n'><img class='i' src='gone.png'" + alt + "/></a> two</p>",
+                                           400, {}, ".i{width:1em}");
+            assert(scene.links.size() == 1 && scene.links[0].href == "#n");
+            const auto& hit = scene.links[0].bounds;
+            const auto mark = std::ranges::find_if(scene.commands, [](const auto& c) {
+                return c.kind == CommandKind::Text && !c.text_node; });
+            assert(mark != scene.commands.end() && mark->text == (alt == " alt='note'" ? "note" : "[*]"));
+            assert(hit.x <= mark->box.x && hit.x + hit.width >= mark->box.x + mark->box.width - .01f && hit.height > 0);
+            assert(anchor(scene, "back"));
+            const auto vertical = test.layout("<p>One<a id='back' href='#n'><img src='gone.png'" + alt + "/></a> two</p>",
+                                              400, {}, "html{writing-mode:vertical-rl}");
+            assert(!vertical.links.empty() && vertical.links[0].href == "#n" && anchor(vertical, "back"));
+        }
+        // Words in the link are enough to follow it.
+        const auto words = test.layout("<p><a href='#n'>" + icon + "Go</a></p>");
+        assert(nodeless_text(words).empty() && words.links.size() == 1);
+        // The note itself does not run into the paragraph.
+        const auto carried = test.layout("<p>One<a class='duokan-footnote'><img src='gone.png' alt='Its text'/></a></p>");
+        assert(nodeless_text(carried) == "[*]" && carried.links.size() == 1 && carried.links[0].footnote);
+        const auto target = std::ranges::find(carried.anchors, carried.links[0].href.substr(1), &ElementAnchor::id);
+        assert(target != carried.anchors.end() && target->footnote_text == "Its text");
+        const auto linked = test.layout("<p>One<a class='duokan-footnote' href='#n'>" + icon + "</a></p><ol>" + note + "</ol>");
+        assert(linked.links.size() == 1 && linked.links[0].footnote && linked.links[0].href == "#n");
+    }
     return 0;
 }

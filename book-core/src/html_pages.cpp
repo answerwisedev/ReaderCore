@@ -1185,6 +1185,7 @@ struct PageCursor::Impl : ParagraphBuffer {
         c.font = style.font;
         c.color = style.color;
         c.text_node = span.generated ? 0 : span.node;
+        c.link = span.link;
         c.source_begin = span.generated ? 0 : start;
         c.source_end = span.generated ? 0 : start + static_cast<std::uint32_t>(utf8.size());
         c.text_axis = !axes.vertical() ? TextAxis::Horizontal :
@@ -3451,8 +3452,10 @@ struct PageCursor::Impl : ParagraphBuffer {
                 const auto box = clips.empty() ? mark.box : intersect(mark.box, clips.back());
                 flush();
                 previous = 0;
-                if (box.width > 0 && box.height > 0)
+                if (box.width > 0 && box.height > 0) {
                     publish(LinkRegion{info.href, box, info.footnote, mark.scroll_region});
+                    if (!info.id.empty()) anchor(info.id, box);
+                }
                 continue;
             }
             // Only the outer link can wrap a formula. Its last command is

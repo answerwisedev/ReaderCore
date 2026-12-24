@@ -20,7 +20,8 @@ constexpr View spaces = " \r\n\t\f";
 View attr(const Element& e, const char* key) { return e.get_attr(key, ""); }
 View tag(const Element& e) {
     const auto* value = e.get_tagName();
-    return value ? View(value) : View();
+    // The alternative text of a missing picture still stands for the picture.
+    return !value ? View() : View(value) == "-tag-alt" ? View("img") : View(value);
 }
 View trim(View value) {
     const auto first = value.find_first_not_of(spaces);

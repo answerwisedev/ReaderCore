@@ -460,11 +460,14 @@ namespace {
 
 // ::before and ::after are boxes like any other. litehtml expands content:
 // strings, counters, quotes and attr() into their text children. The text has
-// no place in the source: it is painted, not selected, searched or linked to.
+// no place in the source: it is painted, not selected or searched.
 bool generated_box(const litehtml::element& e) {
     const std::string_view name = e.get_tagName();
-    return name == "-tag-before" || name == "-tag-after";
+    return name == "-tag-before" || name == "-tag-after" || name == "-tag-alt";
 }
+
+// The text in place of a picture that cannot be read.
+bool alternative_text(const Element& e) { return tag_name(e) == "-tag-alt"; }
 
 // A box of content:"" that paints nothing and takes no room.
 bool nothing_generated(const Element& e) {
@@ -880,6 +883,10 @@ void collect(const Element& element, const Style& inherited, WritingMode mode, c
                 if (block.pieces.empty() || !block.pieces.back().plain_text())
                     block.pieces.emplace_back();
                 append_span(block.pieces.back().base, *text, inherited, combine, media.runs);
+                // It has no source to find the link by.
+                if (auto& spans = block.pieces.back().base;
+                    generated && link && !inherited.hidden && !spans.empty() && alternative_text(element))
+                    spans.back().link = media.links.box(*link);
             }
             continue;
         }
@@ -1119,7 +1126,7 @@ std::string carried_note(const Element& e) {
     std::string text;
     const std::function<void(const Element&, int)> visit = [&](const Element& at, int depth) {
         if (depth > 64) return;
-        if (tag_name(at) == "img") {
+        if (tag_name(at) == "img" || tag_name(at) == "-tag-alt") {
             const std::string_view alt = at->get_attr("alt", "");
             if (!alt.empty() && text.size() + alt.size() + 2 <= note_preview_limit) {
                 if (!text.empty()) text += "\n\n";

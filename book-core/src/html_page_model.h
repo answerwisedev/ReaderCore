@@ -202,6 +202,7 @@ struct Span {
     // node owned by the cursor and paints as nodeless, unselectable text,
     // It never counts as consumed source.
     bool generated = false;
+    std::uint32_t link = 0;  // of generated text
 };
 
 // A length attribute: a multiple of the em, or of the default value.

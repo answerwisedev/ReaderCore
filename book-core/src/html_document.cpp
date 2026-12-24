@@ -10,6 +10,7 @@
 #include <litehtml.h>
 #include <litehtml/el_cdata.h>
 #include <litehtml/el_comment.h>
+#include <litehtml/el_text.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -143,6 +144,73 @@ public:
     }
 };
 
+// A picture that cannot be read is replaced by its alternative text, as in a
+// browser. The icon of a link leaves a mark, so the link can still be followed.
+class PictureElement final : public litehtml::html_tag {
+    std::function<bool(const std::string&)> unreadable_;
+    bool replaced_ = true;
+
+    static bool shows_more(const litehtml::element& e, const litehtml::element* self, int depth = 0) {
+        if (&e == self || depth > 64) return false;
+        if (const auto* text = dynamic_cast<const litehtml::el_text*>(&e)) return !text->is_white_space();
+        const std::string_view name = e.get_tagName();
+        if (name == "img" || name == "svg" || name == "math" || name == "video" || name == "audio") return true;
+        return std::ranges::any_of(e.children(), [&](const auto& c) { return shows_more(*c, self, depth + 1); });
+    }
+    std::string alternative() const {
+        constexpr std::size_t longest = 480, longest_icon = 48;
+        std::string text = get_attr("alt", "");
+        const auto first = text.find_first_not_of(" \t\r\n\f");
+        text = first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(" \t\r\n\f") - first + 1);
+        auto link = parent();
+        for (int depth = 0; link && depth < 64 && link->tag() != litehtml::_a_; ++depth) link = link->parent();
+        if (link && link->tag() == litehtml::_a_) {
+            const bool followed = *link->get_attr("href", "");
+            // Duokan icons carry the whole note in their alt.
+            const bool note = !followed && attribute_has_token(link, "class", "duokan-footnote");
+            if (note || (followed && text.size() > longest_icon) || (followed && text.empty()))
+                return shows_more(*link, this) ? "" : "[*]";
+        }
+        if (text.size() > longest) {
+            auto end = longest;
+            while (end && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+            text.resize(end);
+            text += "\u2026";
+        }
+        return text;
+    }
+
+public:
+    PictureElement(const litehtml::document::ptr& doc, std::function<bool(const std::string&)> unreadable)
+        : html_tag(doc), unreadable_(std::move(unreadable)) {
+        m_css.set_display(litehtml::display_inline_block);
+    }
+    bool is_replaced() const override { return replaced_; }
+    // The tree is complete here, and author styles are still to come.
+    void parse_attributes() override {
+        if (const auto text = alternative(); !text.empty() && unreadable_(get_attr("src", ""))) {
+            replaced_ = false;
+            set_tagName("-tag-alt");
+            appendChild(std::make_shared<litehtml::el_text>(text.c_str(), get_document()));
+            return;
+        }
+        if (auto w = get_attr("width")) map_to_dimension_property(litehtml::_width_, w);
+        if (auto h = get_attr("height")) map_to_dimension_property(litehtml::_height_, h);
+    }
+    void compute_styles(bool recursive) override {
+        html_tag::compute_styles(recursive);
+        if (replaced_) return;
+        // The size was meant for the picture.
+        const auto automatic = litehtml::css_length::predef_value(0);
+        m_css.set_width(automatic);
+        m_css.set_height(automatic);
+        m_css.set_min_width(automatic);
+        m_css.set_min_height(automatic);
+        m_css.set_max_width(automatic);
+        m_css.set_max_height(automatic);
+    }
+};
+
 // What the parser and the CSS cascade ask of the host: fonts and their
 // metrics, stylesheets, text segmentation. Boxes are laid out and painted
 // elsewhere, so nothing here measures or draws.
@@ -151,6 +219,8 @@ public:
     Platform& platform;
     Scene scene;
     std::string base;
+    const std::string chapter;
+    std::size_t replaced_pictures = 0;
     // A missing lang means unknown, not Chinese. This matters for line
     // breaking, system font selection and contextual CJK punctuation.
     std::string document_language = "und";
@@ -163,7 +233,7 @@ public:
 
     Container(Platform& p, std::string b, float w, float h, std::string language,
               const LayoutStageCallback* stages = nullptr)
-        : platform(p), base(std::move(b)),
+        : platform(p), base(std::move(b)), chapter(base),
           document_language(normalize_document_language(std::move(language))),
           width(w), height(h), stage_ready(stages) {
         platform.set_language(document_language);
@@ -249,6 +319,17 @@ public:
     }
     std::string resolve(const char* url, const char* from) {
         return platform.resolve(url ? url : "", from && *from ? from : base);
+    }
+    bool unreadable(const std::string& source) {
+        const auto first = source.find_first_not_of(" \t\r\n\f");
+        const auto address = first == std::string::npos ? std::string()
+            : source.substr(first, source.find_last_not_of(" \t\r\n\f") - first + 1);
+        const auto path = address.empty() ? std::string() : platform.resolve(address, chapter);
+        const auto size = path.empty() ? Box{} : platform.image_size(path);
+        if (size.width > 0 && size.height > 0 && std::isfinite(size.width) && std::isfinite(size.height)) return false;
+        if (++replaced_pictures > 4096) return false;
+        if (scene.warnings.size() < 64) warn("Missing image: " + (path.empty() ? address : path).substr(0, 256));
+        return true;
     }
     litehtml::uint_ptr create_font(const litehtml::font_description& d,
                                    const litehtml::document*, litehtml::font_metrics* fm) override {
@@ -347,6 +428,8 @@ public:
             }
         }
         if (name == "audio" || name == "video") return std::make_shared<MediaElement>(doc);
+        if (name == "img")
+            return std::make_shared<PictureElement>(doc, [this](const std::string& source) { return unreadable(source); });
         return nullptr;
     }
     void get_media_features(litehtml::media_features& m) const override {
