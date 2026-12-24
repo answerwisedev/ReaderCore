@@ -707,7 +707,10 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
 	// Keeping duplicate tags in that order lets HarfBuzz's last value win.
 	if (m_font_kerning == font_kerning_normal) add_font_feature(descr.features, "kern", 1);
 	else if (m_font_kerning == font_kerning_none) add_font_feature(descr.features, "kern", 0);
-	if (m_font_variant == font_variant_small_caps) add_font_feature(descr.features, "smcp", 1);
+	if (m_font_variant == font_variant_small_caps) {
+		add_font_feature(descr.features, "smcp", 1);
+		descr.small_caps = true;
+	}
 	add_ligature_features(m_font_variant_ligatures, descr.features);
 	if (descr.letter_spacing != 0) {
 		add_font_feature(descr.features, "liga", 0);

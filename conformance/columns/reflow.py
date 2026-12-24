@@ -83,7 +83,7 @@ def inspect(scene, source, inset, notes, quote, vertical, count, fill):
 
     anchors = {a["id"]: a for a in scene["anchors"]}
     require(len(anchors) == len(scene["anchors"]), "Duplicate anchor")
-    require(scene["footnotesInFlow"] == bool(notes), "Missing note promotion")
+    require(scene["footnotesInFlow"], "Pages do not hold their notes")
     targets = set(notes) | set(notes.values())
     require({link["href"][1:] for link in scene["links"]} == targets, "Lost citation or return link")
     for link in scene["links"]:

@@ -92,7 +92,7 @@ void at_word(const Scene& scene, const std::string& id, const std::string& word)
 } // namespace
 
 int main(int argc, char** argv) {
-    assert(argc == 2);
+    assert(argc == 3);
     std::ifstream file(argv[1], std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
     bookcore::text::TextEngine engine;
@@ -1647,6 +1647,127 @@ int main(int argc, char** argv) {
         assert(target != carried.anchors.end() && target->footnote_text == "Its text");
         const auto linked = test.layout("<p>One<a class='duokan-footnote' href='#n'>" + icon + "</a></p><ol>" + note + "</ol>");
         assert(linked.links.size() == 1 && linked.links[0].footnote && linked.links[0].href == "#n");
+    }
+    // font-variant: small-caps in a font without small capitals: its capitals,
+    // reduced, over the same source and on the same lines.
+    {
+        std::ifstream other(argv[2], std::ios::binary);
+        const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(other), {}};
+        const Fixture plain{[face = engine.load_font(data)](std::uint32_t) {
+            return FontCascade{{face}, {GlyphFont{"Plain", 0, 400, false, {}}}};
+        }};
+        struct Part { std::string text, source; float size; std::uint32_t font; Box box; };
+        const auto parts = [](const Scene& scene) {
+            std::vector<Part> out;
+            for (const auto& c : scene.commands) {
+                if (c.kind != CommandKind::Text) continue;
+                std::string from;
+                for (const auto& n : scene.text_nodes)
+                    if (n.id == c.text_node) from = n.text.substr(c.source_begin, c.source_end - c.source_begin);
+                out.push_back({c.text, from, c.shaped_text->font_size, c.font, c.box});
+            }
+            return out;
+        };
+        const auto painted = [&](const Scene& scene) {
+            std::string out;
+            for (const auto& part : parts(scene)) out += part.text;
+            return out;
+        };
+        const auto size_of = [](const Scene& scene, std::uint32_t font) {
+            return std::ranges::find(scene.fonts, font, &FontDefinition::id)->size;
+        };
+        const std::string css = "b{font-weight:400;font-variant:small-caps}";
+        const auto render = [&](const Fixture& in, const std::string& body, const std::string& more = {}) {
+            Host host;
+            return PageCursor(Fixture::source(body, css + more), "inline.xhtml", 300, 400, host, in.fonts, {}).finish();
+        };
+        const auto scene = render(plain, "<p><b>Hello 12, don't</b></p><p>Hello</p>");
+        bool capital = false, reduced = false;
+        for (const auto& part : parts(scene)) {
+            assert(part.text.size() == part.source.size());
+            if (part.source == "H") capital = part.size == 16 && part.text == "H";
+            if (part.source != "ello") continue;
+            reduced = part.text == "ELLO";
+            assert(std::abs(part.size - 11.2f) < .001f && std::abs(size_of(scene, part.font) - 11.2f) < .001f);
+        }
+        assert(capital && reduced && painted(scene).starts_with("HELLO 12, DON'THello"));
+        // The lines are as high as those of the whole letters.
+        const auto lines = render(plain, "<p><b>hello</b></p><p>last</p>"), usual = render(plain, "<p>hello</p><p>last</p>");
+        assert(parts(lines).back().box.y == parts(usual).back().box.y);
+        assert(parts(lines).back().source == "last" && parts(usual).back().source == "last");
+
+        // A font with its own small capitals keeps them, and synthesis can be refused.
+        const auto own = render(test, "<p><b>Hello</b></p>");
+        assert(painted(own) == "Hello" && parts(own).size() == 1 && parts(own)[0].size == 16);
+        assert(painted(render(plain, "<p><b>Hello</b></p>", "b{font-synthesis:none}")) == "Hello");
+
+        // Together with text-transform, accents, first lines and generated text.
+        assert(painted(render(plain, "<p><b>Hello</b></p>", "b{text-transform:uppercase}")) == "HELLO");
+        for (const auto& part : parts(render(plain, "<p><b>HELLO</b></p>", "b{text-transform:lowercase}")))
+            assert(part.text == "HELLO" && part.size < 12);
+        assert(painted(render(plain, "<p><b>été</b></p>")) == "ÉTÉ");
+        const auto generated = render(plain, "<p>x</p>", "p::before{content:'Note ';font-variant:small-caps}");
+        assert(painted(generated).starts_with("NOTE"));
+        const auto first = render(plain, "<p class='f'>one two three four five six seven eight nine ten eleven twelve "
+                                         "thirteen fourteen</p>", ".f::first-line{font-variant:small-caps}");
+        assert(painted(first).starts_with("ONE TWO") && painted(first).ends_with("fourteen"));
+
+        // Words divide only where whole ones may, never between the two sizes.
+        const auto narrow = render(plain, "<p lang='en'><b>Extraordinarily</b></p>", "p{width:60px;hyphens:auto}");
+        const auto pieces = parts(narrow);
+        assert(pieces[0].source == "E" && pieces[1].box.y == pieces[0].box.y);
+
+        // Quotes of Latin words are proportional, those of ideographs keep their square.
+        const auto quote_width = [&](const std::string& body) {
+            for (const auto& c : render(plain, "<p lang='zh'>" + body + "</p>").commands)
+                if (c.kind == CommandKind::Text) for (const auto& run : c.shaped_text->runs)
+                    for (const auto& glyph : run.glyphs)
+                        if (const auto from = c.text.find("“"); from != std::string::npos &&
+                            glyph.source_begin == c.source_begin + from) return glyph.x_advance;
+            return -1.f;
+        };
+        const auto latin = quote_width("say “no” now"), square = quote_width("中“文”中");
+        assert(latin > 0 && latin < 8 && square == 16);
+        assert(quote_width("中!“") == 16 && quote_width("so!“") == latin && quote_width("“?” no") == latin);
+
+        // A checkpoint holds them, and the rest continues as if never stopped.
+        std::string body;
+        for (int i = 0; i < 30; ++i) body += "<p><b>Élan and Hello " + std::to_string(i) + "</b></p>";
+        const auto cursor = [&](Host& host) {
+            return PageCursor(Fixture::source(body, css), "inline.xhtml", 300, 120, host, plain.fonts, {});
+        };
+        Host host, again;
+        auto full = cursor(host);
+        std::vector<std::vector<std::uint8_t>> checkpoints;
+        while (full.next()) if (!full.done()) checkpoints.push_back(full.checkpoint("small"));
+        const auto expected = serialize_scene(full.finish());
+        assert(checkpoints.size() >= 3);
+        auto resumed = cursor(again);
+        resumed.restore(checkpoints[1], "small");
+        assert(serialize_scene(resumed.finish()) == expected);
+    }
+    // text-transform reaches letters beyond ASCII whose other case is as long.
+    {
+        const auto painted = [&](const std::string& text, const std::string& transform) {
+            std::string out;
+            for (const auto& c : test.layout("<p>" + text + "</p>", 400, {}, "p{text-transform:" + transform + "}").commands)
+                if (c.kind == CommandKind::Text) out += c.text;
+            return out;
+        };
+        assert(painted("àÿœžſßı", "uppercase") == "ÀŸŒŽſßı");
+        assert(painted("ÀŸŒŽÐ×", "lowercase") == "àÿœžð×");
+        assert(painted("λόγος", "uppercase") == "ΛΌΓΟΣ" && painted("ΛΌΓΟ", "lowercase") == "λόγο");
+        assert(painted("ёжик ўзбек ґ", "uppercase") == "ЁЖИК ЎЗБЕК Ґ" && painted("ЁЖ", "lowercase") == "ёж");
+        assert(painted("élan vital", "capitalize") == "Élan Vital");
+        // Two cells with one text and different transforms have different widths.
+        const auto table = [&](const std::string& style) {
+            const auto scene = test.layout("<table><tr><td>iiiiiiiiii</td></tr></table><table><tr><td" + style +
+                                           ">iiiiiiiiii</td><td id='n'>next</td></tr></table>", 400, {}, "td{padding:0}");
+            float x = 0;
+            for (const auto& c : scene.commands) if (c.kind == CommandKind::Text && c.text == "next") x = c.box.x;
+            return x;
+        };
+        assert(table(" style='text-transform:uppercase'") > table("") + 5);
     }
     return 0;
 }

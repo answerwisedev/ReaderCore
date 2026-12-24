@@ -337,6 +337,9 @@ namespace litehtml
 		pixel_t		emphasis_height = 0;
 		bool		emphasis_under = false;
 		uint_ptr	emphasis_font = 0;
+		// BookCore extension: the smaller font that stands in for small
+		// capitals which the font itself does not have. 0 outside of them.
+		uint_ptr	small_caps_font = 0;
 
 		pixel_t base_line() const	{ return descent; }
 	};

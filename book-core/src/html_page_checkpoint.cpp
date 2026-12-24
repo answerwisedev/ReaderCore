@@ -5,13 +5,15 @@
 namespace bookcore::html::typeset {
 
 namespace {
-// Painted text equals its source, up to the ASCII case mapping of
-// text-transform (the only byte-preserving change the layout makes).
+// Painted text equals its source, up to the case mapping of
+// text-transform and small capitals, which keeps the bytes of every letter.
 bool painted_from(std::string_view source, std::string_view painted) {
     if (source.size() != painted.size()) return false;
-    for (std::size_t i = 0; i < source.size(); ++i) {
-        const auto a = static_cast<unsigned char>(source[i]), b = static_cast<unsigned char>(painted[i]);
-        if (a != b && (a >= 128 || b >= 128 || std::tolower(a) != std::tolower(b))) return false;
+    for (std::size_t i = 0, size = 1, other = 1; i < source.size(); i += size) {
+        const auto a = typeset::short_scalar(source, i, size), b = typeset::short_scalar(painted, i, other);
+        if (size != other) return false;
+        if (source.substr(i, size) != painted.substr(i, size) &&
+            (!a || !b || typeset::other_case(a, true) != typeset::other_case(b, true))) return false;
     }
     return true;
 }

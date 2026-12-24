@@ -71,21 +71,62 @@ struct CollapsedSource {
 
 enum class TextTransform : std::uint8_t { None, Uppercase, Lowercase, Capitalize };
 
+// The other case of a letter, or the letter itself. Only pairs of the same
+// UTF-8 length are known (Latin, Greek and Cyrillic), so that painted text
+// keeps the byte offsets of its source.
+inline char32_t other_case(char32_t c, bool upper) {
+    const auto shifted = [&](char32_t low, char32_t high, char32_t distance) -> char32_t {
+        return upper ? c >= low && c <= high ? c - distance : 0 :
+                       c >= low - distance && c <= high - distance ? c + distance : 0;
+    };
+    // Neighbours: the capital comes first, at an even or an odd number.
+    const auto paired = [&](char32_t first, char32_t last, unsigned capital) -> char32_t {
+        if (c < first || c > last) return 0;
+        return (c % 2 == capital) == upper ? c : upper ? c - 1 : c + 1;
+    };
+    if (c < 128) {
+        const auto found = shifted(U'a', U'z', 32);
+        return found ? found : c;
+    }
+    if (c == 0xd7 || c == 0xf7) return c;
+    if (upper && c == 0xff) return 0x178;
+    if (!upper && c == 0x178) return 0xff;
+    if (upper && c == 0x3c2) return 0x3a3;  // final sigma
+    for (const auto found : {
+             shifted(0xe0, 0xfe, 32), paired(0x100, 0x12f, 0), paired(0x132, 0x137, 0), paired(0x139, 0x148, 1),
+             paired(0x14a, 0x177, 0), paired(0x179, 0x17e, 1), paired(0x218, 0x21b, 0), shifted(0x3ac, 0x3ac, 38),
+             shifted(0x3ad, 0x3af, 37), shifted(0x3b1, 0x3c1, 32), shifted(0x3c3, 0x3cb, 32),
+             shifted(0x3cc, 0x3cc, 64), shifted(0x3cd, 0x3ce, 63), shifted(0x430, 0x44f, 32),
+             shifted(0x450, 0x45f, 80), paired(0x460, 0x481, 0), paired(0x48a, 0x4bf, 0), paired(0x4d0, 0x52f, 0)})
+        if (found) return found;
+    return c;
+}
+
+// The scalar at `at` when UTF-8 writes it in one or two bytes, else 0.
+inline char32_t short_scalar(std::string_view text, std::size_t at, std::size_t& size) {
+    const auto first = static_cast<unsigned char>(text[at]);
+    size = 1;
+    if (first < 128) return first;
+    if ((first & 0xe0) != 0xc0 || at + 1 >= text.size()) return 0;
+    size = 2;
+    return static_cast<char32_t>((first & 0x1fU) << 6 | (static_cast<unsigned char>(text[at + 1]) & 0x3fU));
+}
+
 // Apply text-transform to bytes of one source node. `word_start` says
 // whether the byte before `text` is a word boundary (start or whitespace).
 inline void apply_text_transform(std::string& text, TextTransform t, bool word_start) {
     if (t == TextTransform::None) return;
     bool first = word_start;
-    for (char& c : text) {
-        const auto byte = static_cast<unsigned char>(c);
-        if (byte < 128) {
-            if (t == TextTransform::Uppercase || (t == TextTransform::Capitalize && first))
-                c = static_cast<char>(std::toupper(byte));
-            else if (t == TextTransform::Lowercase) c = static_cast<char>(std::tolower(byte));
-            first = std::isspace(byte);
-        } else {
-            first = false;
+    for (std::size_t at = 0, size = 1; at < text.size(); at += size) {
+        const auto c = short_scalar(text, at, size);
+        const auto to = t == TextTransform::Uppercase || (t == TextTransform::Capitalize && first) ? other_case(c, true) :
+                        t == TextTransform::Lowercase ? other_case(c, false) : c;
+        if (to != c && size == 1) text[at] = static_cast<char>(to);
+        else if (to != c) {
+            text[at] = static_cast<char>(0xc0 | to >> 6);
+            text[at + 1] = static_cast<char>(0x80 | (to & 0x3f));
         }
+        first = c < 128 && c && std::isspace(static_cast<int>(c));
     }
 }
 
@@ -157,7 +198,7 @@ struct Style {
     EmphasisRef emphasis;
     float baseline_shift = 0;
     // CSS text-transform, applied to painted text only. The
-    // mapping is ASCII and byte-preserving, so source offsets are unchanged.
+    // mapping is byte-preserving, so source offsets are unchanged.
     TextTransform transform = TextTransform::None;
     std::shared_ptr<const InlineFrame> frame;
     TextShadows shadows;
@@ -176,6 +217,8 @@ struct Style {
     float slide = 0;  // position:relative to the right, like offset
     bool fits_faces = false;  // line-height: normal, at least the faces that draw the text
     FadeRef fade;
+    // Small capitals: the font of reduced capitals, for faces without their own.
+    std::uint32_t small_font = 0;
     bool operator==(const Style&) const = default;
 };
 

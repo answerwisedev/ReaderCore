@@ -362,6 +362,15 @@ public:
                                        litehtml::text_emphasis_position_right))
                 warn("Horizontal text-emphasis ignores vertical side preference");
         }
+        if (d.small_caps && (d.synthesis & 8U)) {
+            // For a font without small capitals: its capitals, reduced. The
+            // layout knows the faces and decides which of the two to use.
+            auto plain = features;
+            std::erase_if(plain, [](const FontFeature& f) { return f.tag == text::small_caps_feature; });
+            fm->small_caps_font = create_platform_font(families, std::max(.01f, d.size * text::small_caps_scale),
+                                                       d.weight, italic_match, 0, d.letter_spacing, plain, oblique,
+                                                       d.oblique_angle, static_cast<std::uint8_t>(d.synthesis)).id;
+        }
         fm->font_size = d.size;
         fm->ascent = f.ascent; fm->descent = f.descent;
         fm->height = f.ascent + f.descent; fm->x_height = f.x_height; fm->ch_width = f.zero_width;

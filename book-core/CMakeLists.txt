@@ -311,7 +311,8 @@ if (BOOKCORE_BUILD_TESTS)
     target_link_libraries(book_core_inline_targets_test PRIVATE book_core)
     target_compile_features(book_core_inline_targets_test PRIVATE cxx_std_20)
     add_test(NAME book_core_inline_targets_test COMMAND book_core_inline_targets_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldSC-Regular.otf")
 
     add_executable(book_core_html_text_nodes_test tests/html_text_nodes_test.cpp)
     target_link_libraries(book_core_html_text_nodes_test PRIVATE book_core)

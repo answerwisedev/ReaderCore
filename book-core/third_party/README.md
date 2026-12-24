@@ -129,6 +129,9 @@ painters describe earlier local versions. Local integration patches are:
   tracking is applied between visible grapheme clusters by the shared
   TextItemizer/HarfBuzz path after bidi and fallback, with optional ligatures
   disabled and line-end spacing removed by the layout container.
+- `css_properties.cpp`, `font_description.h`, `types.h`: tell `font-variant:
+  small-caps` apart from a bare `smcp` feature in the font key, and carry the
+  handle of the reduced font that stands in for missing small capitals.
 - `style.cpp`: canonicalize the EPUB 3 `-epub-text-emphasis-*` properties and
   the `-epub-`/`-webkit-word-break` compatibility spellings to their existing
   unprefixed cascade slots. Vertical-only EPUB properties remain diagnosed

@@ -411,6 +411,17 @@ bool FontFace::supports_cluster(std::string_view cluster) const {
     return result.base && result.variations;
 }
 
+bool FontFace::has_substitution(std::uint32_t feature) const {
+    if (!impl_) throw std::logic_error("FontFace is empty");
+    std::lock_guard lock(impl_->mutex);
+    const hb_tag_t wanted[] = {feature, HB_TAG_NONE};
+    auto* found = hb_set_create();
+    hb_ot_layout_collect_features(hb_font_get_face(impl_->font), HB_OT_TAG_GSUB, nullptr, nullptr, wanted, found);
+    const bool any = !hb_set_is_empty(found);
+    hb_set_destroy(found);
+    return any;
+}
+
 FontMetrics FontFace::metrics(float font_size) const {
     if (!impl_) throw std::logic_error("FontFace is empty");
     std::lock_guard lock(impl_->mutex);

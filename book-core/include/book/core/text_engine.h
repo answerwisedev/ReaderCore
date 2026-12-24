@@ -123,6 +123,10 @@ struct FallbackShapeResult {
     std::vector<FallbackRun> runs;
 };
 
+// Small capitals of a font that has none of its own are its capitals at this size.
+inline constexpr std::uint32_t small_caps_feature = 0x736d6370;  // smcp
+inline constexpr float small_caps_scale = .7f;
+
 class FontFace {
 public:
     FontFace() = default;
@@ -139,6 +143,8 @@ public:
     // Original text, glyph ids and byte anchors are never rewritten.
     [[nodiscard]] bool has_substituted_cjk() const noexcept;
     [[nodiscard]] char32_t layout_codepoint(char32_t original) const noexcept;
+    // Whether any script of the font substitutes glyphs under this OpenType tag.
+    [[nodiscard]] bool has_substitution(std::uint32_t feature) const;
     [[nodiscard]] FontMetrics metrics(float font_size) const;
     // Actual horizontal advance, including for glyphs not in the cmap.
     // This is independent of a mathematical variant's stretch dimension.

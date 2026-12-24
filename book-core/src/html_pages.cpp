@@ -109,6 +109,7 @@ struct Cell {
 };
 constexpr std::uint32_t vhal = 0x7668616c;
 constexpr std::uint32_t halt = 0x68616c74;
+constexpr std::uint32_t pwid = 0x70776964;
 struct MarkAdjustment {
     std::size_t boundary, index;
     Cell alternate;
@@ -794,10 +795,12 @@ struct PageCursor::Impl : ParagraphBuffer {
     void text_sources(const Span& span) {
         frame_sources(span.style.frame.get());
         if (span.style.emphasis) marker_texts.insert(span.style.emphasis->mark);
-        if (!span.generated || span.style.transform == typeset::TextTransform::None) return;
-        for (const bool start : {true, false}) {
+        if (!span.generated || (span.style.transform == typeset::TextTransform::None && !span.style.small_font)) return;
+        for (const int form : {0, 1, 2}) {
+            if (form == 2 && !span.style.small_font) break;
             std::string text(content(span));
-            typeset::apply_text_transform(text, span.style.transform, start);
+            typeset::apply_text_transform(text, form == 2 ? typeset::TextTransform::Uppercase : span.style.transform,
+                                          form == 0);
             if (!generated_texts.insert(text).second) continue;
             generated_corpus += text;
             generated_corpus += '\0';
@@ -866,6 +869,34 @@ struct PageCursor::Impl : ParagraphBuffer {
         return !axes.vertical() && (platform.measures_horizontal_text() || cascade_for(style).faces.empty());
     }
 
+    bool starts_word(const Span& span, std::uint32_t at) const {
+        const auto node = span.node ? nodes.find(span.node) : nodes.end();
+        return at == 0 || node == nodes.end() || at > node->second->text.size() ||
+               std::isspace(static_cast<unsigned char>(node->second->text[at - 1]));
+    }
+
+    // Whether the letter at this place of the source is painted as a reduced
+    // capital: it is lower case, and its face has no small capitals.
+    bool small_capital(const Span& span, std::uint32_t offset) {
+        if (!span.style.small_font || !span.node) return false;
+        const auto text = content(span);
+        if (offset >= text.size()) return false;
+        std::size_t size = 1;
+        if (!typeset::short_scalar(text, offset, size)) return false;
+        std::string letter(text.substr(offset, size));
+        typeset::apply_text_transform(letter, span.style.transform, starts_word(span, span.begin + offset));
+        const auto painted = typeset::short_scalar(letter, 0, size);
+        if (typeset::other_case(painted, true) == painted) return false;
+        if (host_text(span.style)) return true;
+        const auto& faces = cascade_for(span.style).faces;
+        if (faces.empty()) return true;
+        const auto face = text::font_for_cluster(faces, letter);
+        const auto [known, fresh] = own_small_capitals.try_emplace({span.style.font, face});
+        if (fresh) known->second = faces.at(face).has_substitution(text::small_caps_feature);
+        return !known->second;
+    }
+    std::map<std::pair<std::uint32_t, std::uint32_t>, bool> own_small_capitals;
+
     struct Token {
         std::shared_ptr<const ShapedText> text;
         std::uint32_t origin = 0;
@@ -899,7 +930,7 @@ struct PageCursor::Impl : ParagraphBuffer {
 
     Token shape_token(const typeset::Style& style, std::string_view utf8, std::uint32_t start,
                       Orientation vo, bool rtl, std::uint32_t script, std::string_view context,
-                      std::uint32_t context_begin, std::uint32_t width_feature) {
+                      std::uint32_t context_begin, std::uint32_t width_feature, float size) {
         // The cursor fixes writing mode, features and font cascades. Shaping
         // with paragraph context (e.g. Arabic joining) bypasses reuse.
         std::string key;
@@ -910,6 +941,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             };
             append(style.font);
             append(style.size);
+            append(size);
             append(script);
             append(static_cast<unsigned char>(vo));
             append(static_cast<unsigned char>(rtl));
@@ -927,7 +959,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             }
             return token;
         };
-        if (host_text(style)) return keep(host_token(style, utf8, start, rtl, context, context_begin, width_feature));
+        if (host_text(style)) return keep(host_token(style, utf8, start, rtl, context, context_begin, width_feature, size));
         const auto& cascade = faces_for(style);
         const auto& definition = *definitions.at(style.font);
         bool upright = axes.vertical() && !rtl && vo != Orientation::R;
@@ -939,13 +971,21 @@ struct PageCursor::Impl : ParagraphBuffer {
         request.utf8 = collapsed ? std::string_view(" ") : utf8;
         request.context_utf8 = context;
         request.context_begin = context_begin;
-        request.font_size = style.size;
+        request.font_size = size;
         request.language = style.language;
         request.script_tag = script;
         request.direction = upright ? text::Direction::TopToBottom :
                             rtl ? text::Direction::RightToLeft : text::Direction::LeftToRight;
         for (const auto& f : definition.features) request.features.push_back({f.tag, f.value});
         if (width_feature) request.features.push_back({width_feature, 1});
+        // The quotes of Latin words are as wide as an ideograph in many
+        // Chinese and Japanese fonts, which have a proportional form too.
+        else if (vo == Orientation::R)
+            for (const auto quote : {"\u2018", "\u2019", "\u201c", "\u201d"})
+                if (utf8.find(quote) != std::string_view::npos) {
+                    request.features.push_back({pwid, 1});
+                    break;
+                }
         auto glyphs = text::shape_with_fallback(cascade.faces, request);
         if (upright && vo == Orientation::Tr) {
             // A transformed-rotated character needs a real vertical alternate.
@@ -963,7 +1003,7 @@ struct PageCursor::Impl : ParagraphBuffer {
         }
         if (rtl) std::reverse(glyphs.runs.begin(), glyphs.runs.end());
         auto result = std::make_shared<ShapedText>();
-        result->font_size = style.size;
+        result->font_size = size;
         for (const auto& item : glyphs.runs) {
             auto& run = result->runs.emplace_back();
             run.font = cascade.descriptors.at(item.font_index);
@@ -972,6 +1012,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             run.source_begin = start + item.source_begin;
             run.source_end = start + (collapsed ? static_cast<std::uint32_t>(utf8.size()) :
                                                   item.source_end);
+            // Reduced capitals stand on the line as the letters around them do.
             const auto metrics = cascade.faces.at(item.font_index).metrics(style.size);
             result->em_ascent = std::max(result->em_ascent, metrics.em_ascent);
             result->ascent = std::max(result->ascent, metrics.ascent);
@@ -991,7 +1032,8 @@ struct PageCursor::Impl : ParagraphBuffer {
     }
 
     Token host_token(const typeset::Style& style, std::string_view utf8, std::uint32_t start, bool rtl,
-                     std::string_view context, std::uint32_t context_begin, std::uint32_t width_feature) {
+                     std::string_view context, std::uint32_t context_begin, std::uint32_t width_feature,
+                     float size) {
         const auto font = style.font;
         if (host_language != style.language) platform.set_language(host_language = style.language);
         const bool tab = utf8 == "\t", collapsed = whitespace(utf8);
@@ -1045,7 +1087,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             place(run);
             for (auto& glyph : run.glyphs) place(glyph);
         }
-        result->font_size = style.size;
+        result->font_size = size;
         result->x_advance = width;
         if (style.ascent > 0) result->em_ascent = style.size * style.ascent;
         else if (const auto em = platform.text_em(text, font); em[0] + em[1] > 0) result->em_ascent = em[0];
@@ -1115,7 +1157,14 @@ struct PageCursor::Impl : ParagraphBuffer {
                std::uint32_t width_feature = 0) {
         if ((shaped++ % 128) == 0) platform.check_cancelled();
         if (shaped > 500000) throw std::length_error("Shaping limit reached");
-        const auto& style = span.style;
+        const bool small = small_capital(span, offset);
+        std::optional<typeset::Style> reduced;
+        if (small) {
+            reduced = span.style;
+            reduced->font = reduced->small_font;
+            reduced->transform = typeset::TextTransform::Uppercase;
+        }
+        const auto& style = small ? *reduced : span.style;
         const auto& definition = *definitions.at(style.font);
         const auto start = span.begin + offset;
         const auto source_size = static_cast<std::uint32_t>(utf8.size());
@@ -1123,11 +1172,8 @@ struct PageCursor::Impl : ParagraphBuffer {
         if (style.transform != typeset::TextTransform::None) {
             // Generated hyphens and list labels are shaped from a nodeless
             // span: they start a word and have no source context.
-            const auto node = span.node ? nodes.find(span.node) : nodes.end();
-            const bool word_start = start == 0 || node == nodes.end() || start > node->second->text.size() ||
-                                    std::isspace(static_cast<unsigned char>(node->second->text[start - 1]));
             transformed.assign(utf8);
-            typeset::apply_text_transform(transformed, style.transform, word_start);
+            typeset::apply_text_transform(transformed, style.transform, starts_word(span, start));
             // Its letters join in the context they are painted in.
             if (utf8 != transformed && context_begin <= context.size() && utf8.size() == transformed.size() &&
                 context.substr(context_begin, utf8.size()) == utf8) {
@@ -1137,7 +1183,8 @@ struct PageCursor::Impl : ParagraphBuffer {
             }
             utf8 = transformed;
         }
-        auto token = shape_token(style, utf8, start, vo, rtl, script, context, context_begin, width_feature);
+        auto token = shape_token(style, utf8, start, vo, rtl, script, context, context_begin, width_feature,
+                                 small ? style.size * text::small_caps_scale : style.size);
         const bool upright = token.upright;
         auto result = token.at(start);
         Cell cell;
@@ -1287,6 +1334,10 @@ struct PageCursor::Impl : ParagraphBuffer {
         const bool has_hyphen = host_text(span.style) ||
             std::ranges::any_of(cascade_for(span.style).faces, [](const auto& f) { return f.has_glyph(0x2010); });
         auto cell = shape({0, 0, 0, span.style}, has_hyphen ? "‐" : "-", 0, Orientation::R);
+        // It has blank sides in many Chinese and Japanese fonts.
+        if (has_hyphen && !host_text(span.style))
+            if (auto common = shape({0, 0, 0, span.style}, "-", 0, Orientation::R);
+                common.advance > 0 && cell.advance > common.advance * 1.2f) cell = std::move(common);
         cell.command.source_end = 0;
         return cell;
     }
@@ -1298,15 +1349,17 @@ struct PageCursor::Impl : ParagraphBuffer {
 
     // The places inside a word where a line may end, in order: those it has
     // anyway (inner), and those that hyphenation adds.
-    static std::vector<WordBreakAt> breaks(const Span& span, const std::string& word,
-                                           std::span<const std::uint32_t> inner) {
+    std::vector<WordBreakAt> breaks(const Span& span, std::uint32_t offset, const std::string& word,
+                                    std::span<const std::uint32_t> inner) {
         std::vector<WordBreakAt> positions;
         const auto soft = word.find("\xc2\xad");
         if (span.style.hyphens == Hyphens::None) {
         } else if (soft != std::string::npos) {
             for (auto i = soft; i != std::string::npos; i = word.find("\xc2\xad", i + 2))
                 if (i && i + 2 < word.size()) positions.push_back({static_cast<std::uint32_t>(i + 2), true});
-        } else if (span.style.hyphens == Hyphens::Auto) {
+        } else if (span.style.hyphens == Hyphens::Auto && !(small_capital(span, offset) && offset &&
+                       static_cast<unsigned char>(content(span)[offset - 1]) > 0x40)) {
+            // The patterns need a whole word, not the reduced rest of one.
             const auto hyphens = automatic_hyphen_breaks(word, span.style.language);
             for (std::size_t i = 0; i + 1 < hyphens.size(); ++i)
                 if (hyphens[i]) positions.push_back({static_cast<std::uint32_t>(i + 1), true});
@@ -1332,7 +1385,13 @@ struct PageCursor::Impl : ParagraphBuffer {
         const auto side = [&](int step) {
             auto i = static_cast<std::ptrdiff_t>(at) + step;
             const auto count = static_cast<std::ptrdiff_t>(clusters.size());
-            while (i >= 0 && i < count && quote(static_cast<std::size_t>(i))) i += step;
+            // ASCII punctuation may end a Chinese sentence as well.
+            for (int left = 16; left && i >= 0 && i < count; --left, i += step) {
+                if (quote(static_cast<std::size_t>(i))) continue;
+                const auto c = first_codepoint(clusters[static_cast<std::size_t>(i)]);
+                if (c >= 128 || !std::ispunct(static_cast<int>(c))) break;
+                letter = true;
+            }
             if (i < 0 || i >= count) return true;
             const auto& next = clusters[static_cast<std::size_t>(i)];
             if (whitespace(next)) return true;
@@ -1363,7 +1422,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             const auto legal = typeset::compute_break_opportunities(word, b.language, b.line_break, b.word_break);
             for (std::uint32_t i = 0; i + 1 < word.size(); ++i) if (legal[i]) inner.push_back(i + 1);
         }
-        const auto positions = breaks(span, word, inner);
+        const auto positions = breaks(span, offset, word, inner);
         if (positions.empty() || positions.size() > 32) return false;
         const auto cost = positions.size() * (positions.size() + 1) / 2;
         if (reserved_cuts + cost > cut_limit) return false;
@@ -1572,7 +1631,7 @@ struct PageCursor::Impl : ParagraphBuffer {
                 a.span->style.white_space == typeset::WhiteSpace::Nowrap) continue;
             const auto& word = a.base.cells.front().command.text;
             if (word.size() < 2) continue;
-            const auto positions = breaks(*a.span, word, a.inner);
+            const auto positions = breaks(*a.span, a.offset, word, a.inner);
             // A soft hyphen can end an element, and its word go on in the
             // next. That at the end of a styled first line has its mark.
             const bool styled_end = first_line && first_line->piece != FirstLineEnd::none && items.size() == first_line_atoms;
@@ -2611,7 +2670,9 @@ struct PageCursor::Impl : ParagraphBuffer {
                     !(b.justify && b.text_justify == typeset::TextJustify::InterCharacter) &&
                     !definitions.at(s.style.font)->letter_spacing)
                     while (i < clusters.size() && length < 128 && !whitespace(clusters[i]) && !spaced(i) &&
-                           axis(i) == Orientation::R) {
+                           axis(i) == Orientation::R &&
+                           (!s.style.small_font || clusters[i] == "\u00ad" ||
+                            small_capital(s, offset + static_cast<std::uint32_t>(length)) == small_capital(s, offset))) {
                         if (b.word_break == typeset::WordBreak::BreakAll &&
                             (written_right_to_left(clusters[i]) || ++may_break >= cut_limit / 2)) break;
                         length += clusters[i++].size();
@@ -2881,7 +2942,7 @@ struct PageCursor::Impl : ParagraphBuffer {
                             auto offset = a.offset;
                             for (const auto& part : clusters) {
                                 const auto& style = a.span->style;
-                                const int flags = static_cast<int>(a.orientation);
+                                const int flags = static_cast<int>(a.orientation) | (static_cast<int>(style.transform) << 8);
                                 const WidthKey key{style.font, style.size, style.language, style.orientation,
                                                    b.language, b.rtl, flags, content(*a.span).substr(offset, part.size())};
                                 auto hit = grapheme_widths.find(key);
@@ -5000,7 +5061,8 @@ struct PageCursor::Impl : ParagraphBuffer {
                     const auto& style = span.style;
                     const int flags = (span.combine ? 1 : 0) | (style.space_all ? 2 : 0) |
                                       (static_cast<int>(style.hyphens) << 2) |
-                                      (static_cast<int>(style.white_space) << 4);
+                                      (static_cast<int>(style.white_space) << 4) |
+                                      (static_cast<int>(style.transform) << 8);
                     key.emplace(style.font, style.size, style.language, style.orientation,
                                 c.language, c.rtl, flags, content(span));
                     if (auto hit = cache.find(*key); hit != cache.end()) return hit->second;

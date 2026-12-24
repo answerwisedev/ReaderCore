@@ -46,6 +46,8 @@ namespace litehtml
 		// Fully resolved OpenType feature order. Later duplicate tags win, as
 		// required by CSS Fonts and HarfBuzz. Features apply to the whole run.
 		std::vector<font_feature> features;
+		// font-variant: small-caps, as opposed to a bare smcp feature.
+		bool small_caps = false;
 
 		std::string	hash() const
 		{
@@ -60,6 +62,7 @@ namespace litehtml
 			out += ":oa=" + std::to_string(angle_bits);
 			out += ":sy=" + std::to_string(synthesis);
 			out += ":w=" + std::to_string(weight);
+			if (small_caps) out += ":sc";
 			out += ":dl=" + std::to_string(decoration_line);
 			out += ":dt=" + decoration_thickness.to_string();
 			out += ":ds=" + std::to_string(decoration_style);

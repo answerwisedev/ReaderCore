@@ -425,7 +425,8 @@ Style style_of(const Element& e, const Style& parent, bool inline_bg) {
             float(css.line_height().computed_value), value, e->language(), hyphens, ws, space_all,
             hidden, bg, std::move(decorations), std::move(emphasis), baseline_shift, transform, std::move(frame), std::move(shadows), offset,
             ascent, area, css.get_word_spacing().is_predefined() ? 0.f : float(css.get_word_spacing().val()), slide,
-            css.line_height().css_value.is_predefined(), std::move(fade)};
+            css.line_height().css_value.is_predefined(), std::move(fade),
+            static_cast<std::uint32_t>(metrics.small_caps_font)};
 }
 
 void check_supported(const Element& e, WritingMode mode, bool allow_float, bool placed) {
