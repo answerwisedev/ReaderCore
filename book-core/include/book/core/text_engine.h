@@ -125,6 +125,7 @@ struct FallbackShapeResult {
 
 // Small capitals of a font that has none of its own are its capitals at this size.
 inline constexpr std::uint32_t small_caps_feature = 0x736d6370;  // smcp
+inline constexpr std::uint32_t capitals_to_small_caps_feature = 0x63327363;  // c2sc
 inline constexpr float small_caps_scale = .7f;
 
 class FontFace {

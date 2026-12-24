@@ -157,6 +157,7 @@ STRING_ID(
 	_nth_last_child_,
 	_nth_last_of_type_,
 	_is_,
+	_where_,
 	_not_,
 	_lang_,
 

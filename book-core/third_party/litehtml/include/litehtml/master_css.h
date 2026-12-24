@@ -180,6 +180,13 @@ img[align="left"]
 	float: left;
 }
 
+img[align=top] { vertical-align: top; }
+img[align=texttop] { vertical-align: text-top; }
+img[align=middle], img[align=center], img[align=absmiddle], img[align=abscenter] { vertical-align: middle; }
+
+/* MOBI */
+mbp\:pagebreak { display: block; break-before: page; }
+
 hr {
 	display: block;
 	color: gray;
@@ -262,12 +269,39 @@ table[border^="0"] td, table[border^="0"] th {
 	border-style:none;
 }
 
+table[rules=none], table[rules=groups], table[rules=rows], table[rules=cols], table[rules=all] {
+	border-collapse: collapse;
+}
+table[rules=none] td, table[rules=none] th, table[rules=groups] td, table[rules=groups] th {
+	border-style: none;
+}
+table[rules=rows] td, table[rules=rows] th { border-width: 1px; border-style: solid none; }
+table[rules=cols] td, table[rules=cols] th { border-width: 1px; border-style: none solid; }
+table[rules=all] td, table[rules=all] th { border-width: 1px; border-style: solid; }
+table[frame] { border-width: 1px; }
+table[frame=void] { border-style: hidden; }
+table[frame=above] { border-style: solid hidden hidden hidden; }
+table[frame=below] { border-style: hidden hidden solid hidden; }
+table[frame=hsides] { border-style: solid hidden; }
+table[frame=vsides] { border-style: hidden solid; }
+table[frame=lhs] { border-style: hidden hidden hidden solid; }
+table[frame=rhs] { border-style: hidden solid hidden hidden; }
+table[frame=box], table[frame=border] { border-style: solid; }
+
 table[align=left] {
    float: left;
 }
 
 table[align=right] {
    float: right;
+}
+
+center > table, div[align=center] > table, div[align=middle] > table, div[align=right] > table {
+   margin-left: auto;
+}
+
+center > table, div[align=center] > table, div[align=middle] > table {
+   margin-right: auto;
 }
 
 table[align=center] {
@@ -278,6 +312,10 @@ table[align=center] {
 caption {
 	display: table-caption;
 	text-align: center;
+}
+
+caption[align=bottom] {
+	caption-side: bottom;
 }
 
 td[nowrap], th[nowrap] {

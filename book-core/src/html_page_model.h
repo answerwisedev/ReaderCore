@@ -219,6 +219,7 @@ struct Style {
     FadeRef fade;
     // Small capitals: the font of reduced capitals, for faces without their own.
     std::uint32_t small_font = 0;
+    bool small_capitals = false;  // capitals are reduced as well
     bool operator==(const Style&) const = default;
 };
 
@@ -464,6 +465,10 @@ struct Block : BoxDecoration {
     Margin before, after;
     Alignment align = Alignment::Left;
     bool justify = false, rtl = false;
+    // The last line of the paragraph and of text before a forced break.
+    std::optional<Alignment> last_align;
+    bool justify_last = false;
+    bool balance = false;  // lines of about equal length
     LineBreakMode line_break = LineBreakMode::Strict;
     WordBreak word_break = WordBreak::Normal;
     bool breaks_words = false;  // the author allows breaks inside words that do not fit

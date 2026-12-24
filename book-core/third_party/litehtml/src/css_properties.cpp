@@ -555,14 +555,14 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
 		}
 	} else
 	{
-		if(sz.units() == css_units_percentage)
+		if(sz.units() == css_units_percentage && !sz.is_formula())
 		{
 			font_size = sz.calc_percent(parent_sz);
 		} else
 		{
 			font_metrics fm;
 			fm.x_height = fm.font_size = parent_sz;
-			font_size = doc->to_pixels(sz, fm, 0);
+			font_size = doc->to_pixels(sz, fm, parent_sz);
 		}
 	}
 
@@ -707,8 +707,9 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
 	// Keeping duplicate tags in that order lets HarfBuzz's last value win.
 	if (m_font_kerning == font_kerning_normal) add_font_feature(descr.features, "kern", 1);
 	else if (m_font_kerning == font_kerning_none) add_font_feature(descr.features, "kern", 0);
-	if (m_font_variant == font_variant_small_caps) {
+	if (m_font_variant != font_variant_normal) {
 		add_font_feature(descr.features, "smcp", 1);
+		if (m_font_variant == font_variant_all_small_caps) add_font_feature(descr.features, "c2sc", 1);
 		descr.small_caps = true;
 	}
 	add_ligature_features(m_font_variant_ligatures, descr.features);

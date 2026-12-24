@@ -876,7 +876,7 @@ struct PageCursor::Impl : ParagraphBuffer {
     }
 
     // Whether the letter at this place of the source is painted as a reduced
-    // capital: it is lower case, and its face has no small capitals.
+    // capital: it has that form, and its face has no small capitals.
     bool small_capital(const Span& span, std::uint32_t offset) {
         if (!span.style.small_font || !span.node) return false;
         const auto text = content(span);
@@ -886,16 +886,18 @@ struct PageCursor::Impl : ParagraphBuffer {
         std::string letter(text.substr(offset, size));
         typeset::apply_text_transform(letter, span.style.transform, starts_word(span, span.begin + offset));
         const auto painted = typeset::short_scalar(letter, 0, size);
-        if (typeset::other_case(painted, true) == painted) return false;
+        const bool lower = typeset::other_case(painted, true) != painted;
+        if (!lower && !(span.style.small_capitals && typeset::other_case(painted, false) != painted)) return false;
         if (host_text(span.style)) return true;
         const auto& faces = cascade_for(span.style).faces;
         if (faces.empty()) return true;
         const auto face = text::font_for_cluster(faces, letter);
-        const auto [known, fresh] = own_small_capitals.try_emplace({span.style.font, face});
-        if (fresh) known->second = faces.at(face).has_substitution(text::small_caps_feature);
+        const auto [known, fresh] = own_small_capitals.try_emplace({span.style.font, face, lower});
+        if (fresh) known->second = faces.at(face).has_substitution(
+            lower ? text::small_caps_feature : text::capitals_to_small_caps_feature);
         return !known->second;
     }
-    std::map<std::pair<std::uint32_t, std::uint32_t>, bool> own_small_capitals;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, bool>, bool> own_small_capitals;
 
     struct Token {
         std::shared_ptr<const ShapedText> text;
@@ -1734,6 +1736,26 @@ struct PageCursor::Impl : ParagraphBuffer {
              confirmed_ends,
              text_limit(b)},
             [&] { platform.check_cancelled(); });
+        // Lines of about equal length: the narrowest that need no more lines.
+        if (b.balance && !capped && !frozen && !styled && measures.empty() &&
+            planned.lines.size() > 1 && planned.lines.size() <= 6) {
+            const auto divided = [](const detail::LinePlan& plan) {
+                return std::ranges::count_if(plan.lines, [](const auto& line) { return line.byte != 0; });
+            };
+            const auto whole = divided(planned);
+            const auto count = planned.lines.size();
+            float narrow = measure / 2, wide = measure;
+            for (int i = 0; i < 10 && wide - narrow > 1; ++i) {
+                const float middle = (narrow + wide) / 2;
+                auto trial = detail::plan_lines(items, {middle, first_indent(b, measure), b.justify, options.paragraph, {}, {},
+                                                        std::max(measure, text_limit(b))},
+                                                [&] { platform.check_cancelled(); });
+                if (trial.lines.size() == count && divided(trial) <= whole) {
+                    planned = std::move(trial);
+                    wide = middle;
+                } else narrow = middle;
+            }
+        }
         if (capped) planned.stats.fallback = ParagraphFallback::BreakpointLimit;
         first_line_mark = !planned.lines.empty() && planned.lines.front().mark;
         auto end = planned.lines.begin();
@@ -2270,7 +2292,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             auto end = line.end;
             if (end > line.begin && (atoms[end - 1].newline || atoms[end - 1].space)) --end;
             std::vector<double> gaps;
-            if (b.justify && line.end != atoms.size() && !atoms[line.end - 1].newline) {
+            if (line.end != atoms.size() && !atoms[line.end - 1].newline ? b.justify : b.justify_last) {
                 const float width = n >= confirmed_lines && n - confirmed_lines < measures.size() ?
                                     measures[n - confirmed_lines] : measure;
                 double slack = width - (n ? 0.f : first_indent(b, width));
@@ -2341,7 +2363,8 @@ struct PageCursor::Impl : ParagraphBuffer {
             if (atoms[i].space) spaces += atoms[i].advance();
         }
         const bool last = end == atoms.size() || atoms[end - 1].newline;
-        const bool adjust = b.justify && !last;
+        const bool adjust = last ? b.justify_last : b.justify;
+        const auto align = last ? b.last_align.value_or(b.align) : b.align;
         const auto shrink = adjust && spaces > 0 && options.paragraph == ParagraphStrategy::Optimized ?
                             detail::max_space_shrink * spaces : 0.;
         // Intrinsic widths are stored in float; a box sized to them may be
@@ -2374,7 +2397,7 @@ struct PageCursor::Impl : ParagraphBuffer {
         }
         // Text wider than its line starts at the line's start, however aligned.
         const auto offset = slack < 0 ? (b.rtl ? slack : 0) :
-                            b.align == Alignment::Right ? slack : b.align == Alignment::Center ? slack / 2 : 0;
+                            align == Alignment::Right ? slack : align == Alignment::Center ? slack / 2 : 0;
         double u = left + (b.rtl ? 0 : indent) + offset;
         std::vector<float> starts(stop - first);
         for (std::size_t k = 0; k < starts.size(); ++k) {
@@ -3199,7 +3222,7 @@ struct PageCursor::Impl : ParagraphBuffer {
                 if (!local) image_targets(*cell.image, c.box);
                 else if (local_target) image_targets(*cell.image, c.box, *local_target);
                 if (cell.image->shadows) typeset::paint_shadows(*cell.image->shadows, c.box, local ? *local : scene.commands);
-                if (!cell.image->hidden) typeset::paint_picture(std::move(c), cell.image->shape, local ? *local : scene.commands);
+                if (!cell.image->hidden) typeset::paint_picture(cell.image->fitted(std::move(c)), cell.image->shape, local ? *local : scene.commands);
                 u = place + cell.advance;
                 continue;
             }
@@ -4087,7 +4110,7 @@ struct PageCursor::Impl : ParagraphBuffer {
                 command.box = axes.map(x + m.left + inset, img_y + m.top, img_box.width, img_box.height, slot);
                 image_targets(img, command.box);
                 if (img.shadows) typeset::paint_shadows(*img.shadows, command.box, scene.commands);
-                if (!img.hidden) typeset::paint_picture(std::move(command), img.shape, scene.commands);
+                if (!img.hidden) typeset::paint_picture(img.fitted(std::move(command)), img.shape, scene.commands);
                 img_y += img_box.height + m.vertical();
             }
         }
@@ -4444,7 +4467,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             image.box = map(cx, cy, layout.content_width, layout.content_height);
             if (!local) image_targets(*box.image, image.box);
             else if (local_target) image_targets(*box.image, image.box, *local_target);
-            if (!box.image->hidden) typeset::paint_picture(std::move(image), box.image->shape, out);
+            if (!box.image->hidden) typeset::paint_picture(box.image->fitted(std::move(image)), box.image->shape, out);
         }
         const auto overlays = [&](bool beneath) {
             for (const auto& o : layout.overlays)

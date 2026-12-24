@@ -139,6 +139,16 @@ painters describe earlier local versions. Local integration patches are:
   styles formatted by the host), `quotes` and its nesting. `content` keeps its
   tokens, and declarations that cannot be generated are dropped. Generated boxes
   are no elements to structural selectors.
+- `css_length.h/.cpp`, `document.cpp`, `css_properties.cpp`: `calc()`, `min()`,
+  `max()` and `clamp()` for lengths, percentages and numbers. Font and page
+  units are resolved with the element; a mixture with percentages stays a
+  formula with `units()` a percentage, and `calc_percent()` evaluates it.
+- `html_tag.h/.cpp`, `el_table.cpp`, `el_td.cpp`, `el_tr.cpp`, `el_div.cpp`,
+  `el_para.cpp`, `master_css.h`: more presentational attributes of HTML, and the
+  lengths and page breaks of MOBI.
+- `css_selector.cpp`, `html_tag.cpp`: `:where()`. `style.cpp`: keywords of
+  `object-fit`, `text-align-last` and `text-wrap` for the layout, and
+  `font-variant-caps` with `all-small-caps`.
 - `stylesheet.cpp`: evaluate `@supports` and read its rules, and those of
   `@layer`, in place.
 - `master_css.h`: quotation marks of `q`, branches of `epub:switch`, `bdo[dir]`,

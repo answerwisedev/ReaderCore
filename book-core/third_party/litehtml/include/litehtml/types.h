@@ -522,12 +522,13 @@ namespace litehtml
 
 #define  font_system_family_name_strings		"caption;icon;menu;message-box;small-caption;status-bar"
 
-#define  font_variant_strings		"normal;small-caps"
+#define  font_variant_strings		"normal;small-caps;all-small-caps"
 
 	enum font_variant
 	{
 		font_variant_normal,
-		font_variant_small_caps
+		font_variant_small_caps,
+		font_variant_all_small_caps
 	};
 
 #define  font_kerning_strings		"auto;normal;none"

@@ -765,6 +765,7 @@ int html_tag::select_pseudoclass(const css_attribute_selector& sel)
 	}
 	break;
 	case _is_:
+	case _where_:
 		if (!select(sel.selector_list, true))
 		{
 			return select_no_match;
@@ -882,8 +883,67 @@ element::ptr html_tag::find_ancestor(const css_selector& selector, bool apply_ps
 	return el_parent->find_ancestor(selector, apply_pseudo, is_pseudo);
 }
 
+// align of blocks, rows and cells, in either case of letters
+void litehtml::html_tag::map_align()
+{
+	auto align = lowcase(get_attr("align", ""));
+	trim(align);
+	if(align == "middle" || align == "absmiddle") align = "center";
+	if(is_one_of(align, "left", "right", "center", "justify")) m_style.add_property(_text_align_, align);
+}
+
+// https://html.spec.whatwg.org/multipage/rendering.html, and the lengths MOBI
+// gives to paragraphs.
+void litehtml::html_tag::map_legacy_attributes()
+{
+	auto* container = get_document()->container();
+	const auto color = [&](string_id property, const char* attribute) {
+		if(const auto* value = get_attr(attribute)) m_style.add_property(property, value, "", false, container);
+	};
+	switch(m_tag)
+	{
+	case _h1_: case _h2_: case _h3_: case _h4_: case _h5_: case _h6_:
+	case _thead_: case _tbody_: case _tfoot_:
+		map_align();
+		break;
+	case _body_:
+		color(_background_color_, "bgcolor");
+		color(_color_, "text");
+		break;
+	case _hr_:
+	{
+		const auto align = lowcase(get_attr("align", ""));
+		if(align == "left" || align == "right")
+			m_style.add_property(align == "left" ? _margin_left_ : _margin_right_, "0");
+		if(const auto* width = get_attr("width")) map_to_dimension_property_ignoring_zero(_width_, width);
+		const bool solid = get_attr("color") || get_attr("noshade");
+		color(_color_, "color");
+		if(solid) m_style.add_property(_border_style_, "solid");
+		int size = 0;
+		if(!html_parse_non_negative_integer(get_attr("size", ""), size) || !size) break;
+		size = std::min(size, 100);
+		if(solid || size == 1)
+		{
+			m_style.add_property(_border_width_, "0");
+			m_style.add_property(_border_top_width_, std::to_string(size) + "px");
+		}
+		else m_style.add_property(_height_, std::to_string(size - 2) + "px");
+		break;
+	}
+	default: break;
+	}
+	if(is_one_of(m_tag, _p_, _div_, _blockquote_, _h1_, _h2_, _h3_, _h4_, _h5_, _h6_))
+		for(const auto& [name, property] : {std::pair{"width", _text_indent_}, std::pair{"height", _margin_top_}})
+		{
+			const auto value = lowcase(get_attr(name, ""));
+			const auto unit = value.size() > 2 ? value.substr(value.size() - 2) : string();
+			if(unit == "em" || unit == "pt") m_style.add_property(property, value);
+		}
+}
+
 void litehtml::html_tag::parse_attributes()
 {
+	if(!m_attrs.empty()) map_legacy_attributes();
 	// Common presentation MathML hints precede author
 	// CSS.
 	if (!m_attrs.empty())

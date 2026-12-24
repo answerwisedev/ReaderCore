@@ -589,6 +589,13 @@ pixel_t document::to_pixels( const css_length& val, const font_metrics& metrics,
 	{
 		return 0;
 	}
+	if(val.is_formula())
+	{
+		css_length resolved = val;
+		resolved.resolve_formula([&](float value, css_units units) {
+			return (float) to_pixels(css_length(value, units), metrics, size); });
+		return resolved.calc_percent(size);
+	}
 	pixel_t ret;
 	switch(val.units())
 	{
@@ -648,6 +655,12 @@ void document::cvt_units( css_length& val, const font_metrics& metrics, pixel_t 
 {
 	if(val.is_predefined())
 	{
+		return;
+	}
+	if(val.is_formula())
+	{
+		val.resolve_formula([&](float value, css_units units) {
+			return (float) to_pixels(css_length(value, units), metrics, size); });
 		return;
 	}
 	if(val.units() != css_units_percentage)

@@ -222,6 +222,7 @@ namespace litehtml
 
 		text_align get_text_align() const;
 		void set_text_align(text_align mTextAlign);
+		font_variant get_font_variant() const { return (font_variant) m_font_variant; }
 		text_justify get_text_justify() const { return m_text_justify; }
 		css_direction get_direction() const { return m_direction; }
 		unicode_bidi get_unicode_bidi() const { return m_unicode_bidi; }

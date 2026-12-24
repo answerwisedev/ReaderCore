@@ -448,7 +448,7 @@ void paint_float_children(
                 command.box = map(inner_x + m.left + inset, img_y + m.top, img_box.width, img_box.height);
                 image_targets(img, command.box);
                 if (img.shadows) typeset::paint_shadows(*img.shadows, command.box, scene.commands);
-                if (!img.hidden) typeset::paint_picture(std::move(command), img.shape, scene.commands);
+                if (!img.hidden) typeset::paint_picture(img.fitted(std::move(command)), img.shape, scene.commands);
                 img_y += img_box.height + m.vertical();
             }
             if (!cf.caption_before) paint_caption();

@@ -256,6 +256,15 @@ std::string keyword(const Element& element, const char* name) {
     return tag ? tag->keyword(litehtml::_id(name)) : std::string{};
 }
 
+std::string inherited_keyword(Element element, const char* name) {
+    for (; element; element = element->parent()) {
+        const auto value = keyword(element, name);
+        if (value == "initial") break;
+        if (!value.empty() && value != "inherit" && value != "unset") return value;
+    }
+    return {};
+}
+
 bool replaced_inline(const Element& e) {
     const auto name = tag_name(e);
     return name == "img" || name == "svg" || name == "math" || name == "video" || name == "audio" ||
@@ -426,7 +435,8 @@ Style style_of(const Element& e, const Style& parent, bool inline_bg) {
             hidden, bg, std::move(decorations), std::move(emphasis), baseline_shift, transform, std::move(frame), std::move(shadows), offset,
             ascent, area, css.get_word_spacing().is_predefined() ? 0.f : float(css.get_word_spacing().val()), slide,
             css.line_height().css_value.is_predefined(), std::move(fade),
-            static_cast<std::uint32_t>(metrics.small_caps_font)};
+            static_cast<std::uint32_t>(metrics.small_caps_font),
+            css.get_font_variant() == litehtml::font_variant_all_small_caps};
 }
 
 void check_supported(const Element& e, WritingMode mode, bool allow_float, bool placed) {
@@ -662,6 +672,12 @@ void block_style(Block& b, const Element& child, const Style& style, float width
         (!b.rtl && align == litehtml::text_align_end);
     b.align = right ? Alignment::Right : align == litehtml::text_align_center ?
               Alignment::Center : Alignment::Left;
+    if (const auto last = inherited_keyword(child, "text-align-last"); !last.empty() && last != "auto") {
+        b.justify_last = !pre_ws && last == "justify";
+        b.last_align = last == "center" ? Alignment::Center :
+            last == "right" || last == (b.rtl ? "start" : "end") || (b.rtl && last == "justify") ? Alignment::Right : Alignment::Left;
+    }
+    b.balance = inherited_keyword(child, "text-wrap") == "balance";
     set_indent(b, child, width);
     const auto& fm = css.get_font_metrics();
     b.x_height = fm.x_height;
@@ -1922,7 +1938,7 @@ void inline_box(Block& b, const Element& child, const MediaContext& media) {
             return !l.is_predefined() && l.units() != litehtml::css_units_percentage;
         };
         const bool wider = bleed && size.is_predefined() == false &&
-            (size.units() == litehtml::css_units_percentage ? size.val() > 100 :
+            (size.units() == litehtml::css_units_percentage ? size.calc_percent(track) > track :
              around && fixed(vertical ? around->css().get_height() : around->css().get_width()));
         const float past_start = wider ? -media.lead : 0.f, past_end = wider ? -media.trail : 0.f;
         if (start.is_predefined() && end.is_predefined() && room >= 0) {
@@ -2728,7 +2744,7 @@ Block positioned_block(const Element& e, const Style& parent, const MediaContext
         PositionedOffset r;
         if (l.is_predefined()) return r;
         r.set = true;
-        if (l.units() == litehtml::css_units_percentage) {
+        if (l.units() == litehtml::css_units_percentage && !l.is_formula()) {
             r.percent = true;
             r.value = l.val();
         } else r.value = l.calc_percent(base);  // may be negative

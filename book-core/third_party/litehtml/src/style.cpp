@@ -484,6 +484,7 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	else if (raw_name == "-webkit-line-break" || raw_name == "-epub-line-break") name = _line_break_;
 	else if (raw_name == "-webkit-hyphens" || raw_name == "-epub-hyphens") name = _hyphens_;
 	else if (raw_name == "-webkit-font-kerning") name = _font_kerning_;
+	else if (raw_name == "font-variant-caps") name = _font_variant_;
 	else if (raw_name == "-webkit-font-variant-ligatures") name = _font_variant_ligatures_;
 	else if (raw_name == "-webkit-font-feature-settings" || raw_name == "-moz-font-feature-settings")
 		name = _font_feature_settings_;
@@ -583,6 +584,15 @@ void style::add_property(string_id name, const css_token_vector& value, const st
             container->report_layout_warning("Unsupported CSS value: " + raw_name + ": " +
                 (ident.empty() ? get_repr(value, 0, -1, true) : ident));
         return;
+    }
+    {
+        const auto keywords = raw_name == "object-fit" ? "fill;contain;cover;none;scale-down" :
+            raw_name == "text-align-last" ? "auto;start;end;left;right;center;justify" :
+            raw_name == "text-wrap" || raw_name == "text-wrap-style" ? "wrap;auto;balance;pretty;stable" : nullptr;
+        if (keywords && !ident.empty() &&
+            (value_in_list(ident, keywords) || is_one_of(ident, "inherit", "unset", "initial")))
+            return add_parsed_property(raw_name == "text-wrap-style" ? _id("text-wrap") : name,
+                property_value(ident, important));
     }
     if (raw_name == "text-orientation" &&
         (ident == "mixed" || ident == "upright" || ident == "sideways" ||

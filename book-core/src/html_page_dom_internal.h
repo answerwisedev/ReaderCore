@@ -325,6 +325,13 @@ struct MediaContext {
             out.path = platform.resolve(std::string(src), path);
             if (out.path.empty()) throw std::invalid_argument("Unresolved image: " + std::string(src));
         }
+        if (const auto* tag = dynamic_cast<const litehtml::html_tag*>(&e); tag && !out.is_svg) {
+            const auto fit = tag->keyword(litehtml::_id("object-fit"));
+            using enum detail::PictureFit;
+            out.fit = fit == "contain" ? Contain : fit == "cover" ? Cover : fit == "none" ? None :
+                      fit == "scale-down" ? ScaleDown : Fill;
+            if (out.fit != Fill) out.intrinsic = platform.image_size(out.path);
+        }
         const auto& css = e.css();
         const bool vertical = axes.vertical();
         out.vertical = vertical;
@@ -381,6 +388,7 @@ inline LogicalBorders logical_borders(const litehtml::css_borders& b, WritingMod
 }
 
 std::string keyword(const Element& element, const char* name);
+std::string inherited_keyword(Element element, const char* name);
 std::string tag_name(const Element& element);
 // Paints its shadows as a picture or a box of its own.
 bool replaced_inline(const Element& e);

@@ -146,6 +146,9 @@ struct InlineAlign {
     [[nodiscard]] bool on_line() const { return align == ImageAlign::Top || align == ImageAlign::Bottom; }
 };
 
+// object-fit
+enum class PictureFit : std::uint8_t { Fill, Contain, Cover, None, ScaleDown };
+
 struct InlineImage : InlineAlign {
     std::string id, path;
     std::string link_href, link_id;
@@ -159,6 +162,7 @@ struct InlineImage : InlineAlign {
     bool vertical = false;
     bool is_svg = false;
     bool hidden = false;  // visibility: it takes its room only
+    PictureFit fit = PictureFit::Fill;
     Box intrinsic{};
     bool auto_left = false, auto_right = false;
     float offset = 0, slide = 0; // position:relative of the enclosing inline boxes, down and right
@@ -178,6 +182,25 @@ struct InlineImage : InlineAlign {
     bool paints(Platform& platform) const {
         constexpr auto any = std::numeric_limits<float>::infinity();
         return visible(size(platform, any, any));
+    }
+
+    // The picture in the middle of its box, in the proportions the author asks for.
+    Command fitted(Command command) const {
+        auto& box = command.box;
+        if (fit == PictureFit::Fill || !visible(intrinsic) || !visible(box)) return command;
+        const float x = box.width / intrinsic.width, y = box.height / intrinsic.height;
+        const float scale = fit == PictureFit::Contain ? std::min(x, y) : fit == PictureFit::Cover ? std::max(x, y) :
+                            fit == PictureFit::ScaleDown ? std::min({x, y, 1.f}) : 1.f;
+        const float w = intrinsic.width * scale, h = intrinsic.height * scale;
+        if (!std::isfinite(w) || !std::isfinite(h) || !(w > 0 && h > 0)) return command;
+        const Box part{box.x + std::max(0.f, box.width - w) / 2, box.y + std::max(0.f, box.height - h) / 2,
+                       std::min(w, box.width), std::min(h, box.height)};
+        if (w > part.width * 1.001f || h > part.height * 1.001f) {
+            command.kind = CommandKind::ImageSlice;
+            command.image_source = {(1 - part.width / w) / 2, (1 - part.height / h) / 2, part.width / w, part.height / h};
+        }
+        box = part;
+        return command;
     }
 
     static float within(float value, float least, float most) { return std::max(least, std::min(most, value)); }

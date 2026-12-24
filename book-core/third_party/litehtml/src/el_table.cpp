@@ -42,6 +42,9 @@ namespace litehtml
 		str = get_attr("bgcolor");
 		if(str) { m_style.add_property(_background_color_, str, "", false, get_document()->container()); }
 
+		str = get_attr("bordercolor");
+		if(str) { m_style.add_property(_border_color_, str, "", false, get_document()->container()); }
+
 		html_tag::parse_attributes();
 	}
 

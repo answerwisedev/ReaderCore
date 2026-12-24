@@ -118,6 +118,7 @@ namespace litehtml
 		element::ptr		get_element_before(const style& style, bool create);
 		element::ptr		get_element_after(const style& style, bool create);
 
+		void map_align();
 		void map_to_pixel_length_property(string_id prop_name, string attr_value);
 		void map_to_pixel_length_property_with_default_value(string_id prop_name, string attr_value, int default_value);
 		void map_to_dimension_property(string_id prop_name, string attr_value);
@@ -126,6 +127,7 @@ namespace litehtml
 	private:
 		void apply_local_stylesheet(const litehtml::css& stylesheet);
 		void				generate_content(content_state& state) override;
+		void				map_legacy_attributes();
 
 	};
 

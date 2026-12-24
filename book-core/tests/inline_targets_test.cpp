@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1854,6 +1856,148 @@ int main(int argc, char** argv) {
         const auto usual = figures("");
         assert(usual.size() == 4 && figures("p{font-variant-numeric:oldstyle-nums}") != usual);
         assert(figures("p{font-variant-numeric:oldstyle-nums lining-nums}") == usual);
+    }
+    // calc(), min(), max() and clamp().
+    {
+        const auto fill = [&](const std::string& style, const std::string& around = {}) {
+            const auto scene = test.layout("<div style='" + around + "'><div style='background:#f00;" + style + "'>x</div></div>", 400,
+                                           {}, "body{margin:0}");
+            for (const auto& c : scene.commands) if (c.kind == CommandKind::Fill && c.color == 0xffff0000) return c.box;
+            return Box{};
+        };
+        const auto near = [](float a, float b) { return std::abs(a - b) < .1f; };
+        const float full = fill("").width;
+        assert(full > 200);
+        assert(near(fill("width:calc(100% - 50px)").width, full - 50));
+        assert(near(fill("width:calc((2em + 10px) * 2 - 1em / 2)").width, 76));
+        assert(near(fill("width:min(50%, 1000px)").width, full / 2) && near(fill("width:max(50%, 10px)").width, full / 2));
+        assert(near(fill("width:clamp(100px, 1%, 200px)").width, 100) && near(fill("width:clamp(100px, 90%, 120px)").width, 120));
+        assert(near(fill("width:calc(100% - min(50px, 5em))").width, full - 50));
+        assert(near(fill("width:calc(var(--w) * 2)", "--w:30px").width, 60));
+        assert(near(fill("margin-left:calc(10% + 5px)").x - fill("").x, full / 10 + 5));
+        // The font size of the parent, then the element's own.
+        assert(near(fill("font-size:calc(1em + 50%);width:2em").width, 48));
+        assert(near(fill("font-size:calc(50% + 4px);width:calc(1em * 3)").width, 36));
+        // What is wrong is dropped: operators without spaces, mixed kinds, a division by nothing.
+        for (const char* wrong : {"calc(100px+50px)", "calc(10px + 2)", "calc(10px * 2px)", "calc(10px / 0)", "calc()", "clamp(1px, 2px)",
+                                  "calc(10px 5px)", "calc(10px +)"})
+            assert(near(fill(std::string("width:60px;width:") + wrong).width, 60));
+        assert(near(fill("width:60px;width:" + [] {
+            std::string deep(200, '(');
+            return "calc" + deep + "10px" + std::string(200, ')');
+        }()).width, 60));
+        // A box is never narrower than nothing.
+        fill("width:calc(10px - 100%)");
+        fill("padding-left:calc(10px - 2em)");
+    }
+    // Attributes of old pages and MOBI.
+    {
+        const auto word = [&](const std::string& body, std::string_view text, const std::string& css = {}) {
+            for (const auto& c : test.layout(body, 400, {}, css).commands)
+                if (c.kind == CommandKind::Text && c.text.starts_with(text)) return c;
+            assert(false);
+            return Command{};
+        };
+        const auto x = [&](const std::string& body, const std::string& css = {}) { return word(body, "Word", css).box.x; };
+        const float left = x("<h2>Word</h2>"), middle = x("<h2 style='text-align:center'>Word</h2>");
+        assert(middle > left + 50);
+        assert(x("<h2 align='center'>Word</h2>") == middle && x("<h2 align='MIDDLE'>Word</h2>") == middle);
+        assert(x("<h2 align='right'>Word</h2>") > middle && x("<h2 align='center'>Word</h2>", "h2{text-align:left}") == left);
+        assert(x("<center><table><tr><td>Word</td></tr></table></center>") > x("<table><tr><td>Word</td></tr></table>") + 50);
+        assert(std::abs(x("<table cellpadding='10'><tr><td>Word</td></tr></table>") -
+                        x("<table><tr><td style='padding:10px'>Word</td></tr></table>")) < .01f);
+        assert(x("<table cellpadding='10'><tr><td>Word</td></tr></table>", "td{padding:0}") ==
+               x("<table><tr><td>Word</td></tr></table>", "td{padding:0}"));
+        const float plain = x("<p>Word</p>");
+        assert(x("<p width='2em'>Word</p>") == plain + 32 && x("<p width='200'>Word</p>") == plain);
+        assert(word("<p>a</p><div height='3em'>Word</div>", "Word").box.y == word("<p>a</p><div>Word</div>", "Word").box.y + 48);
+        assert(word("<body text='#ff0000'><p>Word</p></body>", "Word").color == 0xffff0000);
+
+        const auto rule = [&](const std::string& attributes) {
+            Box all{1e9f, 1e9f, 0, 0};
+            for (const auto& c : test.layout("<hr " + attributes + "/>", 400, {}, "body{margin:0}").commands) {
+                if (!(c.box.width > 0)) continue;
+                all = {std::min(all.x, c.box.x), std::min(all.y, c.box.y), std::max(all.width, c.box.width), all.height + c.box.height};
+            }
+            return all;
+        };
+        const auto usual = rule("");
+        assert(std::abs(rule("width='50%'").width - usual.width / 2) < 3 && rule("width='50%'").x > usual.x + 50);
+        assert(rule("width='100' align='left'").x == usual.x);
+        assert(rule("size='7' color='red'").height == 7);
+        assert(std::ranges::any_of(test.layout("<hr color='red'/>").commands, [](const auto& c) { return c.color == 0xffff0000; }));
+
+        const auto picture = [&](const std::string& attributes) {
+            for (const auto& c : test.layout("<p>a<img src='dot.png' " + attributes + "/>b</p>", 400).commands)
+                if (c.kind == CommandKind::Image) return c.box;
+            return Box{};
+        };
+        assert(picture("hspace='7'").x == picture("").x + 7 && picture("border='3'").x == picture("").x + 3);
+        // The text stands higher beside the middle of a tall picture than at its foot.
+        assert(word("<p>Word<img src='dot.png' height='60' align='middle'/></p>", "Word").box.y <
+               word("<p>Word<img src='dot.png' height='60'/></p>", "Word").box.y - 10);
+
+        const auto pages = test.layout("<p>One</p><mbp:pagebreak/><p>Word</p>").height;
+        assert(pages > test.layout("<p>One</p><p>Word</p>").height);
+    }
+    // object-fit keeps the proportions of a picture (dot.png is square or not, but never 5 to 1).
+    {
+        const auto fitted = [&](const std::string& fit) {
+            for (const auto& c : test.layout("<p><img src='dot.png' style='width:100px;height:20px;object-fit:" + fit + "'/></p>").commands)
+                if (c.kind == CommandKind::Image || c.kind == CommandKind::ImageSlice) return c;
+            assert(false);
+            return Command{};
+        };
+        const auto whole = fitted("fill"), contained = fitted("contain"), covering = fitted("cover");
+        assert(whole.box.width == 100 && whole.box.height == 20);
+        assert(contained.kind == CommandKind::Image && contained.box.height == 20 && contained.box.width < 100);
+        assert(std::abs(contained.box.x + contained.box.width / 2 - whole.box.x - 50) < .01f);
+        assert(covering.kind == CommandKind::ImageSlice && covering.box.width == 100 && covering.box.height == 20);
+        assert(covering.image_source.width == 1 && covering.image_source.height < 1);
+        // The part shown has the proportions of the box.
+        const float ratio = contained.box.width / contained.box.height;
+        assert(std::abs(ratio / covering.image_source.height - 5) < .01f);
+    }
+    // The last line, balanced lines, capitals as small capitals, and :where().
+    {
+        const auto lines = [&](const std::string& style, const std::string& text = "one two three four five six seven eight nine ten eleven") {
+            std::map<float, std::pair<float, float>> out;
+            for (const auto& c : test.layout("<p style='width:200px;" + style + "'>" + text + "</p>", 400).commands)
+                if (c.kind == CommandKind::Text) {
+                    auto [at, fresh] = out.try_emplace(c.box.y, c.box.x, c.box.x + c.box.width);
+                    if (!fresh) at->second = {std::min(at->second.first, c.box.x), std::max(at->second.second, c.box.x + c.box.width)};
+                }
+            return out;
+        };
+        const auto usual = lines("");
+        const auto last = [](const auto& all) { return all.rbegin()->second; };
+        assert(usual.size() >= 2 && last(lines("text-align-last:right")).second > last(usual).second + 5);
+        assert(lines("text-align-last:right").begin()->second.first == usual.begin()->second.first);
+        assert(std::abs(last(lines("text-align-last:justify")).second - (last(usual).first + 200)) < 1);
+        assert(lines("text-align-last:justify").begin()->second == usual.begin()->second);
+        const auto even = lines("text-wrap:balance", "one two three four five six seven eight");
+        const auto ragged = lines("", "one two three four five six seven eight");
+        const auto spread = [](const auto& all) {
+            float least = 1e9f, most = 0;
+            for (const auto& [y, ends] : all) least = std::min(least, ends.second - ends.first), most = std::max(most, ends.second - ends.first);
+            return most - least;
+        };
+        assert(even.size() == ragged.size() && even.size() > 1 && spread(even) < spread(ragged));
+
+        const auto sizes = [&](const std::string& variant) {
+            std::set<float> out;
+            for (const auto& c : test.layout("<p style='font-variant-caps:" + variant + "'>ABC</p>").commands)
+                if (c.kind == CommandKind::Text) out.insert(c.box.width);
+            return *out.begin();
+        };
+        assert(sizes("all-small-caps") < sizes("small-caps") && sizes("small-caps") == sizes("normal"));
+
+        const auto color = [&](const std::string& css) {
+            for (const auto& c : test.layout("<p class='a'>x</p>", 400, {}, css).commands) if (c.kind == CommandKind::Text) return c.color;
+            return 0u;
+        };
+        assert(color(":where(.a, #b){color:#ff0000}") == 0xffff0000);
+        assert(color("p{color:#0000ff}:where(p.a){color:#ff0000}") == 0xff0000ff);
     }
     return 0;
 }

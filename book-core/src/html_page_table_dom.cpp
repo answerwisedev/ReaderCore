@@ -154,7 +154,7 @@ float column_width(const Element& column, float width, float fallback, bool vert
 bool column_share(const Element& column, bool vertical) {
     const auto& css = column->css();
     const auto& dimension = vertical ? css.get_height() : css.get_width();
-    if (!dimension.is_predefined()) return dimension.units() == litehtml::css_units_percentage && dimension.val() > 0;
+    if (!dimension.is_predefined()) return dimension.units() == litehtml::css_units_percentage && dimension.calc_percent(100) > 0;
     float raw = 0;
     litehtml::html_dimension_type unit;
     return !vertical && litehtml::html_parse_nonzero_dimension_value(column->get_attr("width", ""), raw, unit) &&
@@ -386,7 +386,7 @@ void table_blocks(std::vector<Block>& blocks, const Element& element, const Styl
     table.width = std::max(minimum, std::min(preferred, maximum));
     if (!media.runs.exact) table.width = std::min(available, table.width);
     if (!inline_dim.is_predefined()) {
-        if (inline_dim.units() == litehtml::css_units_percentage)
+        if (inline_dim.units() == litehtml::css_units_percentage && !inline_dim.is_formula())
             table.requested_fraction = inline_dim.val() / 100.f;
         else
             table.requested_width = preferred;

@@ -197,6 +197,14 @@ public:
         }
         if (auto w = get_attr("width")) map_to_dimension_property(litehtml::_width_, w);
         if (auto h = get_attr("height")) map_to_dimension_property(litehtml::_height_, h);
+        for (const auto side : {litehtml::_margin_left_, litehtml::_margin_right_})
+            if (auto space = get_attr("hspace")) map_to_dimension_property(side, space);
+        for (const auto side : {litehtml::_margin_top_, litehtml::_margin_bottom_})
+            if (auto space = get_attr("vspace")) map_to_dimension_property(side, space);
+        if (std::atoi(get_attr("border", "")) > 0) {
+            map_to_pixel_length_property(litehtml::_border_width_, get_attr("border"));
+            m_style.add_property(litehtml::_border_style_, "solid");
+        }
     }
     void compute_styles(bool recursive) override {
         html_tag::compute_styles(recursive);
@@ -367,7 +375,7 @@ public:
             // For a font without small capitals: its capitals, reduced. The
             // layout knows the faces and decides which of the two to use.
             auto plain = features;
-            std::erase_if(plain, [](const FontFeature& f) { return f.tag == text::small_caps_feature; });
+            std::erase_if(plain, [](const FontFeature& f) { return f.tag == text::small_caps_feature || f.tag == text::capitals_to_small_caps_feature; });
             fm->small_caps_font = create_platform_font(families, std::max(.01f, d.size * text::small_caps_scale),
                                                        d.weight, italic_match, 0, d.letter_spacing, plain, oblique,
                                                        d.oblique_angle, static_cast<std::uint8_t>(d.synthesis)).id;

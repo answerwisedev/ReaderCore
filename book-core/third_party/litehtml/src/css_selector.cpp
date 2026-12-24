@@ -19,7 +19,7 @@ void css_selector::calc_specificity()
 		if(attr.type == select_id)
 		{
 			m_specificity.b++;
-		} else
+		} else if(attr.type != select_pseudo_class || attr.name != _where_)
 		{
 			m_specificity.c++;
 		}
@@ -394,7 +394,7 @@ css_attribute_selector parse_function_pseudo_class(const css_token& token, docum
 	{
 		return parse_nth_child(token, false, mode);
 	}
-	else if (name == "is") // https://www.w3.org/TR/selectors-4/#matches
+	else if (is_one_of(name, "is", "where")) // https://www.w3.org/TR/selectors-4/#matches
 	{
 		css_attribute_selector selector(select_pseudo_class, name);
 		// "taking a <forgiving-selector-list> as its sole argument"

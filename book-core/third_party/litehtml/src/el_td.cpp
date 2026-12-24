@@ -36,16 +36,23 @@ void el_td::parse_attributes()
 		m_style.add_property(_background_color_, str, "", false, get_document()->container());
 	}
 
-	str = get_attr("align");
-	if(str)
-	{
-		m_style.add_property(_text_align_, str);
-	}
+	map_align();
 
 	str = get_attr("valign");
 	if(str)
 	{
 		m_style.add_property(_vertical_align_, str);
+	}
+
+	auto table = parent();
+	while (table && table->tag() != _table_) table = table->parent();
+	if (table)
+	{
+		if (const auto* space = table->get_attr("cellpadding"))
+			for (const auto side : {_padding_top_, _padding_right_, _padding_bottom_, _padding_left_})
+				map_to_pixel_length_property(side, space);
+		if (const auto* color = table->get_attr("bordercolor"))
+			m_style.add_property(_border_color_, color, "", false, get_document()->container());
 	}
 
 	html_tag::parse_attributes();
