@@ -1,4 +1,4 @@
-"""Relational checks for horizontal Flow. All geometry is local to one scene."""
+"""Relational checks for horizontal layout. All geometry is local to one scene."""
 
 from bisect import bisect_right
 from collections import Counter, defaultdict

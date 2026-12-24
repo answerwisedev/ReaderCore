@@ -50,12 +50,9 @@ set(SOURCE_LITEHTML
 	src/html.cpp
 	src/html_tag.cpp
 	src/html_microsyntaxes.cpp
-	src/iterators.cpp
 	src/media_query.cpp
 	src/style.cpp
 	src/stylesheet.cpp
-	src/table.cpp
-	src/table_borders.cpp
 		src/url.cpp
 	src/url_path.cpp
 	src/utf8_strings.cpp
@@ -64,20 +61,7 @@ set(SOURCE_LITEHTML
 	src/strtod.cpp
 	src/string_id.cpp
 	src/css_properties.cpp
-	src/line_box.cpp
 	src/css_borders.cpp
-	src/render_item.cpp
-	src/render_block_context.cpp
-	src/render_multicol.cpp
-	src/render_block.cpp
-	src/render_inline_context.cpp
-	src/render_table.cpp
-	src/render_ruby.cpp
-	src/render_flex.cpp
-	src/render_image.cpp
-	src/formatting_context.cpp
-	src/flex_item.cpp
-	src/flex_line.cpp
 	src/background.cpp
 	src/gradient.cpp
 )
@@ -121,12 +105,10 @@ set(HEADER_LITEHTML
 	include/litehtml/html.h
 	include/litehtml/html_tag.h
 	include/litehtml/html_microsyntaxes.h
-	include/litehtml/iterators.h
 	include/litehtml/media_query.h
 	include/litehtml/os_types.h
 	include/litehtml/style.h
 	include/litehtml/stylesheet.h
-	include/litehtml/table.h
 		include/litehtml/types.h
 	include/litehtml/url.h
 	include/litehtml/url_path.h
@@ -134,24 +116,10 @@ set(HEADER_LITEHTML
 	include/litehtml/web_color.h
 	include/litehtml/num_cvt.h
 	include/litehtml/css_properties.h
-	include/litehtml/line_box.h
-	include/litehtml/render_item.h
-	include/litehtml/render_flex.h
-	include/litehtml/render_image.h
-	include/litehtml/render_inline.h
-	include/litehtml/render_table.h
-	include/litehtml/render_inline_context.h
-	include/litehtml/render_block_context.h
-	include/litehtml/render_multicol.h
-	include/litehtml/render_block.h
 	include/litehtml/master_css.h
 	include/litehtml/string_id.h
-	include/litehtml/formatting_context.h
-	include/litehtml/flex_item.h
-	include/litehtml/flex_line.h
 	include/litehtml/gradient.h
 	include/litehtml/font_description.h
-	include/litehtml/scroll_view.h
 )
 
 set(PROJECT_LIB_VERSION ${PROJECT_MAJOR}.${PROJECT_MINOR}.0)

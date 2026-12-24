@@ -1,4 +1,4 @@
-"""Check and optionally measure the first committed Flow page on a full column."""
+"""Check and optionally measure the first committed page on a full column."""
 import argparse
 import json
 from pathlib import Path
@@ -45,7 +45,7 @@ def check(args, folder):
             require(d['layoutComplete'] == ('LayoutComplete' in dict(d['milestonesMs'])), 'completion')
         m = d['timingsMs']
         if 'firstSlot' in m:
-            require(m['open'] <= m['flowReady'] <= m['firstSlot'] <= m['toFrame'], 'timestamps')
+            require(m['open'] <= m['pagesReady'] <= m['firstSlot'] <= m['toFrame'], 'timestamps')
         if timed:
             return d, digest(image), dict(firstPaintMs=m.get('previewPaint', m['toFrame']),
                 frameMs=m['toFrame'], layoutMs=m['layout'], peakRssBytes=rss, wallMs=wall)
@@ -92,7 +92,7 @@ def check(args, folder):
                 result['pages'] = len(d['pages'])
             require(png == result['png'], 'first frame mismatch')
             if not first:
-                for k in ['text','pages','anchors','flowFragments','fragments','links']:
+                for k in ['text','pages','anchors','columnFragments','fragments','links']:
                     require(d[k] == ref[k], 'changed '+k)
             else:
                 require(len(d['paragraphStats']) == 1 and not d['layoutComplete'], 'tail leak')

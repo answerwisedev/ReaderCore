@@ -37,11 +37,14 @@ int render_fixed(const Options& opt, Resources& resources) {
         // The ZIP and byte budget are shared. CSS rules, fonts and source
         // node identifiers belong to precisely one document.
         sheet.platform = std::make_unique<TextPlatform>(resources, opt.fonts, opt.reading_order);
+        FixedFonts fonts;
+        fonts.display = surface;
+        fonts.fonts = [&](auto id, const auto&) { return sheet.platform->font_cascade(id); };
         sheet.scene = layout_fixed_page(resources.read(item.href), item.href, item.media_type,
                                         *sheet.platform, resources.language(), {},
             [&](const std::string& family, bool bold, bool italic) {
                 return sheet.platform->svg_font(family, bold, italic);
-            });
+            }, fonts);
         if (opt.replay) {
             const auto bytes = serialize_scene(sheet.scene);
             sheet.cache_bytes = bytes.size();

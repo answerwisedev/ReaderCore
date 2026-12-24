@@ -127,11 +127,11 @@ def check(exe, out, name, evidence):
         pixel = read_png(output)
         pages = doc["pages"]
         evidence.append(dict(report=report.name, png=output.name, sha256=sha256(raw).hexdigest(),
-                             warnings=doc["warnings"], engine=doc["layoutEngine"]))
+                             warnings=doc["warnings"], engine=doc.get("layoutEngine", "reflow")))
         require(not doc["warnings"] and not doc["missingGlyphs"], "renderer warnings or missing glyphs")
         require(doc["spine"] == spine and doc["cacheBytes"] > 0, "incorrect item or missing replay")
         if reflow:
-            require(doc["layoutEngine"] in ("litehtml", "flow") and len(pages) > 1 and doc["text"],
+            require("layoutEngine" not in doc and len(pages) > 1 and doc["text"],
                     "item did not reflow")
             require(any(pixel(x, y)[:3] != WHITE for y in range(10, h, 5) for x in range(10, w, 5)),
                     "blank reflow")

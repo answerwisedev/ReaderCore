@@ -89,7 +89,7 @@ def stage(args, version, revision):
     if destination.exists() and any(destination.iterdir()):
         raise SystemExit('Stage into an empty directory to avoid mixing native packages')
     # Validate every slice before copying any of them.
-    slices = {abi: slice_archives(args.builds / abi, mobi) for abi in platform_slices[args.platform]}
+    slices = {abi: slice_archives(args.builds / abi, mobi) for abi in getattr(args, 'slices', None) or platform_slices[args.platform]}
     hashes = {}
     for abi, modules in slices.items():
         libraries = destination / 'lib' / abi
@@ -138,6 +138,8 @@ def stage(args, version, revision):
     (destination / 'build.json').write_text(json.dumps({
         'version': version, 'revision': revision, 'features': {'mobi': mobi}, 'sha256': hashes,
         'payloadSha256': payload_digest(destination),
+        # Set only by build-local.py. Clients refuse such a package unless asked for it.
+        **({'local': True} if getattr(args, 'local', False) else {}),
     }, indent=2) + '\n')
     suffix = '' if mobi else '-no-mobi'
     (destination / 'package.json').write_text(json.dumps({

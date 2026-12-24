@@ -36,7 +36,7 @@ Box caret_box(const TextClusterGeometry& cluster, bool end) {
 }
 
 TextGeometry geometry(const TextClusterGeometry& cluster, Box bounds) {
-    return {bounds, cluster.scroll_region, cluster.vertical, cluster.flow_fragment, cluster.combined_cell};
+    return {bounds, cluster.scroll_region, cluster.vertical, cluster.column_fragment, cluster.combined_cell};
 }
 
 TextHit make_hit(const TextClusterGeometry& cluster, float x, float y, float distance) {
@@ -44,7 +44,7 @@ TextHit make_hit(const TextClusterGeometry& cluster, float x, float y, float dis
     const bool trailing = cluster.vertical ? y > b.y + b.height / 2 : x > b.x + b.width / 2;
     const bool end = trailing != cluster.right_to_left;
     return {end ? cluster.end : cluster.begin, cluster.begin, cluster.end,
-            caret_box(cluster, end), b, cluster.right_to_left, distance, cluster.scroll_region, cluster.flow_fragment};
+            caret_box(cluster, end), b, cluster.right_to_left, distance, cluster.scroll_region, cluster.column_fragment};
 }
 
 std::vector<TextGeometry> merge_selections(std::vector<TextGeometry> selected) {
@@ -56,8 +56,8 @@ std::vector<TextGeometry> merge_selections(std::vector<TextGeometry> selected) {
     };
     for (auto& item : selected) transpose(item);
     std::sort(selected.begin(), selected.end(), [](const auto& a, const auto& b) {
-        return std::tie(a.flow_fragment, a.vertical, a.combined_cell, a.bounds.y, a.scroll_region, a.bounds.x) <
-               std::tie(b.flow_fragment, b.vertical, b.combined_cell, b.bounds.y, b.scroll_region, b.bounds.x);
+        return std::tie(a.column_fragment, a.vertical, a.combined_cell, a.bounds.y, a.scroll_region, a.bounds.x) <
+               std::tie(b.column_fragment, b.vertical, b.combined_cell, b.bounds.y, b.scroll_region, b.bounds.x);
     });
     std::vector<TextGeometry> merged;
     for (const auto& item : selected) {
@@ -66,7 +66,7 @@ std::vector<TextGeometry> merge_selections(std::vector<TextGeometry> selected) {
             // Adjacent tracks and consecutive vertical pages can touch.
             // Horizontal combinations in separate vertical lines can
             // also touch, but each line has its own inline progression.
-            if (prev.flow_fragment == item.flow_fragment && prev.combined_cell == item.combined_cell &&
+            if (prev.column_fragment == item.column_fragment && prev.combined_cell == item.combined_cell &&
                 prev.vertical == item.vertical && prev.scroll_region == item.scroll_region &&
                 std::abs(prev.bounds.y - item.bounds.y) <= .5f &&
                 std::abs(bottom(prev.bounds) - bottom(item.bounds)) <= .5f &&
@@ -963,10 +963,10 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
         }
         if (command.kind != CommandKind::Text || command.text_node == 0 ||
             command.source_begin >= command.source_end) continue;
-        while (fragment < scene.flow_fragments.size() && index >= scene.flow_fragments[fragment].command_end)
+        while (fragment < scene.column_fragments.size() && index >= scene.column_fragments[fragment].command_end)
             ++fragment;
-        const auto owner = fragment < scene.flow_fragments.size() &&
-            index >= scene.flow_fragments[fragment].command_begin ? static_cast<std::uint32_t>(fragment + 1) : 0u;
+        const auto owner = fragment < scene.column_fragments.size() &&
+            index >= scene.column_fragments[fragment].command_begin ? static_cast<std::uint32_t>(fragment + 1) : 0u;
         // Viewport clips belong to parent coordinates. Baking their X limit
         // into child source clusters would lose text that scrolling can reveal.
         // Hosts project retained geometry through the horizontal ancestors.
@@ -1045,7 +1045,8 @@ std::vector<TextClusterGeometry> text_clusters(const Scene& scene) {
                 }
             }
         }
-        if (!combined && command.text_offset_x != 0 && indexes.size() == 1) {
+        // One cluster is its whole cell, wherever its glyph stands in it.
+        if (!combined && indexes.size() == 1 && (vertical ? command.box.height : command.box.width) > 0) {
             const auto& entry = *indexes.begin();
             if (entry.first.begin == command.source_begin && entry.first.end == command.source_end) {
                 auto bounds = std::optional<Box>(command.box);

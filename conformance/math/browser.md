@@ -19,7 +19,7 @@ role rectangles, text origins, baseline measurements and ink checks.
 
 [compare.cjs](compare.cjs) generates one XHTML page containing four formulas
 and the adjacent text labels A through D. ReaderCore reads the files directly
-using Flow with greedy line breaking. A temporary loopback server sends
+using ReaderCore with greedy line breaking. A temporary loopback server sends
 identical XHTML and [Noto Sans Math](fonts/README.md) bytes to each browser.
 The viewport is 316 × 448 CSS pixels at 1× and the body font size is 32 px.
 Browser contexts reject off-origin requests. The script verifies the font

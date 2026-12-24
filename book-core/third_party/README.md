@@ -6,7 +6,10 @@ https://github.com/litehtml/litehtml/tree/9bc84b8b8d15a4e50f18b327aa30955048b441
 Downloaded source archive SHA-256:
 ff09151e75079bad74cb4f1dc5411e4cbc39452a9e86834df7c56289833dc53f
 
-The archive above is the upstream baseline. Local integration patches are:
+The archive above is the upstream baseline. BookCore only uses it to parse
+HTML and CSS and to resolve the cascade. Its box layout, painting and font
+code have been removed, so entries below about render items, line boxes and
+painters describe earlier local versions. Local integration patches are:
 
 - `element::language` and `document_container::text_language` keep their
   fallback strings in the implementation files. Mixed C++17/C++20 builds on
@@ -16,13 +19,12 @@ The archive above is the upstream baseline. Local integration patches are:
 - `string_id.h` fixes the enum's underlying type to `int` so
   dynamically interned HTML and CSS names can exceed the built-in ID range.
 
-- The `document_container::flow_columns` opt-in enables logical Flow column
+- The `document_container::flow_columns` opt-in enables logical column
   declarations in `style.cpp` and `style.h`. The cascade expands `columns` and
   the column component of `gap` per longhand, including deferred `var()` values.
   It retains `column-fill` and the column-specific break values in `types.h`.
   `css_properties.h` exposes the gap unit for percentage resolution against
-  the final inline extent. The rich HTML path keeps its existing multicolumn,
-  flex and fragmentation behavior.
+  the final inline extent.
 
 - `render_table`, `render_item`, `render_block_context` and `render_inline_context`
   expose optional first in-flow line/table-row baselines. Baseline-aligned cells
@@ -197,6 +199,13 @@ The archive above is the upstream baseline. Local integration patches are:
   or hard break. Trailing collapsed whitespace/empty ordinary inline markers do
   not create that continuation. These are local integration changes, not
   upstream litehtml behavior.
+- `style.cpp/.h`, `css_properties.cpp`, `master_css.h`: flow-relative box
+  properties and sizes (`margin-inline-start`, `inset-block`, `block-size`,
+  including the old WebKit names) keep their place among the declarations and
+  receive physical names once direction and writing mode are computed. The
+  default sheet uses them for block margins and list indents.
+- `document_container.h`: `page_writing_mode()` supplies a writing mode the
+  reader chose instead of the book's own.
 - `document.cpp`, `document_container.h`: optional raw inline-SVG subtree hook;
   BookCore creates a replaced element without flattening its children into HTML.
 - `render_item.cpp`, `render_image.cpp`: unresolved normal-flow percentage height
@@ -337,10 +346,10 @@ BookCore intersects UAX #14 line opportunities with UAX #29 grapheme
 boundaries using Unicode 17.0 data. The vendored source has one BookCore-only
 ABI-neutral wrapper, `ub_get_char_lb_class_lang`, which exposes the raw UAX #14
 class to the CSS Text tailoring layer. The Unicode tables and algorithms remain
-unchanged. The rich HTML path resolves `line-break: auto/loose/normal/strict/anywhere`
+unchanged. Layout resolves `line-break: auto/loose/normal/strict/anywhere`
 without Android APIs. Thai dictionary segmentation remains unsupported.
 
-For shaping and hyphenation, both rich HTML and Flow inherit the nearest
+For shaping and hyphenation, layout inherits the nearest
 `lang` or `xml:lang` declaration, including on inline elements. On a single
 element `lang` takes precedence. A root without either attribute uses the
 language supplied by the caller, typically from the EPUB package. Missing

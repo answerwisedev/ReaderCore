@@ -1,5 +1,5 @@
 #include "book/core/epub_fixed.h"
-#include "html_fixed_input.h"
+#include "html_dispatch.h"
 #include "epub_fixed_input.h"
 #include "epub_svg_styles.h"
 #include "book/core/html_reading.h"
@@ -103,10 +103,43 @@ const SpineView& RenditionPlan::view(std::size_t index) const {
     return views_.at(indices_.at(index));
 }
 
-html::Scene layout_fixed_page(const std::string& source, const std::string& href,
-                              std::string_view media, html::Platform& platform,
-                              const std::string& language, const PublicationLimits& limits,
-                              const svg::FontLoader& svg_fonts) {
+namespace {
+// Overshoot is clipped by the page's slot and never creates another page.
+html::Scene canvas(const std::string& markup, const std::string& href, FixedViewport size,
+                   html::Platform& platform, const std::string& language, FixedFonts& fonts) {
+    html::detail::DispatchOptions options;
+    options.page.continuous = options.page.fixed_canvas = true;
+    options.language = language;
+    options.fonts = fonts.fonts;
+    options.supply = fonts.supply;
+    auto result = html::detail::dispatch_layout(markup, href, size.width, size.height, platform, std::move(options));
+    fonts.needs_fonts = result.needs_fonts;
+    fonts.font_error = std::move(result.font_error);
+    fonts.pending = std::move(result.pending_fonts);
+    fonts.missing = std::move(result.missing_fonts);
+    return std::move(result.scene);
+}
+
+constexpr auto unsized = "Approximated layout: the page does not give its size in numbers";
+
+// The book is wrong, but one page must not keep the reader from it. Take the
+// size of its only picture, else the shape of the display.
+FixedViewport page_size(FixedViewport given, const detail::FixedHint& hint, const std::string& href,
+                        html::Platform& platform, FixedViewport display) {
+    if (!(display.width > 0 && display.height > 0)) display = {768, 1024};
+    if (given.width > 0) return {given.width, given.width * display.height / display.width};
+    if (given.height > 0) return {given.height * display.width / display.height, given.height};
+    if (!hint.image.empty())
+        if (const auto path = platform.resolve(hint.image, href); !path.empty())
+            if (const auto box = platform.image_size(path); box.width > 0 && box.height > 0)
+                return {box.width, box.height};
+    return display;
+}
+
+html::Scene fixed_page_scene(const std::string& source, const std::string& href,
+                             std::string_view media, html::Platform& platform,
+                             const std::string& language, const PublicationLimits& limits,
+                             const svg::FontLoader& svg_fonts, FixedFonts& fonts) {
     platform.check_cancelled();
     const auto type = fixed_document_type(media);
     if (!type) throw PublicationError("Unsupported EPUB fixed-layout media type");
@@ -116,20 +149,27 @@ html::Scene layout_fixed_page(const std::string& source, const std::string& href
     std::string normalized;
     detail::SvgAlternative alternative;
     const bool reading = platform.wants_reading_order();
-    const auto size = detail::fixed_input(source, *type, limits, &normalized,
-                                          reading && svg ? &alternative : nullptr);
+    detail::FixedHint hint;
+    auto size = detail::fixed_input(source, *type, limits, &normalized,
+                                    reading && svg ? &alternative : nullptr, &hint);
     const auto& markup = normalized.empty() ? source : normalized;
+    const bool guessed = !(size.width > 0 && size.height > 0);
+    if (guessed) size = page_size(size, hint, href, platform, fonts.display);
     check(size);
     // The CSS renderer converts dimensions to integer raster and layout
     // coordinates internally. Bound the author viewport before conversion.
     if (std::max(size.width, size.height) > 1048576)
         throw PublicationError("Fixed-layout dimensions exceed layout budget");
-    if (!svg)
-        return html::detail::layout_fixed_xhtml(markup, href, size.width, size.height, platform, language);
+    if (!svg) {
+        auto scene = canvas(markup, href, size, platform, language, fonts);
+        if (guessed) scene.warnings.push_back(unsized);
+        return scene;
+    }
 
     // Preserve the original viewBox (including its origin) in the resource.
     // The SVG backend owns its transform within the authored viewport.
     html::Scene scene;
+    if (guessed) scene.warnings.push_back(unsized);
     scene.width = size.width;
     scene.height = size.height;
     scene.fragmentation_breaks = {{0, html::FragmentationRule::Allow},
@@ -176,6 +216,22 @@ html::Scene layout_fixed_page(const std::string& source, const std::string& href
         scene.reading_order = std::move(tree);
     }
     return scene;
+}
+} // namespace
+
+html::Scene layout_fixed_page(const std::string& source, const std::string& href,
+                              std::string_view media, html::Platform& platform,
+                              const std::string& language, const PublicationLimits& limits,
+                              const svg::FontLoader& svg_fonts) {
+    FixedFonts none;
+    return fixed_page_scene(source, href, media, platform, language, limits, svg_fonts, none);
+}
+
+html::Scene layout_fixed_page(const std::string& source, const std::string& href,
+                              std::string_view media, html::Platform& platform,
+                              const std::string& language, const PublicationLimits& limits,
+                              const svg::FontLoader& svg_fonts, FixedFonts& fonts) {
+    return fixed_page_scene(source, href, media, platform, language, limits, svg_fonts, fonts);
 }
 
 std::vector<FixedPlacement> compose_fixed_view(const SpineView& view, FixedViewport display,

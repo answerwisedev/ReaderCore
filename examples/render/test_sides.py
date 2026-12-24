@@ -50,12 +50,9 @@ def check_map(data, direction, side, expected):
     require((data["progression"], data["firstSide"], data["openingSide"]) ==
             (direction, side, "left"), "Incorrect spine or CLI setting")
     require(data["resumes"] == len(expected) == len(data["pages"]), "Incomplete physical page replay")
-    if data["layoutEngine"] == "flow":
-        require(data["flowResumes"] == 3 and data["earlyPreview"], "Flow should commit four content slots")
-        require([(f["page"], f["column"]) for f in data["flowFragments"]] ==
-                [(i, 0) for i in range(4)], "Parity blanks consumed a content slot")
-    else:
-        require(not data["earlyPreview"], "Rich page preview requires confirmed boundaries")
+    require(data["pageResumes"] == 3 and data["earlyPreview"], "Expected four committed content slots")
+    require([(f["page"], f["column"]) for f in data["columnFragments"]] ==
+            [(i, 0) for i in range(4)], "Parity blanks consumed a content slot")
     require((data["previewCommands"] == 0) == expected.startswith("_"), "Wrong first-page preview")
     require(not data["warnings"] and not data["missingGlyphs"] and data["cacheBytes"], "Incomplete scene")
     require("".join(t["text"] for t in data["text"]) == "MapleApricotCherriesPears", "Changed source")
@@ -103,10 +100,10 @@ def test(exe, directory):
              (book, (), "rtl", "left", "M_ACP"),
              (book, ("--progression", "ltr"), "ltr", "right", "_M_A_CP"),
              (chapter, ("--progression", "rtl", "--first-side", "right"), "rtl", "right", "_M_ACP")]
-    for engine in ((), ("--paragraph", "greedy"), ("--paragraph", "optimized")):
+    for strategy in ((), ("--paragraph", "optimized")):
         reference = None
         for source, flags, direction, first, pages in cases:
-            data = render(source, *engine, *flags)
+            data = render(source, *strategy, *flags)
             check_map(data, direction, first, pages)
             require(bool(data["fragments"]) == (pages[0] != "_"), "Wrong opening fragments")
             require(output.read_bytes() == preview.read_bytes(), "Preview changed after pagination")
@@ -114,17 +111,17 @@ def test(exe, directory):
                 reference = data["text"]
             require(reference == data["text"], "Physical page sides changed glyph placement")
 
-        blank = render(chapter, *engine, "--highlight", "Maple")
+        blank = render(chapter, *strategy, "--highlight", "Maple")
         empty = output.read_bytes()
         require(not blank["fragments"] and empty == preview.read_bytes(), "A selection painted on a blank")
-        ink = render(chapter, *engine, "--page", "2", "--highlight", "Maple")
+        ink = render(chapter, *strategy, "--page", "2", "--highlight", "Maple")
         require(ink["selection"] == blank["selection"] and ink["fragments"] and output.read_bytes() != empty,
                 "Lost the selection on the first content page")
         require(preview.read_bytes() == empty, "A page turn changed the preview")
-        middle = render(chapter, *engine, "--page", "3")
+        middle = render(chapter, *strategy, "--page", "3")
         require(not middle["fragments"] and output.read_bytes() == empty, "Interior blank painted content")
         for order in ("ltr", "rtl"):
-            spread = render(chapter, *engine, "--spread", order)
+            spread = render(chapter, *strategy, "--spread", order)
             fragment, = spread["fragments"]
             x0 = WIDTH if order == "ltr" else 0
             require(fragment["destination"]["x"] == x0, "A spread dropped the blank leaf")
@@ -134,12 +131,11 @@ def test(exe, directory):
                            for y in range(HEIGHT) for x in range(WIDTH))
             require(has_ink(x0) and not has_ink(WIDTH - x0), "Ink in the wrong half of the spread")
 
-        scroll = render(chapter, *engine, "--continuous", "--progression", "rtl", "--first-side", "right")
+        scroll = render(chapter, *strategy, "--continuous", "--progression", "rtl", "--first-side", "right")
         require(scroll["page"] == 0 and scroll["fragments"] and output.read_bytes() != empty and
                 preview.read_bytes() == output.read_bytes(), "A parity blank obscured continuous content")
-        if engine:
-            require(len(scroll["pages"]) == 1 and not scroll["pages"][0]["blank"] and
-                    scroll["openingSide"] == "any", "Continuous Flow retained forced page sides")
+        require(not any(page["blank"] or page["nextPageSide"] != "any" for page in scroll["pages"]) and
+                scroll["openingSide"] == "any", "Continuous mode retained forced page sides")
 
 
 if __name__ == "__main__":

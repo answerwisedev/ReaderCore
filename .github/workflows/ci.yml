@@ -46,3 +46,91 @@ jobs:
 
       - name: Run CTest
         run: ctest --test-dir build --output-on-failure
+
+      - name: Preserve M0 fixture measurements
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: m0-${{ matrix.os }}-${{ matrix.build_type }}
+          path: build/m0/baseline.json
+          if-no-files-found: error
+          retention-days: 14
+
+  fuzz:
+    # M0 item 8. libFuzzer with ASan/UBSan; macOS uses the bundled driver locally.
+    name: fuzz (libFuzzer, 5 min)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build zlib1g-dev
+
+      - name: Build fuzz target
+        run: |
+          cmake -S . -B build-fuzz -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DREADER_CORE_BUILD_FUZZERS=ON -DREADER_CORE_LIBFUZZER=ON \
+            -DREADER_CORE_BUILD_DICTIONARY=OFF -DREADER_CORE_BUILD_DOMAIN=OFF \
+            "-DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link,address,undefined" \
+            "-DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer"
+          cmake --build build-fuzz --target reader-layout-fuzz --parallel
+
+      - name: Fuzz
+        run: |
+          mkdir -p build-fuzz/corpus build-fuzz/findings
+          cp book-core/fuzz/seeds/* build-fuzz/corpus/
+          build-fuzz/book-core/fuzz/reader-layout-fuzz build-fuzz/corpus \
+            -max_total_time=300 -timeout=20 -rss_limit_mb=4096 \
+            -artifact_prefix=build-fuzz/findings/
+
+      - name: Preserve findings
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: fuzz-findings
+          path: build-fuzz/findings/
+          retention-days: 30
+
+  public-corpus:
+    # M0 items 3 and 7, public part only. Account books never run in CI.
+    name: public corpus
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build zlib1g-dev
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DREADER_CORE_BUILD_EXAMPLES=ON -DREADER_CORE_BUILD_DICTIONARY=OFF -DREADER_CORE_BUILD_DOMAIN=OFF
+          cmake --build build --target reader-render reader-m0-probe --parallel
+
+      - name: Fetch pinned books
+        run: python3 conformance/migration/fetch_corpus.py build/m0/books
+
+      - name: Run baseline
+        run: |
+          args=()
+          for id in $(python3 -c "import json;print(' '.join(b['id'] for b in json.load(open('conformance/migration/public_corpus.json'))['books']))"); do
+            args+=(--epub "build/m0/books/$id.epub")
+          done
+          # Render errors are findings to report, not a reason to drop the measurements.
+          python3 conformance/migration/baseline.py build/examples/reader-render "${args[@]}" \
+            --out build/m0/public-corpus.json || echo "::warning::public corpus reported render errors"
+
+      - name: Preserve corpus measurements
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: m0-public-corpus
+          path: build/m0/public-corpus.json
+          if-no-files-found: error
+          retention-days: 30

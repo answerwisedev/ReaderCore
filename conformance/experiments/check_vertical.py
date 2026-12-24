@@ -127,7 +127,7 @@ def check_columns(scene):
 
 def inspect(scene, direction):
     mode = {-1: "vertical-rl", 1: "vertical-lr", 0: "horizontal-tb"}[direction]
-    require(scene["layoutEngine"] == "flow" and scene["writingMode"] == mode, "Wrong writing mode")
+    require(scene["writingMode"] == mode, "Wrong writing mode")
     require(not scene["warnings"], scene["warnings"])
     require(len(scene["pages"]) > 1 and all(not p["forced"] and not p["blank"] for p in scene["pages"]),
             "Unexpected chapter pagination")
@@ -222,7 +222,7 @@ def run(exe, tmp):
             "Preview was not emitted before the whole chapter")
     require(first_png == preview.read_bytes(), "First-page preview differs from final PNG")
     replay = layout("vertical-rl", "--resume", "--cache-replay")
-    require(replay["flowCheckpointBytes"] > 0, "No finite-page layout checkpoint was restored")
+    require(replay["checkpointBytes"] > 0, "No finite-page layout checkpoint was restored")
     require(replay["resumes"] == len(replay["pages"]), "Not every page boundary resumed")
     require(replay["cacheBytes"] > 0 and page.read_bytes() == first_png, "Resumed page pixels changed")
     for key in ("pages", "text", "anchors", "fragments", "warnings", "glyphs"):

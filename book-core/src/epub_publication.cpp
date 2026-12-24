@@ -492,8 +492,16 @@ float viewport_number(std::string_view& input) {
     return result;
 }
 
-FixedViewport xhtml_viewport(std::string_view content) {
+// Strict callers need two positive numbers. Otherwise a device-relative or
+// malformed length stays 0 for the layout to choose.
+FixedViewport xhtml_viewport(std::string_view content, bool strict) {
     FixedViewport size;
+    bool seen_width = false, seen_height = false;
+    const auto length = [&](std::string_view& value) {
+        if (strict) return viewport_number(value);
+        try { return std::max(0.f, viewport_number(value)); }
+        catch (const PublicationError&) { return 0.f; }
+    };
     // Accept common malformed separators as well as comma-separated pairs.
     // An invalid first definition must not be repaired by a later duplicate.
     while (!content.empty()) {
@@ -508,16 +516,19 @@ FixedViewport xhtml_viewport(std::string_view content) {
         while (!content.empty() && xml_space(content.front())) content.remove_prefix(1);
         auto value = content.substr(0, content.find_first_of(" \t\r\n,;"));
         content.remove_prefix(value.size());
-        if (size.width == 0 && ascii_equal(key, "width")) {
-            size.width = viewport_number(value);
-            if (size.width <= 0) fail("Invalid fixed-layout viewport width");
-        } else if (size.height == 0 && ascii_equal(key, "height")) {
-            size.height = viewport_number(value);
-            if (size.height <= 0) fail("Invalid fixed-layout viewport height");
+        if (!seen_width && ascii_equal(key, "width")) {
+            size.width = length(value);
+            if (strict && size.width <= 0) fail("Invalid fixed-layout viewport width");
+            seen_width = true;
+        } else if (!seen_height && ascii_equal(key, "height")) {
+            size.height = length(value);
+            if (strict && size.height <= 0) fail("Invalid fixed-layout viewport height");
+            seen_height = true;
         }
         if (size.width > 0 && size.height > 0) return size;
     }
-    fail("Missing fixed-layout viewport dimensions");
+    if (strict) fail("Missing fixed-layout viewport dimensions");
+    return size;
 }
 
 FixedViewport svg_viewport(std::string_view view_box) {
@@ -638,7 +649,7 @@ detail::SvgAlternative detail::svg_alternative(std::string_view source) {
 
 FixedViewport detail::fixed_input(std::string_view source, FixedDocumentType type,
                                   const PublicationLimits& limits, std::string* normalized,
-                                  SvgAlternative* alternative) {
+                                  SvgAlternative* alternative, FixedHint* hint) {
     if (source.size() > limits.maximum_fixed_document_bytes)
         fail("EPUB fixed-layout document exceeds limit");
     const bool svg = type == FixedDocumentType::Svg;
@@ -677,18 +688,45 @@ FixedViewport detail::fixed_input(std::string_view source, FixedDocumentType typ
     if (svg) {
         if (!named(root, "svg")) fail("Expected SVG document root");
         if (alternative) *alternative = svg_name(document, root, true);
-        return svg_viewport(document.attribute(root, "viewBox"));
+        const auto box = document.attribute(root, "viewBox");
+        if (!hint) return svg_viewport(box);
+        try { return svg_viewport(box); }
+        catch (const PublicationError&) {
+            // A picture without a viewBox is as large as its own dimensions.
+            const auto side = [&](std::string_view name) {
+                auto value = trim(document.attribute(root, name));
+                try {
+                    const auto n = viewport_number(value);
+                    return value.starts_with('%') ? 0.f : std::max(0.f, n);
+                } catch (const PublicationError&) { return 0.f; }
+            };
+            return {side("width"), side("height")};
+        }
     }
     if (!named(root, "html")) fail("Expected XHTML document root");
+    FixedViewport size;
     for (auto head : document.node(root).children) {
         if (!named(head, "head")) continue;
         for (auto meta : document.node(head).children) {
             if (named(meta, "meta") && ascii_equal(trim(document.attribute(meta, "name")), "viewport"))
-                return xhtml_viewport(document.attribute(meta, "content"));
+                size = xhtml_viewport(document.attribute(meta, "content"), !hint);
+            if (size.width > 0 && size.height > 0) return size;
         }
         break;
     }
-    fail("Missing EPUB fixed-layout viewport meta element");
+    if (!hint) fail("Missing EPUB fixed-layout viewport meta element");
+    if (size.width > 0 || size.height > 0) return size;
+    std::size_t pictures = 0;
+    const auto visit = [&](auto&& self, std::size_t index) -> void {
+        if (named(index, "img")) {
+            ++pictures;
+            hint->image = document.attribute(index, "src");
+        }
+        for (const auto child : document.node(index).children) self(self, child);
+    };
+    visit(visit, root);
+    if (pictures != 1) hint->image.clear();
+    return size;
 }
 
 Publication open_publication(ResourceProvider& resources,
@@ -805,8 +843,10 @@ Publication open_publication(ResourceProvider& resources,
         // clamp to that root; the platform ResourceProvider still confines the
         // normalized result to the extracted publication directory.
         manifest.href = require_href(href, package_href, "manifest item", true);
-        if (!manifest_by_id.emplace(manifest.id, output.manifest.size()).second)
-            fail("Duplicate EPUB manifest id: " + manifest.id);
+        // Exporters repeat whole items. As with ids in HTML the first one
+        // counts; a different resource stays available by its href.
+        if (const auto [first, added] = manifest_by_id.emplace(manifest.id, output.manifest.size());
+            !added && output.manifest[first->second].href == manifest.href) continue;
         output.manifest.push_back(std::move(manifest));
     }
     if (output.manifest.empty()) fail("EPUB manifest is empty");

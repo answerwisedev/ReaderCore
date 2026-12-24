@@ -335,20 +335,4 @@ float trim_cjk_line_end_spacing(const std::string& text, float text_advance,
         text_advance;
 }
 
-void split_html_text(const std::string& text, const std::string& language,
-    const std::function<void(const char*)>& word, const std::function<void(const char*)>& space) {
-    const auto breaks = text_breaks(text, language);
-    std::size_t start = 0;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char ch = text[i];
-        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f') {
-            if (i > start) word(text.substr(start, i - start).c_str());
-            space(text.substr(i, 1).c_str());
-            start = i + 1;
-        } else if (breaks[i]) {
-            word(text.substr(start, i + 1 - start).c_str());
-            start = i + 1;
-        }
-    }
-}
 }

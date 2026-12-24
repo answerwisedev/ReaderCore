@@ -55,10 +55,10 @@ def inspect(scene, chapter, mode, count, strategy):
     require(scene["progression"] == "rtl" and scene["columns"]["count"] == count, "Wrong page or column order")
     require(not scene["warnings"] and scene["cacheBytes"] and scene["previewCommands"], scene["warnings"])
     pages = len(scene["pages"])
-    require(scene["resumes"] == pages and scene["flowResumes"] == pages - 1, "Incomplete restoration")
+    require(scene["resumes"] == pages and scene["pageResumes"] == pages - 1, "Incomplete restoration")
     require(pages == 1 or scene["earlyPreview"], "Lost early preview")
     require(all(not p["blank"] and not p["forced"] for p in scene["pages"]), "Blank or clipped sheet")
-    require(all(f["vertical"] == (mode != "horizontal-tb") for f in scene["flowFragments"]), "Wrong track axis")
+    require(all(f["vertical"] == (mode != "horizontal-tb") for f in scene["columnFragments"]), "Wrong track axis")
     mapped(scene, chapter)
     check_fragments(scene, INSET)
     check_ruby(scene, chapter)
@@ -127,11 +127,11 @@ def run(exe, work, out):
                                             "The mixed timetable quote missed a digit group")
                     except Exception as error:
                         raise AssertionError(case) from error
-                    runs.append(dict(case=case, pages=len(scene["pages"]), flowResumes=scene["flowResumes"],
+                    runs.append(dict(case=case, pages=len(scene["pages"]), pageResumes=scene["pageResumes"],
                                      combined=len(cells), inkChecks=measured, selectionSlots=positions, cellPages=targets))
     require(digest == sha256(exe.read_bytes()).hexdigest(), "Renderer changed during measurement")
     return dict(rendererSHA256=digest, bookSHA256=sha256(data).hexdigest(), cases=len(runs),
-                pages=sum(r["pages"] for r in runs), flowResumes=sum(r["flowResumes"] for r in runs),
+                pages=sum(r["pages"] for r in runs), pageResumes=sum(r["pageResumes"] for r in runs),
                 combined=sum(r["combined"] for r in runs), inkChecks=sum(r["inkChecks"] for r in runs),
                 crossColumns=sum(len({col for _, col in r["selectionSlots"]}) > 1 for r in runs),
                 crossPages=sum(len({page for page, _ in r["selectionSlots"]}) > 1 for r in runs),

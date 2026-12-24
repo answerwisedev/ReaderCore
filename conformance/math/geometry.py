@@ -151,7 +151,7 @@ def check_layout(scene, inset, size):
     sources = mapped(dict(scene, text=real), SOURCE.read_bytes())
     command = {t["command"]: t for t in scene["text"]}
     require(len(command) == len(scene["text"]), "Duplicate command index")
-    track = {(f["page"], f["column"]): f for f in scene["flowFragments"]}
+    track = {(f["page"], f["column"]): f for f in scene["columnFragments"]}
     anchors = {a["id"]: a for a in scene["anchors"]}
     require(len(anchors) == len(scene["anchors"]), "Duplicate anchor")
     claims, formulas = set(), {}

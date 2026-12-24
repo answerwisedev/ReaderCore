@@ -1,9 +1,13 @@
 #pragma once
 
-#include "book/core/html_flow.h"
+#include "book/core/html_pages.h"
 #include <span>
 
 namespace bookcore::html::detail {
+
+// A box made as wide as its text, such as a table column, is placed in
+// single precision. A rounding step must not break its line or its word.
+inline constexpr double line_rounding = .002;
 
 // A discretionary break never changes the width of an unbroken word. Prefix
 // and suffix are measured by shaping the two real fragments independently.
@@ -22,6 +26,13 @@ struct ParagraphItem {
     // Font-provided reduction only when this and the preceding whole
     // item share a line. Neither side is trimmed at a break between them.
     double join_before = 0;
+    // What closing punctuation can give up when a line that would be too
+    // long without it ends here. A forced end keeps the full width.
+    double hang = 0;
+    // What opening punctuation gives up at the start of a soft line.
+    double lead = 0;
+    // What a hyphen adds where a soft line ends after the whole item.
+    double tail = 0;
 };
 
 struct LineEnd {
@@ -48,6 +59,9 @@ struct LineOptions {
     // measures starts at the first unconfirmed line, without indentation.
     // The result includes both the confirmed breaks and the new suffix.
     std::span<const LineEnd> frozen{};
+    // Text with no allowed break runs out of the line, up to this extent.
+    // Only longer text is broken where it should not be.
+    float limit = 0;
 };
 
 // Optimized justified lines may give up at most a fifth of the font's

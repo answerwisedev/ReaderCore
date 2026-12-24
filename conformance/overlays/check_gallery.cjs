@@ -16,7 +16,7 @@ const views = report.profiles.map(profile => ({
 async function verify({view, cues}) {
   const get = id => document.getElementById(id);
   function check(value, name) {
-    if (!value) throw Error([innerWidth, view.engine, view.width, view.fontSize, name].join(' / '));
+    if (!value) throw Error([innerWidth, view.strategy, view.width, view.fontSize, name].join(' / '));
   }
   const buttons = get('list').children;
   for (const [i, cue] of cues.entries()) {
@@ -74,7 +74,7 @@ async function inspect(engine) {
     for (const width of [1280,390,320]) {
       await page.setViewportSize({width,height:870});
       for (const view of views) {
-        await page.selectOption('#engine', view.engine);
+        await page.selectOption('#strategy', view.strategy);
         await page.selectOption('#font', String(view.fontSize));
         await page.selectOption('#width', String(view.width));
         await page.evaluate(verify, {view,cues:report.cues});
@@ -111,9 +111,9 @@ async function inspect(engine) {
       for (const type of ['pause','seeking','loadstart'])
         audio.addEventListener(type, () => window.disruptions.push(type), {once:true});
     });
-    let profile = {engine:'flow', width:360, fontSize:26};
+    let profile = {strategy:'greedy', width:360, fontSize:26};
     for (const [id,key,value] of [['font','fontSize',18], ['width','width',640],
-                                 ['engine','engine','litehtml'], ['font','fontSize',26]]) {
+                                 ['strategy','strategy','optimized'], ['font','fontSize',26]]) {
       await page.selectOption('#'+id,String(value));
       profile[key] = value;
       const target = views.find(v => Object.keys(profile).every(k => v[k] === profile[k]));
@@ -130,7 +130,7 @@ async function inspect(engine) {
       if (!a.muted || !a.paused) throw Error('Audio must be muted and paused');
       return a.currentTime;
     });
-    await page.selectOption('#engine','flow');
+    await page.selectOption('#strategy','greedy');
     await page.selectOption('#width','360');
     assert.equal(await selected(),'7');
     assert.equal(await page.evaluate(() => document.querySelector('audio').currentTime),paused);
@@ -156,7 +156,7 @@ async function inspect(engine) {
     await page.waitForFunction(() => document.querySelector('audio').paused &&
       !document.querySelector('[aria-current=step]') && !document.querySelector('.active'), null, {timeout:45000});
     const visited = await page.evaluate(() => window.visits);
-    const v = views.find(p => p.engine==='flow' && p.width===360 && p.fontSize===26);
+    const v = views.find(p => p.strategy==='greedy' && p.width===360 && p.fontSize===26);
     assert.deepEqual(visited,report.cues.map((c,i)=>[i,v.pages.flatMap((p,j)=>p.boxes[i].length?[j+1]:[])]));
     assert.equal(await page.textContent('#issue'),'');
     assert.deepEqual(errors,[]);

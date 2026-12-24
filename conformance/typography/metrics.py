@@ -23,7 +23,7 @@ MARGIN = 24  # body margin in the publisher stylesheet
 
 
 def render(exe, input_path, output, width, strategy, *extra, height=HEIGHT):
-    options = [] if strategy == "rich" else ["--writing-mode", "horizontal-tb", "--paragraph", strategy]
+    options = ["--writing-mode", "horizontal-tb", "--paragraph", strategy]
     if input_path.suffix != ".epub":
         options.extend(("--font", str(FONT)))
     report = output.with_suffix(".json")
@@ -34,9 +34,7 @@ def render(exe, input_path, output, width, strategy, *extra, height=HEIGHT):
     scene = json.loads(report.read_text(encoding="utf-8"))
     require(scene["text"] and not scene["missingGlyphs"] and not scene["warnings"],
             f"{input_path.name} [{width}, {strategy}] warnings or missing glyphs {scene['warnings']}")
-    if strategy != "rich":
-        require(scene["layoutEngine"] == "flow" and scene["paragraphStrategy"] == strategy,
-                f"Wrong layout strategy for {args}")
+    require(scene["paragraphStrategy"] == strategy, f"Wrong layout strategy for {args}")
     return scene
 
 
@@ -161,9 +159,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
     parser.add_argument("--out", type=Path, help="Keep first-page PNGs, scene JSON and metrics")
-    parser.add_argument("--rich", action="store_true", help="Measure only the rich HTML engine")
     args = parser.parse_args()
-    modes = ["rich"] if args.rich else ["rich", "greedy", "optimized"]
+    modes = ["greedy", "optimized"]
     with tempfile.TemporaryDirectory() as tmp:
         directory = args.out or Path(tmp)
         directory.mkdir(parents=True, exist_ok=True)

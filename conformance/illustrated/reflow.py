@@ -45,7 +45,7 @@ def verify(exe, work, key, size, mode):
             require(layout.page(lead) + 1 == layout.page(area),
                     "A deferred figure skipped the following page")
     return {"chapter": key, "width": size[0], "height": size[1], "strategy": mode,
-            "pages": len(layout.pages), "flowResumes": scene["flowResumes"], "deferredFigures": leads}
+            "pages": len(layout.pages), "pageResumes": scene["pageResumes"], "deferredFigures": leads}
 
 
 def main():
@@ -64,7 +64,7 @@ def main():
                     except Exception as exc:
                         raise RuntimeError(f"{key} {mode} at {size[0]} × {size[1]}") from exc
     result = {"rendererSHA256": sha256(exe.read_bytes()).hexdigest(), "cases": len(runs),
-              "pages": sum(r["pages"] for r in runs), "flowResumes": sum(r["flowResumes"] for r in runs),
+              "pages": sum(r["pages"] for r in runs), "pageResumes": sum(r["pageResumes"] for r in runs),
               "deferredFigures": sum(r["deferredFigures"] for r in runs)}
     print(result)
     if args.out:

@@ -53,7 +53,7 @@ footer{border-top:1px solid var(--line);font-size:13px;color:var(--soft);padding
 <section>
 <h1 lang="en">The Night Post</h1>
 <div class="tools">
-<label>排版<select id="engine"><option value="flow">逐页</option><option value="litehtml">连续切页</option></select></label>
+<label>断行<select id="strategy"><option value="greedy">逐行</option><option value="optimized">整段优化</option></select></label>
 <label>视口<select id="width"><option value="360">360 × 500</option><option value="640">640 × 500</option></select></label>
 <label>字号<select id="font"><option>18</option><option>26</option></select></label>
 </div></section>
@@ -84,7 +84,7 @@ footer{border-top:1px solid var(--line);font-size:13px;color:var(--soft);padding
 <script>
 const data=/*DATA*/;
 const $=id=>document.getElementById(id),audio=$('audio'),cues=data.cues;
-const view=()=>data.views.find(v=>v.engine===$('engine').value&&v.width===+$('width').value&&v.fontSize===+$('font').value);
+const view=()=>data.views.find(v=>v.strategy===$('strategy').value&&v.width===+$('width').value&&v.fontSize===+$('font').value);
 const last=cues.at(-1).endUs;
 const pad=n=>String(n).padStart(2,'0');
 const clock=us=>pad(Math.floor(us/60000000))+':'+pad(Math.floor(us/1000000)%60);
@@ -185,7 +185,7 @@ $('prev').onclick=()=>jump(current<0?cues.length-1:current-1);
 $('next').onclick=()=>jump(current+1);
 $('back').onclick=()=>turn(-1);$('forward').onclick=()=>turn(1);
 $('rate').onchange=e=>{audio.playbackRate=+e.target.value};
-for(const id of ['engine','width','font'])$(id).onchange=()=>draw(current);
+for(const id of ['strategy','width','font'])$(id).onchange=()=>draw(current);
 for(const [i,cue] of cues.entries()){
  const button=document.createElement('button'),label=document.createElement('span'),t=document.createElement('time');
  t.textContent=clock(cue.startUs);label.textContent=cue.text;label.lang='en';

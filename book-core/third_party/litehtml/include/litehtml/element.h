@@ -1,6 +1,8 @@
 #ifndef LH_ELEMENT_H
 #define LH_ELEMENT_H
 
+#include <cstdint>
+
 #include <functional>
 #include <memory>
 #include <tuple>
@@ -11,13 +13,10 @@
 
 namespace litehtml
 {
-	class line_box;
 	class dumper;
-	class render_item;
 
 	class element : public std::enable_shared_from_this<element>
 	{
-		friend class line_box;
 		friend class html_tag;
 		friend class el_table;
 		friend class document;
@@ -32,7 +31,6 @@ namespace litehtml
 		std::weak_ptr<document>					m_doc;
 		elements_list							m_children;
 		css_properties							m_css;
-		std::list<std::weak_ptr<render_item>>	m_renders;
 		used_selector::vector					m_used_styles;
 
 		virtual void select_all(const css_selector& selector, elements_list& res);
@@ -40,9 +38,15 @@ namespace litehtml
 
 	private:
 		std::map<string_id, int>	m_counter_values;
+		// UTF-8 byte range of the start tag in the parsed source; {0, 0} for
+		// generated elements (anonymous boxes, pseudo-elements).
+		std::uint32_t				m_source_begin = 0;
+		std::uint32_t				m_source_end = 0;
 
 	public:
 		explicit element(const std::shared_ptr<document>& doc);
+		std::uint32_t				source_begin() const { return m_source_begin; }
+		std::uint32_t				source_end() const { return m_source_end; }
 		virtual ~element() = default;
 
 		const css_properties&		css() const;
@@ -52,13 +56,9 @@ namespace litehtml
 		bool						is_inline()					const;	// returns true if element is inline
 		bool						is_inline_box()				const;	// returns true if element is inline box (inline-table, inline-box, inline-flex)
 		bool						is_block_box()				const;
-		position					get_placement()				const;
 		bool						is_positioned()				const;
 		bool						is_float()					const;
-		bool						is_block_formatting_context() const;
 
-		pixel_t						v_scroll(pixel_t dy)		const;
-		pixel_t						h_scroll(pixel_t dx)		const;
 
 		bool						is_root() const;
 		element::ptr				parent() const;
@@ -70,7 +70,6 @@ namespace litehtml
 		std::shared_ptr<document>	get_document() const;
 		const std::list<std::shared_ptr<element>>& children() const;
 
-		std::shared_ptr<render_item> get_render_item();
 
 		virtual elements_list		select_all(const string& selector);
 		virtual elements_list		select_all(const css_selector& selector);
@@ -99,17 +98,10 @@ namespace litehtml
 		virtual bool				is_break() const;
 		virtual bool				is_text() const;
 
-		virtual bool				on_mouse_over();
-		virtual bool				on_mouse_leave();
-		virtual bool				on_lbutton_down();
-		virtual bool				on_lbutton_up(bool is_click = true);
-		virtual void				on_click();
 		virtual bool				set_pseudo_class(string_id cls, bool add);
 		virtual bool				set_class(const char* pclass, bool add);
 		virtual bool				is_replaced() const;
 		virtual void				compute_styles(bool recursive = true);
-		virtual void				draw(uint_ptr hdc, pixel_t x, pixel_t y, const position *clip, const std::shared_ptr<render_item>& ri);
-		virtual void				draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position *clip, const std::shared_ptr<render_item> &ri);
 
 		virtual void				get_text(string& text) const;
 		virtual void				parse_attributes();
@@ -121,7 +113,6 @@ namespace litehtml
 		virtual bool				is_ancestor(const ptr &el) const;
 		virtual element::ptr		find_adjacent_sibling(const element::ptr& el, const css_selector& selector, bool apply_pseudo = true, bool* is_pseudo = nullptr);
 		virtual element::ptr		find_sibling(const element::ptr& el, const css_selector& selector, bool apply_pseudo = true, bool* is_pseudo = nullptr);
-		virtual void				get_content_size(size& sz, pixel_t max_width);
 		virtual bool				is_nth_child(const element::ptr& el, int num, int off, bool of_type, const css_selector::vector& selector_list = {}) const;
 		virtual bool				is_nth_last_child(const element::ptr& el, int num, int off, bool of_type, const css_selector::vector& selector_list = {}) const;
 		virtual bool				is_only_child(const element::ptr& el, bool of_type) const;
@@ -133,10 +124,7 @@ namespace litehtml
 		void						dump(litehtml::dumper& cout);
 
 		std::tuple<element::ptr, element::ptr, element::ptr> split_inlines();
-		virtual std::shared_ptr<render_item> create_render_item(const std::shared_ptr<render_item>& parent_ri);
 		bool requires_styles_update();
-		void add_render(const std::shared_ptr<render_item>& ri);
-		bool find_styles_changes( position::vector& redraw_boxes);
 		element::ptr add_pseudo_before(const style& style)
 		{
 			return _add_before_after(0, style);
@@ -151,7 +139,6 @@ namespace litehtml
 		void				increment_counter(const string_id& counter_name_id, const int increment = 1);
 		void				reset_counter(const string_id& counter_name_id, const int value = 0);
 
-		void				run_on_renderers(const std::function<bool(const std::shared_ptr<render_item>&)>& func);
 
 	private:
 		std::vector<element::ptr> get_siblings_before() const;
@@ -232,14 +219,6 @@ namespace litehtml
 		return m_children;
 	}
 
-	inline std::shared_ptr<render_item> element::get_render_item()
-	{
-		if(m_renders.empty())
-		{
-			return nullptr;
-		}
-		return m_renders.front().lock();
-	}
 }
 
 #endif  // LH_ELEMENT_H

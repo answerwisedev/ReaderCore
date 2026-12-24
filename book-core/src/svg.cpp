@@ -113,6 +113,32 @@ Size size(const std::string& source) {
         throw std::invalid_argument("Invalid SVG dimensions");
     return {w, h};
 }
+// Average every source pixel over the smaller grid. Pixels are premultiplied.
+static Raster shrink(const Raster& in, int limit) {
+    const auto scale = double(limit) / std::max(in.width, in.height);
+    Raster out{std::max(1, int(std::lround(in.width * scale))),
+               std::max(1, int(std::lround(in.height * scale))), {}};
+    out.pixels.resize(std::size_t(out.width) * out.height);
+    const auto edge = [](int i, int from, int to) { return int(std::int64_t(i) * from / to); };
+    for (int y = 0; y < out.height; ++y) {
+        const int top = edge(y, in.height, out.height), bottom = std::max(top + 1, edge(y + 1, in.height, out.height));
+        for (int x = 0; x < out.width; ++x) {
+            const int left = edge(x, in.width, out.width), right = std::max(left + 1, edge(x + 1, in.width, out.width));
+            std::uint32_t sum[4]{};
+            for (int j = top; j < bottom; ++j)
+                for (int i = left; i < right; ++i) {
+                    const auto p = in.pixels[std::size_t(j) * in.width + i];
+                    for (int c = 0; c < 4; ++c) sum[c] += p >> (8 * c) & 255;
+                }
+            const auto n = std::uint32_t(bottom - top) * (right - left);
+            std::uint32_t p = 0;
+            for (int c = 0; c < 4; ++c) p |= (sum[c] + n / 2) / n << (8 * c);
+            out.pixels[std::size_t(y) * out.width + x] = p;
+        }
+    }
+    return out;
+}
+
 Raster render(const std::string& source, int width, int height, const ImageLoader& images,
     const FontLoader& fonts) {
     return render(source, width, height, images, fonts, {});
@@ -134,8 +160,13 @@ Raster render(const std::string& source, int width, int height, const ImageLoade
         auto raster = images(href);
         if (raster.width <= 0 || raster.height <= 0) return lunasvg::Bitmap();
         const auto count = std::size_t(raster.width) * raster.height;
-        if (raster.width > 2048 || raster.height > 2048 || count != raster.pixels.size() ||
-            (pixels += count) > 8 * 1024 * 1024) throw std::invalid_argument("SVG image budget exceeded");
+        if (raster.width > 8192 || raster.height > 8192 || count != raster.pixels.size())
+            throw std::invalid_argument("SVG image budget exceeded");
+        // Covers are often larger than the page. Keep their full extent and
+        // lose only detail that a 2048-pixel result cannot show.
+        if (raster.width > 2048 || raster.height > 2048) raster = shrink(raster, 2048);
+        if ((pixels += raster.pixels.size()) > 8 * 1024 * 1024)
+            throw std::invalid_argument("SVG image budget exceeded");
         lunasvg::Bitmap bitmap(raster.width, raster.height);
         if (bitmap.isNull()) throw std::bad_alloc();
         for (int y = 0; y < raster.height; ++y)

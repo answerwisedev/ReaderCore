@@ -636,19 +636,16 @@ void replay_page(const Scene& scene, const PageComposition& composition,
         if (fragment.source_scene) throw std::runtime_error("External scene unavailable");
         const auto& dst = fragment.destination;
         const auto& src = fragment.source;
-        const bool edge = fragment.kind == PageFragmentKind::TableFragmentEdge;
         canvas.begin(composition.content_clip, dst, src);
         for (const auto& c : scene.commands) {
             const bool state = c.kind == K::Clip || c.kind == K::ClipPath || c.kind == K::Restore ||
                                c.kind == K::OpacityBegin || c.kind == K::OpacityEnd;
-            if (!state && edge && (c.table_fragment_edge != fragment.table_id ||
-                std::abs(c.table_fragment_edge_y - fragment.source_edge_y) > .01f)) continue;
             // Shadow command boxes already include their visible blur extent.
             if (!state && !c.viewport_fixed &&
                 (c.box.y > src.y + src.height || c.box.y + c.box.height < src.y)) continue;
             canvas.draw(scene, c, src.y - dst.y);
         }
-        if (!edge) for (const auto& b : highlights) canvas.highlight(b);
+        for (const auto& b : highlights) canvas.highlight(b);
         canvas.end();
     }
 }

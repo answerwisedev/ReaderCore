@@ -1,6 +1,6 @@
-# Vertical typography in Flow
+# Vertical typography in ReaderCore
 
-The experimental [Flow cursor](../experiments/flow.md) supports horizontal text
+The experimental [page cursor](../experiments/pages.md) supports horizontal text
 inside a vertical line, one level of grouped or paired ruby, and contextual
 punctuation. The reference painter and text index use the same positions.
 The host must explicitly opt into this path.
@@ -50,7 +50,7 @@ node conformance/vertical/compare.cjs --exe "$exe" --out build-reference/vertica
   command always belongs to one original text node. The adapter does not
   concatenate text through nested markup. Use a separate span for each
   group. Horizontal reading restores regular inline shaping.
-- The [shaper](../../book-core/src/html_flow_vertical.cpp) lays out the
+- The [shaper](../../book-core/src/html_page_vertical.cpp) lays out the
   contents horizontally, including local direction, font fallback and
   collapsed whitespace. It requests OpenType `hwid`, `twid` or `qwid` for
   two, three or four graphemes. If the result still exceeds an em, it
@@ -79,16 +79,16 @@ node conformance/vertical/compare.cjs --exe "$exe" --out build-reference/vertica
 
 ## Host and compatibility
 
-Vertical Flow uses `VerticalUpright`, `VerticalSideways` and
+Vertical layout uses `VerticalUpright`, `VerticalSideways` and
 `VerticalCombined`. For `VerticalCombined`, start at
 `(text_x, text_baseline)`. Draw each horizontal glyph with origin
 `(text_x + glyph.x * text_scale_x, text_baseline + glyph.y)` and scale its
 outline along x once. Do not rotate this run. The cell box, clip, hit point,
 selection and caret already use physical coordinates. See the
-[reference painter](../../examples/render/painter.cpp) and
-[interaction tests](../../book-core/tests/html_flow_vertical_test.cpp).
+[reference painter](../../examples/render/painter.h) and
+[interaction tests](../../book-core/tests/html_page_vertical_test.cpp).
 The separate `MathStretch` axis uses the same x transform for fallback
-delimiters in [horizontal formulas](../math/README.md). Flow currently
+delimiters in [horizontal formulas](../math/README.md). ReaderCore currently
 accepts math in horizontal writing only.
 
 A selection can start inside the year and continue across a column. Store a

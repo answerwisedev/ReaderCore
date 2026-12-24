@@ -96,9 +96,10 @@ std::vector<SelectedItem> selected_items(
     return output;
 }
 
-std::optional<BidiAnalysis> font_bidi(std::string_view source, BaseDirection base,
-    std::span<const FontFace> fonts, std::span<const FontSelectionRun> selections,
-    const std::string& language) {
+} // namespace
+
+std::optional<std::string> encoded_text(std::string_view source, std::span<const FontFace> fonts,
+    std::span<const FontSelectionRun> selections, const std::string& language) {
     if (std::none_of(fonts.begin(),fonts.end(),[](const auto& f) { return f.has_substituted_cjk(); })) return std::nullopt;
     std::string analysis(source);
     bool changed = false;
@@ -144,7 +145,17 @@ std::optional<BidiAnalysis> font_bidi(std::string_view source, BaseDirection bas
         }
     }
     if (!changed) return std::nullopt;
-    return BidiAnalysis::analyze(analysis,base);
+    return analysis;
+}
+
+namespace {
+
+std::optional<BidiAnalysis> font_bidi(std::string_view source, BaseDirection base,
+    std::span<const FontFace> fonts, std::span<const FontSelectionRun> selections,
+    const std::string& language) {
+    const auto meant = encoded_text(source, fonts, selections, language);
+    if (!meant) return std::nullopt;
+    return BidiAnalysis::analyze(*meant, base);
 }
 
 void make_absolute(GlyphRun& run, std::uint32_t offset,

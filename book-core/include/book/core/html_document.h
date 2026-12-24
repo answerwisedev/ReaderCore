@@ -85,7 +85,7 @@ struct TextNode {
     std::uint32_t html_source_end = 0;
 };
 struct ElementAnchor {
-    // Decoded DOM id (or legacy <a name>) and its post-layout document box.
+    // Decoded DOM id (or legacy <a name>) and its border box in the document.
     // Duplicate ids follow browser getElementById behavior: the first wins.
     std::string id;
     Box bounds;
@@ -177,7 +177,8 @@ enum class TextPaintOrder : std::uint8_t { Underline, Overline, Text, Emphasis, 
 // For vertical cells, the host draws upright glyphs at their HarfBuzz
 // origins, or rotates a sideways run clockwise around (text_x, text_baseline).
 // VerticalCombined is a horizontal run within one vertical em square.
-// MathStretch retains the natural width of a taller fallback delimiter.
+// MathStretch retains the natural width of a taller fallback delimiter, or
+// the natural height of a wider bar, brace or arrow.
 // For both, scale glyph outlines and origins on the physical x axis about
 // (text_x, text_baseline). All boxes are already in physical coordinates.
 enum class TextAxis : std::uint8_t {
@@ -210,6 +211,9 @@ struct Command {
     // Layout-only layer rank (back to front). The completed command order is
     // serialized; replay neither merges nor reorders these shadow layers.
     std::uint16_t shadow_layer = 0;
+    // Layout-only: the link whose box this see-through fill marks. The
+    // region is published in Scene::links and this is zero again.
+    std::uint32_t link = 0;
     TextPaintOrder text_paint_order = TextPaintOrder::Text;
     std::uintptr_t decoration_origin = 0; // layout-only decorating-box merge identity
     // Trim the blank leading half of opening punctuation at paint time only.
@@ -226,11 +230,6 @@ struct Command {
 	// Zero means ordinary document paint. Non-zero identifies the innermost
 	// independently horizontally scrollable region that owns this command.
 	std::uint32_t scroll_region = 0;
-	// Non-zero only for paint emitted by litehtml's resolved collapsed-table
-	// horizontal edge grid. The y coordinate is the unsnapped layout boundary;
-	// the command box/path remains the exact platform-neutral border ink.
-	std::uint32_t table_fragment_edge = 0;
-	float table_fragment_edge_y = 0;
     TextAxis text_axis = TextAxis::Horizontal;
     // Combined text and math stretches keep unscaled glyph positions and
     // clusters. Other types of text and non-text commands use the identity.
@@ -263,34 +262,6 @@ struct FragmentationBoundary {
 	bool operator==(const FragmentationBoundary&) const = default;
 };
 
-/**
- * One laid-out table that may be continued by a page compositor.
- *
- * Header/footer bands are independently optional and use (0,0) when absent.
- * Geometry remains in continuous document coordinates. Only listed certified
- * boundaries are legal continuation origins; this prevents a forced cut
- * through an oversized row or rowspan from acquiring a synthetic table band.
- */
-struct TableFragmentationContext {
-	std::uint32_t id = 0;
-	float table_left = 0;
-	float table_right = 0;
-	float table_top = 0;
-	float table_bottom = 0;
-	float header_top = 0;
-	float header_bottom = 0;
-	float footer_top = 0;
-	float footer_bottom = 0;
-	std::vector<float> continuation_boundaries;
-	struct Edge {
-		float y = 0;
-		Box ink;
-		bool operator==(const Edge&) const = default;
-	};
-	std::vector<Edge> edges;
-	bool operator==(const TableFragmentationContext&) const = default;
-};
-
 struct HorizontalScrollRegion {
 	std::uint32_t id = 0;
 	std::uint32_t parent = 0;
@@ -308,7 +279,7 @@ struct HorizontalScrollRegion {
 // in reading order, independent of binding and blank physical pages. Bounds
 // cover the available track. used measures occupied block extent including
 // notes. Command ranges refer to this scene, including for window projections.
-struct FlowFragment {
+struct ColumnFragment {
     std::uint32_t page = 0, column = 0;
     std::uint32_t command_begin = 0, command_end = 0;
     Box bounds;
@@ -320,7 +291,9 @@ struct FlowFragment {
 // roles, independently of the physical placement of indices and radicals.
 enum class MathRole : std::uint8_t {
     Formula, Row, Identifier, Number, Operator, Text, Superscript, Subscript,
-    SubSup, Fraction, SquareRoot, Root, Matrix, MatrixRow, MatrixCell
+    SubSup, Fraction, SquareRoot, Root, Matrix, MatrixRow, MatrixCell,
+    // Multiscripts: the base, then every index that is present.
+    Under, Over, UnderOver, Multiscripts, Fenced, Enclosed
 };
 
 struct MathBox {
@@ -328,7 +301,8 @@ struct MathBox {
     // Preorder, one-based parent within this formula. Only the root has 0.
     std::uint32_t parent = 0;
     // Half-open indices in this scene. Read token commands for UTF-8
-    // source anchors. Generated radicals and fraction bars have no source.
+    // source anchors. Generated radicals, fences, rules and fraction bars
+    // have no source. Only an empty matrix cell, or a row of them, has no commands.
     std::uint32_t command_begin = 0, command_end = 0;
     Box bounds;
     float baseline = 0;
@@ -354,9 +328,6 @@ struct Scene {
 	// author-required page boundary; Prohibit only delimits protected content
 	// and is never itself selectable. Continuous geometry remains unchanged.
 	std::vector<FragmentationBoundary> fragmentation_breaks;
-	// Header/footer source bands and legal row continuation origins. These are
-	// pagination metadata, not cloned paint commands in the continuous scene.
-	std::vector<TableFragmentationContext> table_fragmentation_contexts;
 	// Wide tables retain their intrinsic readable width. Hosts clip them to the
 	// viewport below and apply a per-region horizontal offset at interaction and
 	// replay time; nested regions reference their parent by id.
@@ -375,7 +346,7 @@ struct Scene {
     bool footnotes_in_flow = false;
     // Non-empty command ranges in increasing paint order. The page
     // background and separators between columns have no text fragment.
-    std::vector<FlowFragment> flow_fragments;
+    std::vector<ColumnFragment> column_fragments;
     std::vector<MathExpression> math;
     // When requested, this chapter-wide tree is independent of pagination.
     // A window retains all source nodes and the same tree, with local ink only.
@@ -394,18 +365,10 @@ enum class LayoutStage {
     AuthorStylesApplied,
     ReaderStylesApplied,
     ComputedValuesResolved,
-    FirstLettersPrepared,
     StylesComputed,
-    RenderTreeCreated,
     DocumentCreated,
-    PreviewDeferredFirstLine,
-    PreviewDeferredPositioned,
-    PreviewDeferredColumns,
-    PreviewDeferredNegativeMargins,
-    PreviewDeferredRootBackground,
     PreviewLayoutFrontier,
     LayoutComplete,
-    InteractionsComplete,
     PreviewPaintComplete,
     FullPaintComplete,
 };
@@ -440,6 +403,11 @@ public:
         return font(families, size, weight, italic, decoration, letter_spacing, features);
     }
     virtual float measure(const std::string& text, std::uint32_t font) = 0;
+    // True when the host draws horizontal text with its own fonts, such as a
+    // browser canvas. Layout then measures through this interface and never
+    // asks the font callback for faces. Vertical text and formulae still need
+    // glyph positions and therefore faces.
+    virtual bool measures_horizontal_text() const { return false; }
     // CSS paragraph direction selects the UAX #9 base level. Width-only hosts
     // may keep the default; native glyph hosts override this so measurement,
     // painting and source anchors use one directional shaping result.
@@ -544,20 +512,16 @@ public:
 // keeps raw author rendering; neither the XHTML nor linked CSS is rewritten.
 // document_language is the publication-level fallback. A language declared by
 // the document root takes precedence; an empty or invalid fallback becomes "und".
+// The chapter is one canvas as long as it needs to be, without pages; the
+// reader's pages and first screens come from book/core/reader.h.
 Scene layout(const std::string& source, const std::string& source_path,
              float viewport_width, float viewport_height, Platform& platform,
              const std::string& reader_styles = {},
              const std::string& document_language = {});
 
-// Completes authoritative DOM/CSS layout once, paints [preview_top,
-// preview_bottom] and publishes it before painting the complete scene. The
-// preview is therefore exact author-space geometry, not an HTML prefix or a
-// second approximate layout. The document remains alive between both paints.
-Scene layout_staged(const std::string& source, const std::string& source_path,
-                    float viewport_width, float viewport_height, Platform& platform,
-                    float preview_top, float preview_bottom,
-                    const std::function<void(const Scene&)>& preview_ready,
-                    const std::string& reader_styles = {},
-                    const std::string& document_language = {},
-                    const LayoutStageCallback& stage_ready = {});
+// Decoded DOM text nodes in document order, as Scene::text_nodes of any
+// layout of the same source. Parses and styles the document but runs no box
+// layout, so selection migration and search indexes do not need one.
+std::vector<TextNode> extract_text_nodes(const std::string& source, const std::string& source_path,
+                                         Platform& platform);
 } // namespace bookcore::html

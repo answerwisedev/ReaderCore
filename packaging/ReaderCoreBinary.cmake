@@ -76,7 +76,9 @@ foreach(_name IN LISTS _reader_archives)
         message(FATAL_ERROR "ReaderCore archive checksum mismatch: ${_archive}")
     endif()
     add_library(${_name} STATIC IMPORTED GLOBAL)
-    set_target_properties(${_name} PROPERTIES IMPORTED_LOCATION "${_archive}")
+    # Headers of imported targets count as system headers, which Xcode does not
+    # track: after a change of package it would keep objects of the old layout.
+    set_target_properties(${_name} PROPERTIES IMPORTED_LOCATION "${_archive}" SYSTEM OFF IMPORTED_NO_SYSTEM ON)
 endforeach()
 foreach(_name IN ITEMS book_core dictionary_core reader_domain freetype gumbo bookcore_unibreak)
     target_include_directories(${_name} INTERFACE "${_reader_root}/include")

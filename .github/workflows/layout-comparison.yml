@@ -64,13 +64,9 @@ jobs:
         run: |
           export NODE_PATH="$RUNNER_TEMP/layout/node_modules"
           status=0
-          for engine in rich greedy optimized; do
-            dir=build-reference/layout
-            args=()
-            if [[ $engine != rich ]]; then
-              dir="$dir/$engine"
-              args=(--paragraph "$engine")
-            fi
+          for strategy in greedy optimized; do
+            dir=build-reference/layout/$strategy
+            args=(--paragraph "$strategy")
             for profile in wide narrow large; do
               node conformance/layout/compare.cjs "${args[@]}" --profile "$profile" \
                 --out "$dir/$profile" || status=1

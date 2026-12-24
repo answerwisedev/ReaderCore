@@ -1,6 +1,7 @@
 #pragma once
 
 #include "book/core/epub_publication.h"
+#include "book/core/html_pages.h"
 #include "book/core/html_interaction.h"
 #include "book/core/svg.h"
 
@@ -54,6 +55,23 @@ private:
     const std::string& source, const std::string& href, std::string_view media_type,
     html::Platform& platform, const std::string& language = {},
     const PublicationLimits& limits = {}, const svg::FontLoader& svg_fonts = {});
+
+// Faces for a fixed page, chosen like a chapter's (see reader::Options), and
+// what became of the request. Horizontal text needs none.
+struct FixedFonts {
+    std::function<html::FontCascade(std::uint32_t, const html::Scene&)> fonts;
+    std::function<html::FontSupply(std::uint32_t, const html::Scene&)> supply;
+    bool needs_fonts = false;
+    std::string font_error;
+    std::vector<UnicodeRange> pending, missing;
+    // Where the page will be shown. Used for a page that does not give its
+    // size in numbers, such as width=device-width.
+    FixedViewport display{};
+};
+[[nodiscard]] html::Scene layout_fixed_page(
+    const std::string& source, const std::string& href, std::string_view media_type,
+    html::Platform& platform, const std::string& language,
+    const PublicationLimits& limits, const svg::FontLoader& svg_fonts, FixedFonts& fonts);
 
 struct FixedPoint {
     float x, y;

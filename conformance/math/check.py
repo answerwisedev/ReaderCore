@@ -16,7 +16,7 @@ from geometry import BODY, FORMULAS, inside, check_ink, check_layout, check_sele
 
 
 PROFILES = ((320, 480, 1), (390, 640, 1), (568, 320, 1), (900, 560, 2))
-FIELDS = ("text", "math", "pages", "anchors", "flowFragments", "columns", "sceneHeight")
+FIELDS = ("text", "math", "pages", "anchors", "columnFragments", "columns", "sceneHeight")
 QUOTES = {
     "chapter": "".join(BODY.itertext()).strip(),
     "inline": "".join(BODY.find("{*}p[@id='angle']").itertext()),
@@ -68,18 +68,18 @@ def run_layout(exe, book, work, out, saved, profile, size, strategy):
 
     scene = render("--resume", "--cache-replay", "--preview", preview)
     pages = len(scene["pages"])
-    require(scene["layoutEngine"] == "flow" and scene["paragraphStrategy"] == strategy and
+    require(scene["paragraphStrategy"] == strategy and
             scene["columns"]["count"] == count and scene["chapter"] == "EPUB/" + SOURCE.name, name)
     require(pages and all(not p["blank"] and not p["forced"] for p in scene["pages"]), "Clipped or blank page")
-    require(scene["resumes"] == pages and scene["flowResumes"] == pages - 1 and
-            (pages == 1 or scene["earlyPreview"] and scene["flowCheckpointBytes"]), "Incomplete resume")
+    require(scene["resumes"] == pages and scene["pageResumes"] == pages - 1 and
+            (pages == 1 or scene["earlyPreview"] and scene["checkpointBytes"]), "Incomplete resume")
     require(scene["cacheBytes"] and scene["previewCommands"] and preview.read_bytes() == image.read_bytes(),
             "Unstable preview")
     cached = image.read_bytes()
     formulas, sources = check_layout(scene, 20 if size == 19 else size, size)
     require(all(expr["scale"] == 1 for expr in formulas.values()), "Unexpected formula reduction")
     result = dict(name=name, width=width, height=height, columns=count, size=size, strategy=strategy,
-                  pages=pages, flowResumes=scene["flowResumes"], cacheBytes=scene["cacheBytes"],
+                  pages=pages, pageResumes=scene["pageResumes"], cacheBytes=scene["cacheBytes"],
                   nodes=sum(len(m["nodes"]) for m in formulas.values()), inkGlyphs=0, inkRules=0,
                   formulas={}, images=[])
     for key, expr in formulas.items():
@@ -128,7 +128,7 @@ def check_math_speech(exe, book, work):
                            stdout=subprocess.DEVNULL)
             scene = json.loads(layout.read_text(encoding='utf-8'))
             count = len(scene['pages'])
-            require(scene['writingMode'] == mode and scene['flowResumes'] == count - 1 and
+            require(scene['writingMode'] == mode and scene['pageResumes'] == count - 1 and
                     scene['cacheBytes'] and not scene['missingGlyphs'] and not scene['warnings'], mode)
             order = scene['readingOrder']
             nodes = {n['node']: n for n in order['nodes'] if n['role'] == 'math'}
@@ -187,7 +187,7 @@ def check(exe, work, out):
                   speech=speech, layouts=len(cases), formulas=len(cases) * len(FORMULAS), quotes=quotes, cases=cases,
                   selections=len(cases) * len(quotes),
                   alternatives={k: m.get("alttext") for k, m in FORMULAS.items()})
-    for key in ("pages", "flowResumes", "nodes", "inkGlyphs", "inkRules"):
+    for key in ("pages", "pageResumes", "nodes", "inkGlyphs", "inkRules"):
         report[key] = sum(c[key] for c in cases)
     print({k: v for k, v in report.items() if isinstance(v, int)})
     if out:

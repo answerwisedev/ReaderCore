@@ -7,6 +7,10 @@ option(BOOKCORE_BUILD_HTML "Build the isolated continuous HTML/CSS backend" ON)
 option(BOOKCORE_BUILD_TEXT "Build the shared HarfBuzz/FreeType text engine" ON)
 option(BOOKCORE_BUILD_BIDI "Build the shared Unicode bidi/script engine" ON)
 
+if (BOOKCORE_BUILD_HTML AND NOT (BOOKCORE_BUILD_TEXT AND BOOKCORE_BUILD_BIDI))
+    message(FATAL_ERROR "HTML layout needs BOOKCORE_BUILD_TEXT and BOOKCORE_BUILD_BIDI")
+endif()
+
 option(BOOKCORE_ENABLE_MOBI "Build MOBI/AZW/AZW3 extraction with the bundled libmobi" ON)
 
 if (BOOKCORE_ENABLE_MOBI)
@@ -179,7 +183,6 @@ add_library(book_core STATIC
     src/font_woff.cpp
     src/font_woff2.cpp
     src/font_obfuscation.cpp
-    src/book_core.cpp
     src/font_names.cpp
     src/font_metrics.cpp
     src/plain_text.cpp
@@ -211,32 +214,35 @@ if (BOOKCORE_ENABLE_MOBI)
 endif()
 if (BOOKCORE_BUILD_HTML)
     target_sources(book_core PRIVATE src/epub_fixed.cpp src/epub_svg_styles.cpp src/epub_overlay_index.cpp src/html_reading.cpp src/html_reading_dom.cpp)
-    if (BOOKCORE_BUILD_TEXT AND BOOKCORE_BUILD_BIDI)
-        target_sources(book_core PRIVATE
-            src/html_renderer.cpp
-            src/html_native_text.cpp
-            src/html_flow.cpp
-            src/html_flow_checkpoint.cpp
-            src/html_flow_columns.cpp
-            src/html_flow_deferred.cpp
-            src/html_flow_dom.cpp
-            src/html_flow_float_box.cpp
-            src/html_flow_keep.cpp
-            src/html_flow_list.cpp
-            src/html_flow_math.cpp
-            src/html_flow_math_dom.cpp
-            src/html_flow_notes.cpp
-            src/html_flow_orthogonal.cpp
-            src/html_flow_table.cpp
-            src/html_flow_table_dom.cpp
-            src/html_flow_typography.cpp
-            src/html_flow_vertical.cpp
-            src/html_layout.cpp
-            src/reader.cpp
-            src/html_paragraph.cpp
-        )
-    endif()
-    target_sources(book_core PRIVATE src/html_document.cpp src/html_plate.cpp src/html_scene_cache.cpp src/html_pagination.cpp src/html_interaction.cpp src/html_math.cpp src/html_fonts.cpp src/html_text.cpp src/html_paint.cpp src/html_gradient.cpp src/hyphenation.cpp ${bookcore_hyphen_sources} src/svg.cpp)
+    target_sources(book_core PRIVATE
+        src/html_renderer.cpp
+        src/html_native_text.cpp
+        src/html_pages.cpp
+        src/html_page_checkpoint.cpp
+        src/html_page_columns.cpp
+        src/html_page_deferred.cpp
+        src/html_page_dom.cpp
+        src/html_page_background.cpp
+        src/html_page_boxes.cpp
+        src/html_page_decoration.cpp
+        src/html_page_float_box.cpp
+        src/html_page_keep.cpp
+        src/html_page_stops.cpp
+        src/html_page_list.cpp
+        src/html_page_math.cpp
+        src/html_page_math_dom.cpp
+        src/html_page_notes.cpp
+        src/html_page_orthogonal.cpp
+        src/html_page_table.cpp
+        src/html_page_table_dom.cpp
+        src/html_page_flex_dom.cpp
+        src/html_page_typography.cpp
+        src/html_page_vertical.cpp
+        src/html_layout.cpp
+        src/reader.cpp
+        src/html_paragraph.cpp
+    )
+    target_sources(book_core PRIVATE src/html_document.cpp src/html_markup.cpp src/html_chapter_request.cpp src/layout_diagnostics.cpp src/html_plate.cpp src/html_scene_cache.cpp src/html_pagination.cpp src/html_interaction.cpp src/html_math.cpp src/html_fonts.cpp src/html_text.cpp src/html_paint.cpp src/html_gradient.cpp src/hyphenation.cpp ${bookcore_hyphen_sources} src/svg.cpp)
     target_link_libraries(book_core PRIVATE litehtml bookcore_unibreak lunasvg plutovg)
 endif()
 if (BOOKCORE_BUILD_TEXT)
@@ -259,14 +265,8 @@ endif()
 
 if (BOOKCORE_BUILD_TESTS)
     enable_testing()
-
-    add_executable(book_core_smoke
-        tests/book_core_smoke.cpp
-    )
-    target_link_libraries(book_core_smoke PRIVATE book_core)
-    target_compile_features(book_core_smoke PRIVATE cxx_std_20)
-
-    add_test(NAME book_core_smoke COMMAND book_core_smoke)
+    set_property(SOURCE src/html_layout.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS BOOKCORE_TEST_LAYOUT_OBSERVATION=1)
 
     add_executable(book_core_bounded_lru_test tests/bounded_lru_test.cpp)
     target_link_libraries(book_core_bounded_lru_test PRIVATE book_core)
@@ -278,12 +278,46 @@ if (BOOKCORE_BUILD_TESTS)
     )
     target_link_libraries(book_core_scene_cache_test PRIVATE book_core)
     target_compile_features(book_core_scene_cache_test PRIVATE cxx_std_20)
-    add_test(NAME book_core_scene_cache_test COMMAND book_core_scene_cache_test)
+    add_test(NAME book_core_scene_cache_test COMMAND book_core_scene_cache_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
 
     add_executable(book_core_html_pagination_test tests/html_pagination_test.cpp)
     target_link_libraries(book_core_html_pagination_test PRIVATE book_core)
     target_compile_features(book_core_html_pagination_test PRIVATE cxx_std_20)
     add_test(NAME book_core_html_pagination_test COMMAND book_core_html_pagination_test)
+
+    add_executable(book_core_html_layout_limits_test tests/html_layout_limits_test.cpp)
+    target_link_libraries(book_core_html_layout_limits_test PRIVATE book_core)
+    target_compile_features(book_core_html_layout_limits_test PRIVATE cxx_std_20)
+    add_test(NAME book_core_html_layout_limits_test COMMAND book_core_html_layout_limits_test)
+    # Before the M0 F2 fix the nested-flex case did not finish; keep a hang visible.
+    set_tests_properties(book_core_html_layout_limits_test PROPERTIES TIMEOUT 120)
+
+    # Nested containers and continuation.
+    add_executable(book_core_m2a_nested_test tests/m2a_nested_test.cpp)
+    target_link_libraries(book_core_m2a_nested_test PRIVATE book_core)
+    target_compile_features(book_core_m2a_nested_test PRIVATE cxx_std_20)
+    add_test(NAME book_core_m2a_nested_test COMMAND book_core_m2a_nested_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/migration/m2a"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf")
+    set_tests_properties(book_core_m2a_nested_test PROPERTIES TIMEOUT 120)
+
+    add_executable(book_core_page_flow_test tests/html_page_flow_test.cpp)
+    target_link_libraries(book_core_page_flow_test PRIVATE book_core)
+    target_compile_features(book_core_page_flow_test PRIVATE cxx_std_20)
+    add_test(NAME book_core_page_flow_test COMMAND book_core_page_flow_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf")
+    add_executable(book_core_inline_targets_test tests/inline_targets_test.cpp)
+    target_link_libraries(book_core_inline_targets_test PRIVATE book_core)
+    target_compile_features(book_core_inline_targets_test PRIVATE cxx_std_20)
+    add_test(NAME book_core_inline_targets_test COMMAND book_core_inline_targets_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf")
+
+    add_executable(book_core_html_text_nodes_test tests/html_text_nodes_test.cpp)
+    target_link_libraries(book_core_html_text_nodes_test PRIVATE book_core)
+    target_compile_features(book_core_html_text_nodes_test PRIVATE cxx_std_20)
+    add_test(NAME book_core_html_text_nodes_test COMMAND book_core_html_text_nodes_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/seeds")
 
     add_executable(book_core_font_obfuscation_test tests/font_obfuscation_test.cpp)
     target_link_libraries(book_core_font_obfuscation_test PRIVATE book_core)
@@ -309,7 +343,7 @@ if (BOOKCORE_BUILD_TESTS)
     target_link_libraries(book_core_epub_publication_probe PRIVATE book_core)
     target_compile_features(book_core_epub_publication_probe PRIVATE cxx_std_20)
 
-    set(bookcore_test_targets book_core_smoke book_core_bounded_lru_test book_core_scene_cache_test book_core_html_pagination_test book_core_font_obfuscation_test book_core_font_woff_test book_core_font_woff2_test book_core_epub_publication_test book_core_epub_publication_probe)
+    set(bookcore_test_targets book_core_bounded_lru_test book_core_scene_cache_test book_core_html_pagination_test book_core_font_obfuscation_test book_core_font_woff_test book_core_font_woff2_test book_core_epub_publication_test book_core_epub_publication_probe)
     add_executable(book_core_epub_media_overlay_test tests/epub_media_overlay_test.cpp)
     target_link_libraries(book_core_epub_media_overlay_test PRIVATE book_core)
     add_test(NAME book_core_epub_media_overlay_test COMMAND book_core_epub_media_overlay_test)
@@ -355,11 +389,11 @@ if (BOOKCORE_BUILD_TESTS)
         add_test(NAME book_core_text_quote_test COMMAND book_core_text_quote_test)
         list(APPEND bookcore_test_targets book_core_text_quote_test)
 
-        add_executable(book_core_flow_interaction_test tests/html_flow_interaction_test.cpp)
-        target_link_libraries(book_core_flow_interaction_test PRIVATE book_core)
-        target_compile_features(book_core_flow_interaction_test PRIVATE cxx_std_20)
-        add_test(NAME book_core_flow_interaction_test COMMAND book_core_flow_interaction_test)
-        list(APPEND bookcore_test_targets book_core_flow_interaction_test)
+        add_executable(book_core_page_interaction_test tests/html_page_interaction_test.cpp)
+        target_link_libraries(book_core_page_interaction_test PRIVATE book_core)
+        target_compile_features(book_core_page_interaction_test PRIVATE cxx_std_20)
+        add_test(NAME book_core_page_interaction_test COMMAND book_core_page_interaction_test)
+        list(APPEND bookcore_test_targets book_core_page_interaction_test)
 
         if (BOOKCORE_BUILD_TEXT AND BOOKCORE_BUILD_BIDI)
             add_executable(book_core_paragraph_test tests/html_paragraph_test.cpp)
@@ -368,16 +402,16 @@ if (BOOKCORE_BUILD_TESTS)
             add_test(NAME book_core_paragraph_test COMMAND book_core_paragraph_test)
             list(APPEND bookcore_test_targets book_core_paragraph_test)
 
-            add_executable(book_core_flow_math_test tests/html_flow_math_test.cpp)
-            target_link_libraries(book_core_flow_math_test PRIVATE book_core)
-            target_compile_features(book_core_flow_math_test PRIVATE cxx_std_20)
-            list(APPEND bookcore_test_targets book_core_flow_math_test)
-            add_test(NAME book_core_flow_math_test COMMAND book_core_flow_math_test
+            add_executable(book_core_page_math_test tests/html_page_math_test.cpp)
+            target_link_libraries(book_core_page_math_test PRIVATE book_core)
+            target_compile_features(book_core_page_math_test PRIVATE cxx_std_20)
+            list(APPEND bookcore_test_targets book_core_page_math_test)
+            add_test(NAME book_core_page_math_test COMMAND book_core_page_math_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/math/fonts/NotoSansMath-Regular.ttf"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
 
-            foreach(suite IN ITEMS flow_floats flow_break_dom flow_column_dom flow_vertical_dom flow_math_dom)
+            foreach(suite IN ITEMS page_floats page_break_dom page_column_dom page_vertical_dom page_math_dom markup)
                 add_executable(book_core_${suite}_test tests/html_${suite}_test.cpp)
                 target_link_libraries(book_core_${suite}_test PRIVATE book_core)
                 target_compile_features(book_core_${suite}_test PRIVATE cxx_std_20)
@@ -385,21 +419,25 @@ if (BOOKCORE_BUILD_TESTS)
                 list(APPEND bookcore_test_targets book_core_${suite}_test)
             endforeach()
 
-            foreach(suite IN ITEMS flow flow_columns flow_vertical flow_deferred flow_keep flow_side flow_media flow_table flow_table_dom flow_footnote)
+            foreach(suite IN ITEMS page page_columns page_vertical page_deferred page_keep page_side page_media page_surface page_table page_table_dom page_footnote)
                 add_executable(book_core_${suite}_test tests/html_${suite}_test.cpp)
                 target_link_libraries(book_core_${suite}_test PRIVATE book_core)
                 target_compile_features(book_core_${suite}_test PRIVATE cxx_std_20)
+                set(encoded_font)
+                if(suite STREQUAL "page_surface")
+                    set(encoded_font "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/substituted-cjk.ttf")
+                endif()
                 add_test(NAME book_core_${suite}_test COMMAND book_core_${suite}_test
-                    "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf" ${encoded_font})
                 list(APPEND bookcore_test_targets book_core_${suite}_test)
             endforeach()
 
-            add_executable(book_core_flow_note_dom_test tests/html_flow_note_dom_test.cpp)
-            target_link_libraries(book_core_flow_note_dom_test PRIVATE book_core)
-            target_compile_features(book_core_flow_note_dom_test PRIVATE cxx_std_20)
-            add_test(NAME book_core_flow_note_dom_test COMMAND book_core_flow_note_dom_test
+            add_executable(book_core_page_note_dom_test tests/html_page_note_dom_test.cpp)
+            target_link_libraries(book_core_page_note_dom_test PRIVATE book_core)
+            target_compile_features(book_core_page_note_dom_test PRIVATE cxx_std_20)
+            add_test(NAME book_core_page_note_dom_test COMMAND book_core_page_note_dom_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/publication/notes.xhtml")
-            list(APPEND bookcore_test_targets book_core_flow_note_dom_test)
+            list(APPEND bookcore_test_targets book_core_page_note_dom_test)
 
             add_executable(book_core_html_layout_auto_test tests/html_layout_auto_test.cpp)
             target_link_libraries(book_core_html_layout_auto_test PRIVATE book_core)

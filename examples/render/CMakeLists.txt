@@ -10,27 +10,47 @@ file(SHA256 "${reference_font}" reference_font_digest)
 if(NOT reference_font_digest STREQUAL "edf160d0d584deee8a3bb2c3371b2a7624ca63580fbe02c57c1f4c91e84d8787")
     message(FATAL_ERROR "Reference font differs from conformance/fonts/README.md")
 endif()
-add_executable(reader-render main.cpp fixed.cpp text_platform.cpp resources.cpp report.cpp)
+add_library(reader_render_host STATIC text_platform.cpp resources.cpp)
+target_compile_features(reader_render_host PUBLIC cxx_std_20)
+target_link_libraries(reader_render_host PUBLIC book_core reader_render_zip)
+add_executable(reader-render main.cpp fixed.cpp report.cpp)
 set_target_properties(reader-render PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/..")
-target_compile_features(reader-render PRIVATE cxx_std_20)
 target_compile_definitions(reader-render PRIVATE READER_DEFAULT_FONT="${reference_font}")
 # BookCore already links these static archives. Import their compile
 # requirements here without adding duplicate libraries to the link line.
-target_link_libraries(reader-render PRIVATE book_core reader_render_zip)
+target_link_libraries(reader-render PRIVATE reader_render_host)
 foreach(dependency IN ITEMS freetype plutovg)
-    target_include_directories(reader-render PRIVATE
+    target_include_directories(reader_render_host PUBLIC
         "$<TARGET_PROPERTY:${dependency},INTERFACE_INCLUDE_DIRECTORIES>")
-    target_compile_definitions(reader-render PRIVATE
+    target_compile_definitions(reader_render_host PUBLIC
         "$<TARGET_PROPERTY:${dependency},INTERFACE_COMPILE_DEFINITIONS>")
 endforeach()
 if (MSVC)
-    target_compile_options(reader-render PRIVATE /W4 /permissive- /utf-8)
+    target_compile_options(reader_render_host PUBLIC /W4 /permissive- /utf-8)
 else()
-    target_compile_options(reader-render PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(reader_render_host PUBLIC -Wall -Wextra -Wpedantic)
 endif()
 
 if(READER_CORE_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(reader-m0-probe m0_probe.cpp)
+    target_link_libraries(reader-m0-probe PRIVATE reader_render_host)
+    set_target_properties(reader-m0-probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/..")
+    add_test(NAME reader_render_m0 COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/conformance/migration/baseline.py" "$<TARGET_FILE:reader-render>"
+        --probe "$<TARGET_FILE:reader-m0-probe>" --out "${CMAKE_BINARY_DIR}/m0/baseline.json")
+    set_tests_properties(reader_render_m0 PROPERTIES TIMEOUT 240)
+    add_test(NAME reader_render_m2a COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/conformance/migration/m2a/check_render.py"
+        "$<TARGET_FILE:reader-render>"
+        "${PROJECT_SOURCE_DIR}/conformance/fonts/SourceSerif4-Regular.otf"
+        "${CMAKE_CURRENT_BINARY_DIR}/m2a")
+    set_tests_properties(reader_render_m2a PROPERTIES TIMEOUT 120)
+    add_test(NAME reader_render_m0_rules COMMAND "${Python3_EXECUTABLE}" -B
+        "${PROJECT_SOURCE_DIR}/conformance/migration/test_wpt.py")
+    add_test(NAME reader_render_m0_progress COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/conformance/migration/progress.py" "$<TARGET_FILE:reader-render>")
+    set_tests_properties(reader_render_m0_progress PROPERTIES TIMEOUT 120)
     add_test(NAME reader_render_resources COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test_resources.py" "$<TARGET_FILE:reader-render>")
     add_test(NAME reader_render_paint COMMAND "${Python3_EXECUTABLE}"
@@ -63,18 +83,18 @@ if(READER_CORE_BUILD_TESTS)
         add_test(NAME reader_render_${group} COMMAND "${Python3_EXECUTABLE}"
             "${PROJECT_SOURCE_DIR}/conformance/${group}/check.py" "$<TARGET_FILE:reader-render>")
     endforeach()
-    add_test(NAME reader_render_flow_matrix COMMAND "${Python3_EXECUTABLE}"
-        "${PROJECT_SOURCE_DIR}/conformance/experiments/rich_vs_flow.py" "$<TARGET_FILE:reader-render>" --check)
+    add_test(NAME reader_render_matrix COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/conformance/experiments/modes.py" "$<TARGET_FILE:reader-render>" --check)
     add_test(NAME reader_render_math COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/conformance/math/check.py" "$<TARGET_FILE:reader-render>")
-    add_test(NAME reader_render_bidi_flow COMMAND "${Python3_EXECUTABLE}"
+    add_test(NAME reader_render_bidi COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/conformance/typography/check_bidi.py" "$<TARGET_FILE:reader-render>")
     add_test(NAME reader_render_updates COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/conformance/experiments/check_updates.py" "$<TARGET_FILE:reader-render>")
     add_test(NAME reader_render_plate COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/conformance/experiments/check_plate.py" "$<TARGET_FILE:reader-render>")
-    add_test(NAME reader_render_flow_blocks COMMAND "${Python3_EXECUTABLE}"
-        "${PROJECT_SOURCE_DIR}/conformance/experiments/check_flow_blocks.py" "$<TARGET_FILE:reader-render>")
+    add_test(NAME reader_render_blocks COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/conformance/experiments/check_blocks.py" "$<TARGET_FILE:reader-render>")
     add_test(NAME reader_render_vertical_notes COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/conformance/vertical/notes.py" "$<TARGET_FILE:reader-render>")
     add_test(NAME reader_render_vertical_tables COMMAND "${Python3_EXECUTABLE}"

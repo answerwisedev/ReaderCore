@@ -96,8 +96,8 @@ def check(exe, directory):
     for flag in ("--read-ruby", "--read-footnotes"):
         render(chapter, "--json", report, flag, reject=True)
 
-    for engine in ((), ("--paragraph", "greedy")):
-        args = (*engine, "--width", "320", "--height", "240")
+    for strategy in ((), ("--paragraph", "optimized")):
+        args = (*strategy, "--width", "320", "--height", "240")
         require("readingOrder" not in render(chapter, *args), "Unexpected default reading order")
         original = output.read_bytes()
         args += ("--reading-order",)
@@ -106,8 +106,7 @@ def check(exe, directory):
         cold = render(chapter, *args, "--resume", "--cache-replay", "--preview", directory / "preview.png")
         require(direct == cold["readingOrder"] and cold["cacheBytes"] and cold["resumes"] > 1,
                 "Reading order changed on replay")
-        if engine:
-            require(cold["flowResumes"] > 0, "Missing cold Flow checkpoint")
+        require(cold["pageResumes"] > 0, "Missing cold checkpoint")
         nodes = direct["nodes"]
         require(all(n["node"] == i and 0 <= n["parent"] < i for i, n in enumerate(nodes, 1)), nodes)
         require(any(n["id"] == "opening" and n["role"] == "heading" and n["level"] == 1
@@ -134,7 +133,7 @@ def check(exe, directory):
             for word, key, flag in (("August", "includeNotes", "--read-footnotes"),
                                     ("pair", "includeRuby", "--read-ruby")):
                 require(order[key] == (flag in flags) and spoken.count(word) == int(order[key]), spoken)
-            # Flow paints this footnote on the first page. Its DOM position
+            # The page paints this footnote on the first page. Its DOM position
             # still follows the second page's final paragraph.
             if order["includeNotes"]:
                 require(spoken.index("Harvest") < spoken.index("August"), spoken)
@@ -150,9 +149,8 @@ def check(exe, directory):
         <annotation>PRIVATE</annotation></semantics></math></div>
       <p><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math> of a mile</p>
       </body></html>""", encoding="utf-8")
-    for engine in ((), ("--paragraph", "greedy")):
-        raw = render(boundary, *engine, "--reading-order", "--cache-replay", "--resume")
-        require(raw["layoutEngine"] == ("flow" if engine else "litehtml"), raw["layoutEngine"])
+    for strategy in ((), ("--paragraph", "optimized")):
+        raw = render(boundary, *strategy, "--reading-order", "--cache-replay", "--resume")
         combined = "".join(s["separator"] + s["text"] for s in raw["readingOrder"]["speech"])
         require(combined == "Turn\nleft\nhere.\ntelephone A B\nSee Paris\nCat bird x\n(1) / (2) of a mile",
                 combined)

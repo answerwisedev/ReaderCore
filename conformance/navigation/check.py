@@ -47,7 +47,7 @@ def render(exe, book, spine, size, *options, navigation=True):
 
 def check_navigation(scene, missing=False):
     """Check the complete tree, including absence of matches for unloaded documents."""
-    documents = scene["pages"] if scene["layoutEngine"] == "fixed" else [scene]
+    documents = scene["pages"] if scene.get("layoutEngine") == "fixed" else [scene]
     names = ["EPUB/" + name for name, _ in fixed.SPINE] + ["EPUB/notes.xhtml"]
     loaded = {}
     for doc in documents:
@@ -93,7 +93,7 @@ def check_fixed(exe, book, out):
     for i, spines in enumerate(plan):
         scene, image = render(exe, book, spines[0], size)
         check_navigation(scene)
-        require(scene["layoutEngine"] == "fixed" and tuple(p["spine"] for p in scene["pages"]) == spines,
+        require(scene.get("layoutEngine") == "fixed" and tuple(p["spine"] for p in scene["pages"]) == spines,
                 (spines, "fixed pairing"))
         previous = plan[i - 1][0] if i else None
         following = plan[i + 1][0] if i + 1 < len(plan) else 7
@@ -126,7 +126,7 @@ def locate(scene, size, font):
         words = [t for t in scene["text"] if t["text"] == word]
         require(len(words) == 1, ("missing or ambiguous target", word))
         text = words[0]
-        info = (scene["layoutEngine"], size, font, word, box, text["x"], text["y"])
+        info = (scene.get("paragraphStrategy"), size, font, word, box, text["x"], text["y"])
         require(box["y"] <= text["y"] + text["height"] / 2 < box["y"] + box["height"]
                 and abs(box["x"] - text["x"]) < 1, ("anchor missed its first word", info))
         if word != "Morning":
@@ -142,13 +142,12 @@ def locate(scene, size, font):
     return pages
 
 
-def check_reflow(exe, book, engine, width, font, out):
+def check_reflow(exe, book, strategy, width, font, out):
     size = width, 500
     options = ["--mode", "reader", "--font-size", font]
-    if engine == "flow":
-        options += ["--writing-mode", "horizontal-tb"]
+    options += ["--writing-mode", "horizontal-tb", "--paragraph", strategy]
     scene, _ = render(exe, book, 7, size, *options)
-    require(scene["layoutEngine"] == engine, ("layout engine", engine))
+    require(scene["paragraphStrategy"] == strategy, ("paragraph strategy", strategy))
     check_navigation(scene)
     pages = locate(scene, size, font)
     jump = [*options, "--page", pages["folio-7"]]
@@ -171,7 +170,7 @@ def check_reflow(exe, book, engine, width, font, out):
     require(any(marked(x + dx, y + dy) != baseline(x + dx, y + dy)
                 for dx in range(2, int(word["width"]), 3) for dy in range(2, int(word["height"]), 3)),
             "no visible highlight at the target word")
-    record = save(out, f"{engine}-{width}-{font}.png", image)
+    record = save(out, f"{strategy}-{width}-{font}.png", image)
     destinations = {"folio-7": record}
     if out:
         for identifier, label in (("morning", "Morning"), ("détour", "Beyond")):
@@ -180,8 +179,8 @@ def check_reflow(exe, book, engine, width, font, out):
             require(chapter["page"] == pages[identifier] and chapter["selection"]["text"] == label
                     and chapter["highlights"] and chapter["navigation"] == scene["navigation"],
                     ("wrong chapter target", identifier, width, font))
-            destinations[identifier] = save(out, f"{engine}-{width}-{font}-{label}.png", png)
-    return dict(engine=engine, width=width, height=size[1], fontSize=font, physicalPages=pages,
+            destinations[identifier] = save(out, f"{strategy}-{width}-{font}-{label}.png", png)
+    return dict(strategy=strategy, width=width, height=size[1], fontSize=font, physicalPages=pages,
                 pageCount=len(scene["pages"]), image=record, destinations=destinations)
 
 
@@ -209,11 +208,11 @@ def check(exe, work, out):
         (out / NAME).write_bytes(data)
     views = check_fixed(exe, book, out)
     profiles = []
-    for engine in ("litehtml", "flow"):
-        runs = [check_reflow(exe, book, engine, width, font, out)
+    for strategy in ("greedy", "optimized"):
+        runs = [check_reflow(exe, book, strategy, width, font, out)
                 for width in (360, 640) for font in (18, 26)]
         require(len({r["physicalPages"]["folio-7"] for r in runs}) > 1,
-                (engine, "print marker never moved across physical pages"))
+                (strategy, "print marker never moved across physical pages"))
         profiles.extend(runs)
     check_missing(exe, book)
     require(sha256(exe.read_bytes()).hexdigest() == binary, "renderer changed during tests")

@@ -1,6 +1,6 @@
 # Field Cards
 
-Field Cards is a two-chapter EPUB 3 for testing footnotes in horizontal Flow.
+Field Cards is a two-chapter EPUB 3 for testing footnotes in horizontal text.
 The English prose is original. The book embeds the repository's unmodified
 Source Serif 4 Regular and its complete [license](../fonts/LICENSE-SourceSerif.md).
 The builder checks the font digest, derives a publication identifier from
@@ -56,7 +56,7 @@ chapter.
   UTF-8 nodes. They test CSS page padding, line order, source coverage,
   overlap, note placement, continuation and click destinations. They use
   geometry and source text without pixel goldens or fixed page counts.
-- In paginated Flow the notes already occupy their final page positions.
+- In paged layout the notes already occupy their final page positions.
   For these samples `footnotesInFlow` is true and `pages[].footnotes` is
   zero. The latter counts additional fragments created by the page slicer.
   In continuous mode `footnotesInFlow` is false. The test checks source
@@ -73,9 +73,9 @@ chapter.
   chapter. Copy must preserve the original DOM order even when a page
   shows a note ahead of later body paragraphs.
 - Cache replay and first-page publication must produce the same completed
-  scene as a fresh run. Each non-final Flow boundary is restored into a
+  scene as a fresh run. Each non-final page boundary is restored into a
   fresh cursor by `--resume`. Pagination resumes are also counted for
-  every page. A single-page chapter needs no Flow continuation.
+  every page. A single-page chapter needs no continuation.
 
 The fixtures cover local references from ordinary body paragraphs to
 top-level asides in the same chapter. They do not exercise cross-chapter

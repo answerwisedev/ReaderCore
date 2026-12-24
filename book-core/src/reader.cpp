@@ -111,9 +111,16 @@ std::vector<Cue> chapter_audio(ResourceProvider& provider, const epub::Publicati
 Page fixed_page(const std::string& source, const std::string& href, float width, float height,
                 html::Platform& platform, const Options& options) {
     Page page;
-    page.diagnostics.engine = Engine::Fixed;
+    page.diagnostics.fixed = true;
     auto& scene = page.scene;
-    scene = epub::layout_fixed_page(source,href,options.fixed_media,platform,options.language);
+    epub::FixedFonts fonts{options.fonts, options.font_supply, false, {}, {}, {}, {width, height}};
+    scene = epub::layout_fixed_page(source,href,options.fixed_media,platform,options.language,{},{},fonts);
+    auto& diag = page.diagnostics;
+    diag.needs_fonts = fonts.needs_fonts;
+    diag.font_error = std::move(fonts.font_error);
+    diag.pending_fonts = std::move(fonts.pending);
+    diag.missing_fonts = std::move(fonts.missing);
+    for (const auto& warning : scene.warnings) diag.items.push_back(html::classify_warning(warning));
     epub::SpineView view;
     view.fixed = true;
     view.pages.emplace_back();
@@ -157,7 +164,6 @@ Page fixed_page(const std::string& source, const std::string& href, float width,
     }
     scene.width=width; scene.height=height;
     scene.fragmentation_breaks={{0,html::FragmentationRule::Allow},{height,html::FragmentationRule::Allow}};
-    scene.table_fragmentation_contexts.clear();
     html::rebind_scene_fonts(scene,platform);
     return page;
 }

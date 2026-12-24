@@ -32,13 +32,13 @@ function profile(p) {
     assert.deepEqual(scene.readingOrder.speech.map(s => s.node), steps.map(s => s.node));
     return {src: p.pages[i].image.path, boxes: scene.readingOrder.speech.map(s => s.highlights)};
   });
-  return {engine: p.engine, width: p.width, height: p.height, font: p.fontSize, steps, pages};
+  return {strategy: p.strategy, width: p.width, height: p.height, font: p.fontSize, steps, pages};
 }
 
 const profiles = summary.profiles.map(profile);
-for (const engine of ['flow', 'litehtml']) for (const width of [360, 640]) for (const font of [18, 26])
-  assert(profiles.some(p => p.engine === engine && p.width === width && p.font === font));
-const initial = profiles.find(p => p.engine === 'flow' && p.width === 360 && p.font === 18);
+for (const strategy of ['greedy', 'optimized']) for (const width of [360, 640]) for (const font of [18, 26])
+  assert(profiles.some(p => p.strategy === strategy && p.width === width && p.font === font));
+const initial = profiles.find(p => p.strategy === 'greedy' && p.width === 360 && p.font === 18);
 
 function mockSpeech(available) {
   const synth = new EventTarget();
@@ -139,7 +139,7 @@ async function compare(p) {
   const get = id => document.getElementById(id);
   const buttons = [...get('lines').children];
   function check(value, reason) {
-    if (!value) throw Error([innerWidth, p.engine, p.width, p.font, reason].join(' / '));
+    if (!value) throw Error([innerWidth, p.strategy, p.width, p.font, reason].join(' / '));
   }
   async function selection(i, page) {
     const step = p.steps[i], sheet = p.pages[page];
@@ -203,7 +203,7 @@ async function inspect(engine) {
     for (const width of [1220, 390, 320]) {
       await page.setViewportSize({width, height: 860});
       const select = async p => {
-        await page.selectOption('#engine', p.engine);
+        await page.selectOption('#strategy', p.strategy);
         await page.selectOption('#size', String(p.width));
         await page.selectOption('#font', String(p.font));
       };

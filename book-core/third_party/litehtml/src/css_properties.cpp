@@ -24,7 +24,7 @@ int litehtml::css_properties::used_column_count(pixel_t available_width) const
 	return std::min(m_column_count, by_width);
 }
 
-void litehtml::css_properties::compute(const html_tag* el, const document::ptr& doc)
+void litehtml::css_properties::compute(html_tag* el, const document::ptr& doc)
 {
 	m_color = el->get_property<web_color>(_color_, true, web_color::black, offset(m_color));
 	m_ruby_align = el->get_property<int>(_ruby_align_, true, 3, offset(m_ruby_align));
@@ -70,6 +70,16 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
 		const auto inherited = el->parent() ? el->parent()->css().get_direction() : direction_ltr;
 		m_direction = doc->container()->resolve_text_direction(text, inherited);
 	}
+
+	const bool page = el->tag() == _html_ || el->tag() == _body_;
+	const auto chosen = page ? doc->container()->page_writing_mode() : std::nullopt;
+	const auto mode = el->keyword(_id("writing-mode"));
+	m_writing_mode = chosen ? *chosen :
+		mode == "vertical-rl" ? writing_mode_vertical_rl :
+		mode == "vertical-lr" ? writing_mode_vertical_lr :
+		mode == "horizontal-tb" || mode == "initial" || !el->parent() ? writing_mode_horizontal_tb :
+		el->parent()->css().m_writing_mode;
+	el->resolve_logical(m_direction, m_writing_mode);
 	m_unicode_bidi = (unicode_bidi)	el->get_property<int>( _unicode_bidi_,	false,	unicode_bidi_normal,	offset(m_unicode_bidi));
 	m_text_transform = (text_transform)		el->get_property<int>( _text_transform_,	true,	text_transform_none,		 offset(m_text_transform));
 	m_white_space	 = (white_space)		el->get_property<int>( _white_space_,		true,	white_space_normal,		 offset(m_white_space));
@@ -215,20 +225,6 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
 	m_css_margins.right  = el->get_property<css_length>(_margin_right_,  false, 0, offset(m_css_margins.right));
 	m_css_margins.top    = el->get_property<css_length>(_margin_top_,    false, 0, offset(m_css_margins.top));
 	m_css_margins.bottom = el->get_property<css_length>(_margin_bottom_, false, 0, offset(m_css_margins.bottom));
-	if (el->has_property(_margin_inline_start_))
-	{
-		auto& side = m_direction == direction_rtl ? m_css_margins.right : m_css_margins.left;
-		const auto side_offset = m_direction == direction_rtl
-			? offset(m_css_margins.right) : offset(m_css_margins.left);
-		side = el->get_property<css_length>(_margin_inline_start_, false, 0, side_offset);
-	}
-	if (el->has_property(_margin_inline_end_))
-	{
-		auto& side = m_direction == direction_rtl ? m_css_margins.left : m_css_margins.right;
-		const auto side_offset = m_direction == direction_rtl
-			? offset(m_css_margins.left) : offset(m_css_margins.right);
-		side = el->get_property<css_length>(_margin_inline_end_, false, 0, side_offset);
-	}
 
 	doc->cvt_units(m_css_margins.left,	 m_font_metrics, 0);
 	doc->cvt_units(m_css_margins.right,	 m_font_metrics, 0);
@@ -239,20 +235,6 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
 	m_css_padding.right  = el->get_property<css_length>(_padding_right_,  false, 0, offset(m_css_padding.right));
 	m_css_padding.top    = el->get_property<css_length>(_padding_top_,    false, 0, offset(m_css_padding.top));
 	m_css_padding.bottom = el->get_property<css_length>(_padding_bottom_, false, 0, offset(m_css_padding.bottom));
-	if (el->has_property(_padding_inline_start_))
-	{
-		auto& side = m_direction == direction_rtl ? m_css_padding.right : m_css_padding.left;
-		const auto side_offset = m_direction == direction_rtl
-			? offset(m_css_padding.right) : offset(m_css_padding.left);
-		side = el->get_property<css_length>(_padding_inline_start_, false, 0, side_offset);
-	}
-	if (el->has_property(_padding_inline_end_))
-	{
-		auto& side = m_direction == direction_rtl ? m_css_padding.left : m_css_padding.right;
-		const auto side_offset = m_direction == direction_rtl
-			? offset(m_css_padding.left) : offset(m_css_padding.right);
-		side = el->get_property<css_length>(_padding_inline_end_, false, 0, side_offset);
-	}
 
 	doc->cvt_units(m_css_padding.left,	 m_font_metrics, 0);
 	doc->cvt_units(m_css_padding.right,	 m_font_metrics, 0);
@@ -319,8 +301,6 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
 		m_border_image.repeat_y = (border_image_repeat) repeat[1];
 	}
 	m_border_image.fill = el->get_property<int>(__litehtml_border_image_fill_, false, 0, offset(m_border_image.fill)) != 0;
-	if (!m_border_image.source.empty())
-		doc->container()->load_image(m_border_image.source.c_str(), m_border_image.baseurl.c_str(), true);
 
 	m_outline.color = get_color_property(el, _outline_color_, false, m_color, offset(m_outline.color));
 	m_outline.style = (border_style) el->get_property<int>(_outline_style_, false, border_style_none, offset(m_outline.style));
@@ -405,7 +385,6 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
 	if (!m_list_style_image.empty())
 	{
 		m_list_style_image_baseurl = el->get_property<string>(_list_style_image_baseurl_, true, "", offset(m_list_style_image_baseurl));
-		doc->container()->load_image(m_list_style_image.c_str(), m_list_style_image_baseurl.c_str(), true);
 	}
 
 	m_order = el->get_property<int>(_order_, false, 0, offset(m_order));
@@ -772,10 +751,6 @@ void litehtml::css_properties::compute_background(const html_tag* el, const docu
 			case image::type_none:
 				break;
 			case image::type_url:
-				if (!image.url.empty())
-				{
-					doc->container()->load_image(image.url.c_str(), m_bg.m_baseurl.c_str(), true);
-				}
 				break;
 			case image::type_gradient:
 				doc->cvt_units(image.m_gradient.position_x, m_font_metrics, 0);

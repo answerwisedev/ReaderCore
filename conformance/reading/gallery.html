@@ -54,7 +54,7 @@ footer{margin-top:18px;padding:15px 0 26px;border-top:1px solid var(--rule);font
 <section>
 <h1 lang="en">The Bell at Low Tide</h1>
 <div class="switches">
-<label>排版<select id="engine"><option value="flow">逐页</option><option value="litehtml">连续切页</option></select></label>
+<label>断行<select id="strategy"><option value="greedy">逐行</option><option value="optimized">整段优化</option></select></label>
 <label>视口<select id="size"><option value="360">360 × 500</option><option value="640">640 × 500</option></select></label>
 <label>字号<select id="font"><option>18</option><option>26</option></select></label>
 </div>
@@ -78,7 +78,7 @@ footer{margin-top:18px;padding:15px 0 26px;border-top:1px solid var(--rule);font
 const data=/*DATA*/;
 const $=id=>document.getElementById(id), steps=new Map(data.steps.map(s=>[s.node,s]));
 const node=id=>data.nodes[id-1],mode=()=>Number($('note').checked)+2*Number($('ruby').checked);
-const profile=()=>data.views.find(p=>p.engine===$('engine').value&&p.fontSize===+$('font').value&&p.width===+$('size').value);
+const profile=()=>data.views.find(p=>p.strategy===$('strategy').value&&p.fontSize===+$('font').value&&p.width===+$('size').value);
 const labels={heading:'标题',paragraph:'正文',image:'图像',caption:'图注','note-reference':'注号',link:'链接',note:'脚注',ruby:'基字','ruby-text':'注音'};
 function kind(id){
  let value='';
@@ -180,7 +180,7 @@ $('back').onclick=()=>turn(-1);$('forward').onclick=()=>turn(1);
 $('prev').onclick=()=>jump(order()[order().indexOf(current)-1]);
 $('next').onclick=()=>jump(order()[order().indexOf(current)+1]);
 for(const id of ['note','ruby'])$(id).onchange=contents;
-for(const id of ['engine','font','size'])$(id).onchange=()=>jump(current);
+for(const id of ['strategy','font','size'])$(id).onchange=()=>jump(current);
 document.addEventListener('keydown',e=>{
  if(e.target.tagName==='SELECT'||e.altKey||e.metaKey||e.ctrlKey)return;
  const target={ArrowDown:'next',ArrowUp:'prev',ArrowLeft:'back',ArrowRight:'forward'}[e.key];

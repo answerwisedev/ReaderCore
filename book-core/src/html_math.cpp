@@ -10,7 +10,8 @@ namespace bookcore::html {
 std::string_view math_role_name(MathRole role) {
     static constexpr std::array names{
         "math", "mrow", "mi", "mn", "mo", "mtext", "msup", "msub", "msubsup",
-        "mfrac", "msqrt", "mroot", "mtable", "mtr", "mtd"
+        "mfrac", "msqrt", "mroot", "mtable", "mtr", "mtd",
+        "munder", "mover", "munderover", "mmultiscripts", "mfenced", "menclose"
     };
     return names.at(static_cast<unsigned>(role));
 }
@@ -18,7 +19,7 @@ std::string_view math_role_name(MathRole role) {
 std::string_view math_operand_name(MathOperand operand) {
     static constexpr std::array names{
         "expression", "item", "base", "subscript", "superscript", "numerator", "denominator",
-        "radicand", "degree", "matrix-row", "matrix-cell"
+        "radicand", "degree", "matrix-row", "matrix-cell", "underscript", "overscript"
     };
     return names.at(static_cast<unsigned>(operand));
 }
@@ -36,6 +37,10 @@ MathOperand branch(MathRole role, unsigned child) {
     case MathRole::Root: return child == 1 ? O::Radicand : O::Degree;
     case MathRole::Matrix: return O::MatrixRow;
     case MathRole::MatrixRow: return O::MatrixCell;
+    case MathRole::Under: return child == 1 ? O::Base : O::Underscript;
+    case MathRole::Over: return child == 1 ? O::Base : O::Overscript;
+    case MathRole::UnderOver: return child == 1 ? O::Base : child == 2 ? O::Underscript : O::Overscript;
+    case MathRole::Multiscripts: return child == 1 ? O::Base : O::Item;
     default: return O::Item;
     }
 }
@@ -54,7 +59,9 @@ MathNavigator::MathNavigator(const Scene& scene, std::size_t expression_index) {
     std::vector<Children> children(nodes.size());
     for (const auto& n : nodes) {
         const auto me = static_cast<std::uint32_t>(visits_.size() + 1);
-        if (n.parent >= me || (!n.parent && me > 1) || n.command_begin >= n.command_end ||
+        const bool blank = n.role == MathRole::MatrixCell || n.role == MathRole::MatrixRow;
+        if (n.parent >= me || (!n.parent && me > 1) || n.command_begin > n.command_end ||
+            (n.command_begin == n.command_end && !blank) ||
             n.command_end > scene.commands.size()) throw std::invalid_argument("Invalid formula address");
         auto& v = visits_.emplace_back(MathVisit{n.role, MathOperand::Expression, {}, n.bounds, n.parent});
         if (n.parent) {
@@ -85,11 +92,16 @@ MathNavigator::MathNavigator(const Scene& scene, std::size_t expression_index) {
     // A single bottom-up pass excludes generated ink from every ancestor.
     for (auto i = visits_.size(); i-- > 0;) {
         auto& v = visits_[i];
-        if (v.first_child) {
-            v.source.start = visits_[v.first_child - 1].source.start;
-            v.source.end = visits_[children[i].last - 1].source.end;
+        for (auto c = v.first_child; c; c = visits_[c - 1].next_sibling) {
+            const auto& part = visits_[c - 1].source;
+            if (!part.start.node) continue;
+            if (!v.source.start.node) v.source.start = part.start;
+            v.source.end = part.end;
         }
-        if (!v.source.start.node) throw std::invalid_argument("Missing formula text");
+        // Empty cells and fences, and what holds nothing else, have no text.
+        if (!v.source.start.node && (!i || (!v.first_child && v.role != MathRole::MatrixCell &&
+                                           v.role != MathRole::MatrixRow && v.role != MathRole::Fenced)))
+            throw std::invalid_argument("Missing formula text");
     }
 }
 

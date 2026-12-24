@@ -2,6 +2,8 @@
 #include "style.h"
 #include "css_parser.h"
 #include "internal.h"
+#include <array>
+#include <map>
 #include <set>
 #include <cmath>
 #include "html_tag.h"
@@ -354,7 +356,7 @@ void style::add_length_property(string_id name, css_token val, string keywords, 
 		add_parsed_property(name, property_value(length, important));
 }
 
-// Resolve a single component of a Flow shorthand. Validate the *whole*
+// Resolve a single component of a column shorthand. Validate the *whole*
 // declaration before setting either longhand, including after var() expansion.
 static property_value column_component(string_id name, const css_token_vector& value, bool important)
 {
@@ -393,14 +395,10 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	// processed so both spellings participate in one computed property.
 	if (name == _word_wrap_) name = _overflow_wrap_;
 	const auto raw_name = _s(name);
-	// EPUB-era logical aliases are retained until computed direction is known.
-	if (raw_name == "padding-start" || raw_name == "-webkit-padding-start") name = _padding_inline_start_;
-	else if (raw_name == "padding-end" || raw_name == "-webkit-padding-end") name = _padding_inline_end_;
-	else if (raw_name == "margin-start" || raw_name == "-webkit-margin-start") name = _margin_inline_start_;
-	else if (raw_name == "margin-end" || raw_name == "-webkit-margin-end") name = _margin_inline_end_;
+	if (add_logical_property(raw_name, value, baseurl, important, container)) return;
 	// Duokan/MiReader EPUB extensions found in the production corpus.  These
 	// are direct aliases of standard properties, not reader-style overrides.
-	else if (raw_name == "duokan-text-indent") name = _text_indent_;
+	if (raw_name == "duokan-text-indent") name = _text_indent_;
 	else if (raw_name == "duokan-text-decoration-width") name = _text_decoration_thickness_;
 	else if (raw_name == "duokan-text-decoration-color") name = _text_decoration_color_;
 	// CSS2 page-break aliases compute to the CSS Fragmentation properties.
@@ -443,9 +441,8 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	else if (raw_name == "-webkit-font-feature-settings" || raw_name == "-moz-font-feature-settings")
 		name = _font_feature_settings_;
 
-	const bool flow = container && container->flow_columns;
 	const bool deferred = has_var(value);
-	if (flow && (raw_name == "columns" || raw_name == "-webkit-columns" ||
+	if ((raw_name == "columns" || raw_name == "-webkit-columns" ||
 	             raw_name == "-moz-columns" || raw_name == "gap"))
 	{
 		// Reserve each longhand's place in the cascade now. Resolving the
@@ -467,19 +464,18 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 		else { component(_column_count_); component(_column_width_); }
 		return;
 	}
-	const bool fill = flow && (raw_name == "column-fill" || raw_name == "-webkit-column-fill" ||
+	const bool fill = (raw_name == "column-fill" || raw_name == "-webkit-column-fill" ||
 	                           raw_name == "-moz-column-fill");
 	if (fill) name = _id("column-fill");
-	// Flow uses one cascade slot for contemporary and EPUB-era spellings.
-	// Keep the horizontal render tree's interpretation of these properties intact.
+	// One cascade slot for contemporary and EPUB-era spellings.
 	const bool legacy_combine = raw_name == "-webkit-text-combine" || raw_name == "-epub-text-combine";
-	const bool combine = flow && (legacy_combine || raw_name == "text-combine-upright" ||
+	const bool combine = (legacy_combine || raw_name == "text-combine-upright" ||
 	                             raw_name == "-webkit-text-combine-upright" ||
 	                             raw_name == "-epub-text-combine-upright");
 	if (combine) name = _id("text-combine-upright");
-	if (flow && (raw_name == "-webkit-ruby-position" || raw_name == "-epub-ruby-position"))
+	if ((raw_name == "-webkit-ruby-position" || raw_name == "-epub-ruby-position"))
 		name = _ruby_position_;
-	if (flow && (raw_name == "-webkit-ruby-align" || raw_name == "-epub-ruby-align"))
+	if ((raw_name == "-webkit-ruby-align" || raw_name == "-epub-ruby-align"))
 		name = _ruby_align_;
 	if (deferred)
 	{
@@ -492,7 +488,7 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	css_token val = value.size() == 1 ? value[0] : css_token();
 	// nonempty if value is a single identifier
 	string ident = val.ident();
-	if (flow && raw_name == "text-spacing-trim")
+	if (raw_name == "text-spacing-trim")
 	{
 		if (is_one_of(ident, "normal", "space-all", "inherit", "initial", "unset"))
 			add_parsed_property(name, property_value(ident, important));
@@ -510,7 +506,7 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 			return;
 		return add_parsed_property(name, property_value(ident, important));
 	}
-	if (flow && (name == _ruby_position_ || name == _ruby_align_))
+	if (name == _ruby_position_ || name == _ruby_align_)
 	{
 		if (ident == "unset" || ident == "inherit") return inherit_property(name, important);
 		if (ident == "initial")
@@ -524,12 +520,11 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 			add_parsed_property(name, property_value(ident, important));
 		return;
 	}
-	if (flow && (ident == "initial" || ident == "unset") &&
+	if ((ident == "initial" || ident == "unset") &&
 	    is_one_of(name, _column_count_, _column_width_, _column_gap_))
 		return add_parsed_property(name, column_component(name, value, important));
-    // Preserve the author's writing direction in the cascade. The continuous
-    // horizontal backend still diagnoses vertical declarations, while the
-    // logical layout backend consumes the resolved keyword.
+    // Preserve the author's writing direction in the cascade. The layout
+    // consumes the resolved keyword.
     if (raw_name == "writing-mode" || raw_name == "-webkit-writing-mode" ||
         raw_name == "-epub-writing-mode")
     {
@@ -660,9 +655,9 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 		return inherit_property(name, important);
 	if (is_one_of(name, _break_before_, _break_after_, _break_inside_))
 	{
-		if (flow && ident == "avoid-column")
+		if (ident == "avoid-column")
 			return add_parsed_property(name, property_value(int(fragmentation_break_avoid_column), important));
-		if (flow && name != _break_inside_ && ident == "column")
+		if (name != _break_inside_ && ident == "column")
 			return add_parsed_property(name, property_value(int(fragmentation_break_column), important));
 		if (ident == "initial" || ident == "unset" || ident == "auto")
 			return add_parsed_property(name, property_value(int(fragmentation_break_auto), important));
@@ -805,9 +800,12 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	{
 		int index = value_index(ident, text_justify_strings);
 		// Historical EPUB generators use values from early CSS Text drafts and
-		// Microsoft implementations. Their ideographic/distributed behavior maps
-		// to the modern inter-character value for horizontal BookCore layout.
-		if (ident == "inter-ideograph" || ident == "inter-cluster" || ident == "distribute")
+		// Microsoft implementations. inter-ideograph and inter-cluster open the
+		// gaps of scripts without word spaces, never those between the letters
+		// of a word, as auto does. distribute is the older inter-character.
+		if (ident == "inter-ideograph" || ident == "inter-cluster")
+			index = text_justify_auto;
+		if (ident == "distribute")
 			index = text_justify_inter_character;
 		if (index >= 0)
 			add_parsed_property(name, property_value(index, important));
@@ -910,8 +908,6 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	case _padding_right_:
 	case _padding_top_:
 	case _padding_bottom_:
-	case _padding_inline_start_:
-	case _padding_inline_end_:
 		return add_length_property(name, val, "", f_length_percentage|f_positive, important);
 
 	// auto | <length-percentage>  https://developer.mozilla.org/en-US/docs/Web/CSS/left
@@ -923,8 +919,6 @@ void style::add_property(string_id name, const css_token_vector& value, const st
 	case _margin_right_:
 	case _margin_top_:
 	case _margin_bottom_:
-	case _margin_inline_start_:
-	case _margin_inline_end_:
 		return add_length_property(name, val, "auto", f_length_percentage, important);
 
 	// auto | min-content | max-content | fit-content | <length-percentage [0,∞]>   https://developer.mozilla.org/en-US/docs/Web/CSS/width#formal_syntax
@@ -2532,17 +2526,180 @@ void style::parse_align_self(string_id name, const css_token_vector& tokens, boo
 
 void style::add_parsed_property( string_id name, const property_value& propval )
 {
+	const auto order = m_fixed_order ? *m_fixed_order : m_next_order++;
 	auto prop = m_properties.find(name);
-	if (prop != m_properties.end())
-	{
-		if (!prop->second.m_important || (propval.m_important && prop->second.m_important))
-		{
-			prop->second = propval;
-		}
-	}
+	if (prop == m_properties.end())
+		prop = m_properties.emplace(name, propval).first;
+	else if (!prop->second.m_important || propval.m_important)
+		prop->second = propval;
 	else
+		return;
+	prop->second.m_order = order;
+}
+
+namespace
+{
+// The four sides of a box property, clockwise from the top, and the same
+// property by side of the text flow: inline start and end, block start and end.
+struct box_sides
+{
+	string_id physical[4];
+	string_id logical[4];
+};
+
+const std::vector<box_sides>& box_properties()
+{
+	static const auto list = [] {
+		std::vector<box_sides> all;
+		const auto add = [&](const string& before, const string& logical_before, const string& after) {
+			box_sides sides;
+			const char* physical[] = {"top", "right", "bottom", "left"};
+			const char* logical[] = {"inline-start", "inline-end", "block-start", "block-end"};
+			for (int i = 0; i < 4; i++)
+			{
+				sides.physical[i] = _id(before + physical[i] + after);
+				sides.logical[i] = _id(logical_before + logical[i] + after);
+			}
+			all.push_back(sides);
+		};
+		add("margin-", "margin-", "");
+		add("padding-", "padding-", "");
+		add("", "inset-", "");
+		add("border-", "border-", "-width");
+		add("border-", "border-", "-style");
+		add("border-", "border-", "-color");
+		return all;
+	}();
+	return list;
+}
+
+// Sizes: horizontal, vertical, inline, block.
+const std::vector<std::array<string_id, 4>>& size_properties()
+{
+	static const std::vector<std::array<string_id, 4>> list{
+		{_width_, _height_, _id("inline-size"), _id("block-size")},
+		{_min_width_, _min_height_, _id("min-inline-size"), _id("min-block-size")},
+		{_max_width_, _max_height_, _id("max-inline-size"), _id("max-block-size")}};
+	return list;
+}
+
+// A logical longhand and the physical property with the same syntax.
+const std::map<string, std::pair<string_id, string_id>>& logical_longhands()
+{
+	static const auto map = [] {
+		std::map<string, std::pair<string_id, string_id>> all;
+		for (const auto& sides : box_properties())
+			for (const auto id : sides.logical) all[_s(id)] = {id, sides.physical[0]};
+		for (const auto& size : size_properties())
+			for (int i = 2; i < 4; i++) all[_s(size[i])] = {size[i], size[0]};
+		// WebKit names from the time of EPUB 3.
+		for (const string box : {"margin-", "padding-"})
+			for (const string prefix : {"", "-webkit-"})
+			{
+				all[prefix + box + "start"] = all[box + "inline-start"];
+				all[prefix + box + "end"] = all[box + "inline-end"];
+				all[prefix + box + "before"] = all[box + "block-start"];
+				all[prefix + box + "after"] = all[box + "block-end"];
+			}
+		return all;
+	}();
+	return map;
+}
+} // namespace
+
+bool style::add_logical_property(const string& name, const css_token_vector& value, const string& baseurl, bool important, document_container* container)
+{
+	if (name.find("inline") == string::npos && name.find("block") == string::npos && name.find("inset") == string::npos &&
+		name.find("margin-") == string::npos && name.find("padding-") == string::npos)
+		return false;
+	const auto store = [&](string_id id, const property_value& parsed) {
+		m_has_logical = true;
+		add_parsed_property(id, parsed);
+	};
+	const auto& longhands = logical_longhands();
+	if (const auto known = longhands.find(name); known != longhands.end())
 	{
-		m_properties[name] = propval;
+		const auto [id, physical] = known->second;
+		if (has_var(value))
+		{
+			store(id, property_value(value, important, true));
+			return true;
+		}
+		style parsed;
+		parsed.add_property(physical, value, baseurl, important, container);
+		if (const auto& result = parsed.get_property(physical); !result.is<invalid>()) store(id, result);
+		return true;
+	}
+
+	const bool border = name == "border-inline" || name == "border-block";
+	const bool border_side = name == "border-inline-start" || name == "border-inline-end" ||
+		name == "border-block-start" || name == "border-block-end";
+	const bool pair = is_one_of(name, "margin-inline", "margin-block", "padding-inline", "padding-block", "inset-inline", "inset-block",
+		"border-inline-width", "border-inline-style", "border-inline-color", "border-block-width", "border-block-style", "border-block-color");
+	if (!border && !border_side && !pair && name != "inset") return false;
+	if (has_var(value))
+	{
+		add_parsed_property(_id(name), property_value(value, important, true));
+		return true;
+	}
+	if (border || border_side)
+	{
+		style parsed;
+		parsed.add_property(_border_left_, value, baseurl, important, container);
+		for (const string part : {"-width", "-style", "-color"})
+		{
+			const auto& result = parsed.get_property(_id("border-left" + part));
+			if (result.is<invalid>()) continue;
+			if (border_side) store(_id(name + part), result);
+			else for (const string end : {"-start", "-end"}) store(_id(name + end + part), result);
+		}
+		return true;
+	}
+	if (name == "inset")
+	{
+		if (value.size() > 4) return true;
+		const string_id sides[] = {_top_, _right_, _bottom_, _left_};
+		for (size_t i = 0; i < 4; i++)
+		{
+			const size_t from = i < value.size() ? i : i == 3 && value.size() > 1 ? 1 : i == 2 || value.size() == 1 ? 0 : i % value.size();
+			add_property(sides[i], css_token_vector{value[from]}, baseurl, important, container);
+		}
+		return true;
+	}
+	if (value.size() > 2) return true;
+	// "margin-inline", "border-inline-width": the side follows the axis.
+	const auto axis = name.find("inline") != string::npos ? name.find("inline") + 6 : name.find("block") + 5;
+	add_property(_id(name.substr(0, axis) + "-start" + name.substr(axis)), css_token_vector{value.front()}, baseurl, important, container);
+	add_property(_id(name.substr(0, axis) + "-end" + name.substr(axis)), css_token_vector{value.back()}, baseurl, important, container);
+	return true;
+}
+
+void style::resolve_logical(css_direction direction, writing_mode mode)
+{
+	if (!m_has_logical) return;
+	const auto apply = [&](string_id physical, string_id logical) {
+		const auto from = m_properties.find(logical);
+		if (from == m_properties.end()) return;
+		const auto to = m_properties.find(physical);
+		if (to != m_properties.end())
+		{
+			const auto &a = to->second, &b = from->second;
+			if (a.m_important != b.m_important ? a.m_important : a.m_order > b.m_order) return;
+		}
+		m_properties[physical] = from->second;
+	};
+	const bool vertical = mode != writing_mode_horizontal_tb;
+	const bool rtl = direction == direction_rtl;
+	enum { top, right, bottom, left };
+	const int start = vertical ? (rtl ? bottom : top) : (rtl ? right : left);
+	const int before = !vertical ? top : mode == writing_mode_vertical_rl ? right : left;
+	const int flow[4] = {start, (start + 2) % 4, before, (before + 2) % 4};
+	for (const auto& sides : box_properties())
+		for (int i = 0; i < 4; i++) apply(sides.physical[flow[i]], sides.logical[i]);
+	for (const auto& size : size_properties())
+	{
+		apply(size[vertical ? 1 : 0], size[2]);
+		apply(size[vertical ? 0 : 1], size[3]);
 	}
 }
 
@@ -2560,10 +2717,16 @@ void style::remove_property( string_id name, bool important )
 
 void style::combine(const style& src)
 {
+	const auto base = m_next_order;
 	for (const auto& property : src.m_properties)
 	{
+		const auto order = base + property.second.m_order;
+		m_fixed_order = &order;
 		add_parsed_property(property.first, property.second);
 	}
+	m_fixed_order = nullptr;
+	m_next_order = base + src.m_next_order;
+	m_has_logical |= src.m_has_logical;
 }
 
 const property_value& style::get_property(string_id name) const
@@ -2645,6 +2808,10 @@ void style::subst_vars(const html_tag* el)
 	{
 		if (prop.second.m_has_var)
 		{
+			// The result keeps its place in the cascade.
+			const auto order = prop.second.m_order;
+			struct fixed { const unsigned*& at; ~fixed() { at = nullptr; } } keep{m_fixed_order};
+			m_fixed_order = &order;
 			auto& value = prop.second.get<css_token_vector>();
 			subst_vars_(prop.first, value, el);
 			if (prop.second.m_syntax == property_value::pending_syntax::column_shorthand)

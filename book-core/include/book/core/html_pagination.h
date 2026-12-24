@@ -11,22 +11,6 @@
 
 namespace bookcore::html {
 
-struct RepeatedTableHeader {
-	std::uint32_t table_id = 0;
-	float source_top = 0;
-	float source_bottom = 0;
-	float destination_top = 0;
-	bool operator==(const RepeatedTableHeader&) const = default;
-};
-
-struct RepeatedTableFooter {
-	std::uint32_t table_id = 0;
-	float source_top = 0;
-	float source_bottom = 0;
-	float destination_top = 0;
-	bool operator==(const RepeatedTableFooter&) const = default;
-};
-
 /**
  * An EPUB footnote promoted into the bottom of the page which contains its
  * noteref. The source rectangle still belongs to an immutable continuous scene;
@@ -70,12 +54,6 @@ struct PageSlice {
 	bool forced = false;
 	// True when an author break-before/after rule required this page end.
 	bool required = false;
-	// Source header bands to replay before this page's continued table rows.
-	// Continuous scrolling ignores this list; a paged presenter consumes it.
-	std::vector<RepeatedTableHeader> repeated_table_headers;
-	// Source footer bands to replay below a continued table fragment. The
-	// destination is page-local and already accounts for the bottom inset.
-	std::vector<RepeatedTableFooter> repeated_table_footers;
 	// Local or cross-resource footnotes referenced by this source slice. A long note is
 	// represented by contiguous source rectangles on successive pages. Their
 	// content is never reshaped or copied into a platform-specific text model.
@@ -100,9 +78,6 @@ struct PageSlice {
 
 enum class PageFragmentKind : std::uint8_t {
 	Body,
-	RepeatedTableHeader,
-	RepeatedTableFooter,
-	TableFragmentEdge,
 	Footnote,
 };
 
@@ -114,13 +89,9 @@ enum class PageFragmentKind : std::uint8_t {
  */
 struct PagePaintFragment {
 	PageFragmentKind kind = PageFragmentKind::Body;
-	std::uint32_t table_id = 0;
-	// Logical continuous-scene boundary whose already-resolved border paint is
-	// replayed. Zero for ordinary body/header/footer fragments.
-	float source_edge_y = 0;
 	Box source;
 	Box destination;
-	// Zero for body/table fragments and local notes; positive for a source box
+	// Zero for body fragments and local notes; positive for a source box
 	// in PageSourceScene with the matching id.
 	std::uint32_t source_scene = 0;
 	bool operator==(const PagePaintFragment&) const = default;
@@ -130,9 +101,7 @@ struct PageComposition {
 	float width = 0;
 	float height = 0;
 	Box content_clip;
-	// Paint order: body first, followed by exact table-edge repairs and repeated
-	// bands. Repairs reuse resolved display-list commands rather than inventing
-	// a generic border.
+	// Paint order: body first, followed by footnotes.
 	std::vector<PagePaintFragment> fragments;
 	bool operator==(const PageComposition&) const = default;
 };
@@ -225,18 +194,14 @@ private:
 // remain later work. Side-specific author breaks insert semantic blank sheets
 // according to progression/first-page-side. Local and host-resolved cross-resource
 // footnotes may continue across pages, including footnote-only tail pages after
-// the body scene is exhausted. Table header/footer continuation is emitted as
-// source geometry rather than duplicated commands, allowing each platform
-// presenter to replay the same display list.
+// the body scene is exhausted.
+// Tables which continue on another page are laid out by the page cursor.
 [[nodiscard]] std::vector<PageSlice> paginate_continuous_scene(
 	const Scene& scene, const PaginationConfig& config,
 	const std::vector<PageSourceScene>& source_scenes = {},
 	const std::vector<ResolvedPageFootnote>& resolved_footnotes = {});
 
-// Resolves one PageSlice into platform-neutral paint fragments. Table bands
-// retain their exact horizontal table clip, including intrinsically wide
-// tables; the host applies its existing horizontal-scroll transform while
-// replaying the referenced continuous display list.
+// Resolves one PageSlice into platform-neutral paint fragments.
 [[nodiscard]] PageComposition compose_page(
 	const Scene& scene, const PageSlice& page, const PaginationConfig& config,
 	const std::vector<PageSourceScene>& source_scenes = {});

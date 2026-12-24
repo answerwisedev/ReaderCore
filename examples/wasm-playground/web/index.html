@@ -55,8 +55,8 @@
 
       <div class="telemetry" aria-label="Live engine telemetry">
         <div class="metric">
-          <span class="metric-label">Engine</span>
-          <span class="metric-value" id="stat-engine">&mdash;</span>
+          <span class="metric-label">Diagnostics</span>
+          <span class="metric-value" id="stat-diagnostics">&mdash;</span>
         </div>
         <div class="metric">
           <span class="metric-label">Writing Mode</span>
@@ -122,15 +122,6 @@
             <select id="ctrl-paragraph">
               <option value="optimized">Optimized (Knuth-Plass)</option>
               <option value="greedy">Greedy</option>
-            </select>
-          </label>
-
-          <label class="control">
-            <span>Layout Lane</span>
-            <select id="ctrl-engine">
-              <option value="auto">Auto (Flow &rarr; Rich)</option>
-              <option value="flow">Flow Only</option>
-              <option value="rich">Rich Fallback (litehtml)</option>
             </select>
           </label>
 

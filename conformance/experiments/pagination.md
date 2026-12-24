@@ -19,8 +19,8 @@ To inspect a page and its source geometry, generate a book and write the
 results outside the source tree.
 
 ```sh
-python3 conformance/experiments/build.py /tmp/flow-books
-book=/tmp/flow-books/tide-notebook.epub
+python3 conformance/experiments/build.py /tmp/books
+book=/tmp/books/tide-notebook.epub
 build/examples/reader-render "$book" --spine 1 --page 6 --width 360 --height 540 \
     --resume --cache-replay --output diary.png --json diary.json
 build/examples/reader-render "$book" --spine 2 --width 960 --height 260 \

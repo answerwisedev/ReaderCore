@@ -77,7 +77,7 @@ easier to inspect.
   matrix columns and stretched parentheses. Increasing the type size must
   grow every expression in both dimensions.
 * Every run checks cache replay, the first-page preview, physical page
-  restoration and a fresh Flow cursor at each non-final content boundary.
+  restoration and a fresh page cursor at each non-final content boundary.
   The first-page image and geometry must agree with a cold render of the
   same layout. Page counts may change with line breaking.
 * Six saved quotes cover the chapter, prose with an inline multiplication,

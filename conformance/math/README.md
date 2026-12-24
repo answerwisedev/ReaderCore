@@ -30,11 +30,9 @@ a page directly and inspect its source ranges, use
   --resume --cache-replay --output page.png --json page.json
 ```
 
-Both `--paragraph greedy` and `--paragraph optimized` opt into Flow. The
-[default rich renderer](../publication/README.md#inline-fractions) has a
-separate implementation for simple fractions.
+Both paragraph strategies support formulas.
 
-## What Flow handles
+## What layout handles
 
 | Content | Behavior |
 | --- | --- |
@@ -42,7 +40,14 @@ separate implementation for simple fractions.
 | `mi`, `mn`, `mo`, `mtext` | Plain-text tokens, glyph fallback, whitespace normalization, mathematical italic for eligible single Latin identifiers, spacing for common operators and stretching for selected fences. |
 | `msup`, `msub`, `msubsup`, `mfrac` | Script levels, italic correction, joint script clearance, numerator and denominator positions and a fraction rule. |
 | `msqrt`, `mroot` | Radical over a row or indexed root, with a degree placed clear of the sign. |
-| `mtable`, `mtr`, `mtd` | Rectangular matrices with centered cells, shared row baselines and enclosing fences. |
+| `munder`, `mover`, `munderover` | Limits above and below, stretched arrows, braces and bars, and big operators that move their limits beside them in running text. |
+| `mmultiscripts` | Scripts before and after a base, with absent ones left out. |
+| `mfenced`, `menclose` | Generated fences and separators, also around nothing; boxes, strikes and radicals. This ink has no source text. |
+| `mtable`, `mtr`, `mtd` | Matrices with aligned, empty and spanning cells, shared row baselines, spacing, lines, a frame and enclosing fences. |
+| `mstyle`, `mpadded`, `merror`, `maction`, `ms`, `mspace`, `mphantom` | Rows, text or space. Unknown attributes are ignored. |
+
+A formula without any text, such as a single empty `mfenced`, is shown as
+plain content, because positions in a book are positions in its text.
 
 An expression is an indivisible item. A short last line, float or page
 remainder can move it to another line, column or page. Only a formula too
@@ -53,7 +58,7 @@ Each trial uses the text engine's 26.6 size grid and reruns glyph selection.
 The primary face supplies [OpenType MATH](https://learn.microsoft.com/en-us/typography/opentype/spec/math)
 constants when available. The [font API](../../book-core/include/book/core/text_engine.h)
 also exposes variants, assemblies, advances and italic corrections. The
-[layout code](../../book-core/src/html_flow_math.cpp) uses a subset of those
+[layout code](../../book-core/src/html_page_math.cpp) uses a subset of those
 values and fallback metrics informed by [MathML Core](https://www.w3.org/TR/mathml-core/).
 Use a math face such as the [test font](fonts/README.md) for the intended
 design. Without a MATH table, spacing depends on the face's x-height and
@@ -109,17 +114,17 @@ checkpoints from the book.
   [The radical fixture](radicals.xhtml) verifies the generated outlines
   with a face missing the square root glyph. The output directory
   contains page PNGs and the measurements in `report.json`.
-* [Native tests](../../book-core/tests/html_flow_math_test.cpp) cover both
+* [Native tests](../../book-core/tests/html_page_math_test.cpp) cover both
   breaking strategies, hit testing, projected scenes, ordinary links,
   invisible operators, whitespace and missing glyphs.
-  [Input tests](../../book-core/tests/html_flow_math_dom_test.cpp) and
+  [Input tests](../../book-core/tests/html_page_math_dom_test.cpp) and
   [font tests](../../book-core/tests/math_metrics_test.cpp) check parsing
   limits and the pinned font's MATH data.
 
 This subset is for horizontal body text. It excludes RTL math, vertical
 formulas, formula line breaking, formulas inside ruby, table cells, captions
 or footnotes, spanning matrix cells, general operator attributes and
-arbitrary MathML styling. Unsupported structures can reject the Flow input.
+arbitrary MathML styling. Unsupported structures fall back to plain content.
 Each formula is limited to 64 levels, 4,096 nodes and 256 KiB of text,
 with at most 16 KiB per token. Each matrix is limited to 64 rows, 64 columns
 and 1,024 cells. Hosts provide fonts, localized speech, accessibility

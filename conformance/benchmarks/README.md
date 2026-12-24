@@ -76,7 +76,7 @@ that an arbitrary paginated page is stable. These runs exercise generated Englis
 prose, leave OS file caches intact and include host allocations. Device startup,
 large real books, disk cache hits and interactive page turns need separate runs.
 
-## Flow page latency and retained paint
+## Page latency and retained paint
 
 Run on macOS or Linux with tests, examples, HTML, text and bidi enabled.
 Keep a copy of an earlier Release renderer for the optional comparison.
@@ -85,7 +85,7 @@ Keep a copy of an earlier Release renderer for the optional comparison.
 python3 conformance/benchmarks/first_page.py build-reference/examples/reader-render
 python3 conformance/benchmarks/first_page.py build-reference/examples/reader-render \
   --before /path/to/prior/reader-render --output first-page.json
-python3 conformance/benchmarks/stream.py build-reference/book-core/book_core_flow_test --output stream.json
+python3 conformance/benchmarks/stream.py build-reference/book-core/book_core_page_test --output stream.json
 ~~~
 
 Each measured mode gets one warmup and 20 fresh processes by default.
@@ -94,7 +94,7 @@ no hardware-specific thresholds. These synthetic inputs deliberately
 exercise repeated words and glyphs. They do not estimate an average library.
 
 The first benchmark fills a page with ten explicit lines and follows it
-with a long paragraph. It compares old and new Flow preview times on the
+with a long paragraph. It compares old and new preview times on the
 same complete layout, then measures a first-page-only run separately.
 It checks the first PNG and full command geometry, including source ranges.
 The renderer still parses and styles the chapter. If room for the first

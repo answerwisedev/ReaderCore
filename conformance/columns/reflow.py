@@ -44,7 +44,7 @@ def inspect(scene, source, inset, notes, quote, vertical, count, fill):
     pages = scene["pages"]
     require(scene["writingMode"] == ("vertical-rl" if vertical else "horizontal-tb"), "Wrong writing mode")
     require(not scene["warnings"] and scene["cacheBytes"] and scene["previewCommands"], scene["warnings"])
-    require(scene["resumes"] == len(pages) and scene["flowResumes"] == len(pages) - 1, "Skipped resume")
+    require(scene["resumes"] == len(pages) and scene["pageResumes"] == len(pages) - 1, "Skipped resume")
     require(len(pages) == 1 or scene["earlyPreview"], "Late preview")
     require(all(not p["forced"] and not p["blank"] and not p["footnotes"] for p in pages),
             "Clipping, blank or duplicate footnote")
@@ -101,7 +101,7 @@ def inspect(scene, source, inset, notes, quote, vertical, count, fill):
         if foot and group.get("body"):
             require(max(t["y"] + t["height"] for t in group["body"]) <= min(t["y"] for t in foot) + .02,
                     "Body overlaps a note in the same column")
-    return dict(pages=len(pages), flowResumes=scene["flowResumes"], occupied=len(scene["flowFragments"]),
+    return dict(pages=len(pages), pageResumes=scene["pageResumes"], occupied=len(scene["columnFragments"]),
                 columns=scene["columns"], selectionSlots=[divmod(i, count) for i in sorted(covered)], notes=spans)
 
 
@@ -136,7 +136,7 @@ def run(exe, work):
     require(sha256(exe.read_bytes()).hexdigest() == digest, "Renderer changed during measurement")
     spans = [span for r in runs for span in r["notes"].values()]
     return dict(rendererSHA256=digest, sources=sources, selections=selections, cases=len(runs),
-                pages=sum(r["pages"] for r in runs), flowResumes=sum(r["flowResumes"] for r in runs),
+                pages=sum(r["pages"] for r in runs), pageResumes=sum(r["pageResumes"] for r in runs),
                 occupied=sum(r["occupied"] for r in runs), crossColumns=sum(len(r["selectionSlots"]) > 1 for r in runs),
                 crossPages=sum(len({i for i, _ in r["selectionSlots"]}) > 1 for r in runs),
                 notes=len(spans), continuedNotes=sum(len(span) > 1 for span in spans), runs=runs)

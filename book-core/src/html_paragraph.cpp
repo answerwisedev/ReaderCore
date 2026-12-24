@@ -21,6 +21,7 @@ struct Point {
     const Discretionary* cut = nullptr;
     std::size_t index = 0;
     double adjacent_space = 0;
+    double hang = 0;
 };
 
 std::vector<Point> points(std::span<const ParagraphItem> items) {
@@ -42,6 +43,10 @@ std::vector<Point> points(std::span<const ParagraphItem> items) {
             width -= join;
             result.back().after -= join;
         }
+        if (item.lead != 0) {
+            if (!(item.lead > 0 && item.lead <= item.width)) throw std::invalid_argument("Invalid opening trim");
+            if (i && result.back().end == LineEnd{i} && !items[i - 1].mandatory) result.back().after += item.lead;
+        }
         std::size_t index = 0;
         const auto separator = i + 1 < items.size() && items[i + 1].space ? items[i + 1].width :
                                i && items[i - 1].space ? items[i - 1].width : 0.f;
@@ -57,6 +62,12 @@ std::vector<Point> points(std::span<const ParagraphItem> items) {
         if (!required && (items[i + 1].space || items[i + 1].mandatory)) continue;
         result.push_back({{i + 1}, width - trimmed, width, space - trimmed, space,
                           required, !required && !item.break_after});
+        if (!required) result.back().hang = item.space && i ? items[i - 1].hang : item.hang;
+        if (item.tail != 0 && !required) {
+            if (!(item.tail > 0)) throw std::invalid_argument("Invalid hyphen");
+            result.back().before += item.tail;
+            result.back().end.mark = true;
+        }
     }
     return result;
 }
@@ -134,8 +145,8 @@ double demerit(const Point& start, const Point& end, double available, double us
     return cost;
 }
 
-float line_width(const LineOptions& options, std::size_t line) {
-    return line < options.measures.size() ? options.measures[line] : options.width;
+double line_width(const LineOptions& options, std::size_t line) {
+    return (line < options.measures.size() ? options.measures[line] : options.width) + line_rounding;
 }
 
 struct State {
@@ -193,7 +204,8 @@ bool optimized(std::span<const Point> points, const LineOptions& options, LinePl
             }
             if (plan.stats.candidates++ % 256 == 0 && cancel) cancel();
             const auto& end = points[j];
-            const auto used = measure(start, end);
+            const auto natural = measure(start, end);
+            const auto used = std::max(natural - end.hang, std::min(natural, double(available)));
             const auto shrink = options.justify && !end.required ?
                                 max_space_shrink * (end.space_before - start.space_after) : 0.;
             if (used - shrink <= available || (i == 0 && used <= width &&
@@ -240,6 +252,12 @@ bool optimized(std::span<const Point> points, const LineOptions& options, LinePl
         plan.stats.fallback = ParagraphFallback::NoPath;
         return false;
     }
+    if (options.limit > options.width)
+        for (auto path = complete.path; path; path = paths[path].previous)
+            if (points[paths[path].point].emergency) {
+                plan.stats.fallback = ParagraphFallback::NoPath;
+                return false;
+            }
     for (auto path = complete.path; path; path = paths[path].previous)
         plan.lines.push_back(points[paths[path].point].end);
     std::reverse(plan.lines.begin(), plan.lines.end());
@@ -252,18 +270,26 @@ void greedy(std::span<const Point> points, const LineOptions& options, LinePlan&
         const auto& start = points[i];
         const auto available = line_width(options, plan.lines.size()) - (i == 0 ? options.indent : 0);
         auto legal = i, last = i;
-        for (auto j = i + 1; j < points.size(); ++j) {
-            if (plan.stats.candidates++ % 256 == 0 && cancel) cancel();
-            const auto& end = points[j];
-            if (measure(start, end) > available) {
-                if (end.end.byte) continue;
-                if (last == i) last = j;
-                break;
+        const auto search = [&](bool overflows) {
+            for (auto j = i + 1; j < points.size(); ++j) {
+                if (plan.stats.candidates++ % 256 == 0 && cancel) cancel();
+                const auto& end = points[j];
+                if (overflows && end.emergency && !end.required && j + 1 < points.size()) continue;
+                const auto used = measure(start, end) - end.hang;
+                if (used > available) {
+                    // A word that runs out does so up to its first break.
+                    if (end.end.byte && !(overflows && last == i)) continue;
+                    if (last == i && (!overflows || used <= options.limit)) last = j;
+                    break;
+                }
+                last = j;
+                if (!end.emergency) legal = j;
+                if (end.required) break;
             }
-            last = j;
-            if (!end.emergency) legal = j;
-            if (end.required) break;
-        }
+        };
+        // The rest of a run that was too long stays within its lines.
+        if (options.limit > available && !start.emergency) search(true);
+        if (last == i) search(false);
         if (last == i) throw std::logic_error("No paragraph progress");
         i = legal != i ? legal : last;
         plan.lines.push_back(points[i].end);
@@ -275,7 +301,7 @@ void greedy(std::span<const Point> points, const LineOptions& options, LinePlan&
 LinePlan plan_lines(std::span<const ParagraphItem> items, const LineOptions& options,
                     const std::function<void()>& cancel) {
     if (!(options.width > 0) || !std::isfinite(options.width) ||
-        !std::isfinite(options.indent) || options.indent < 0 || options.indent > options.width)
+        !std::isfinite(options.indent) || options.indent > options.width)
         throw std::invalid_argument("Invalid paragraph measure");
     for (float width : options.measures)
         if (!std::isfinite(width) || width < 0)

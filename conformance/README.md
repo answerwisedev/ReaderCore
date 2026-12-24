@@ -26,6 +26,7 @@ native checks are registered in CTest when tests and examples are enabled.
 
 | Suite | What it checks |
 |---|---|
+| [M0 migration](../docs/M0_BASELINE_zh.md) | Pinned layout cases, forced engine comparisons, reader routing and deterministic resume checks. Optional local EPUB and WPT runs. |
 | [Illustrated pages](layout/README.md) | Left and right floats, clear, inline images, captions and a journal page. Optional Chromium and WebKit comparison. |
 | [Illustrated EPUB](illustrated/README.md) | Deferred figures, cross-page wrapping, clearance, source positions and cold resumes after reflow. Includes an offline gallery and a nine-size stress test. |
 | [Tables](tables/README.md) | Automatic and fixed column widths, merged cells, repeated headings, split rows, early pages, copy and interrupted layout. |
@@ -35,7 +36,7 @@ native checks are registered in CTest when tests and examples are enabled.
 | [Nested blocks](nested/README.md) | Containing widths, margins, interrupted borders, floats and anchors in nested chapters. |
 | [Vertical notes](vertical/notes.py) | Citation placement, long notes, backlinks, continuous reflow, UTF-8 mapping and quote recovery. |
 | [Vertical typography](vertical/README.md) | Inline horizontal dates, contextual punctuation, paired ruby, partial highlights and a comparison with Chromium and WebKit. |
-| [MathML in horizontal Flow](math/README.md) | Inline and display equations, scripts, fractions, roots, matrix geometry, source selections, OpenType MATH and browser comparisons. Includes an [offline EPUB viewer](math/field.md). |
+| [MathML](math/README.md) | Inline and display equations, scripts, fractions, roots, matrix geometry, source selections, OpenType MATH and browser comparisons. Includes an [offline EPUB viewer](math/field.md). |
 | [Physical pages](sides/README.md) | EPUB progression, recto and verso openings, left and right pages, blank spacers and spread composition. |
 | [Fixed-layout EPUB](fixed/README.md) | XHTML and SVG viewports, panoramic spreads, letterboxing, link targets and selections across documents. |
 | [EPUB navigation](navigation/README.md) | Locate the same print marker, chapter and subsection after changing font size or switching between reflow and fixed pages. |
@@ -43,7 +44,7 @@ native checks are registered in CTest when tests and examples are enabled.
 | [Media overlays](overlays/README.md) | Bind SMIL clips to XHTML and SVG targets, seek an actual MP3, follow a passage across a page break and change text size during playback. |
 | [Multilingual](multilingual/README.md) | Chinese punctuation, mixed scripts, Arabic numbers, ruby and nested languages. |
 | [Typography](typography/README.md) | Six-language hyphenation, word spacing, alternative line breaks, Arabic joining, mixed-direction selection and quote recovery. |
-| [Publication](publication/README.md) | Rich layout checks for justification, page breaks, repeated table headers, notes, SVG plates, simple inline fractions and annotations after reflow. |
+| [Publication](publication/README.md) | Checks for justification, page breaks, repeated table headers, notes, SVG plates, simple inline fractions and annotations after reflow. |
 | [EPUB](books/README.md) | Build the same local book twice and exercise each spine item. |
 | [Experimental EPUBs](experiments/README.md) | Japanese vertical text, selectable ruby, page checkpoints, resource changes, cross-page notes, captions and two-page spreads. |
 | [Performance](benchmarks/README.md) | A chapter with an unchanged prefix and ten times as many paragraphs. |

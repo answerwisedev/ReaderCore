@@ -17,7 +17,7 @@ from source_map import SHY, mapped, require
 from streaks import benchmark as multilingual_benchmark
 
 
-STRATEGIES = ("rich", "greedy", "optimized")
+STRATEGIES = ("greedy", "optimized")
 QUOTE = "weight of its reputation.\nAt four o’clock the telephone"
 COMPOUND = "Donaudampfschifffahrtsgesellschaft"
 
@@ -40,19 +40,18 @@ def inspect(scene, html):
             if key == "manual":
                 require(raw[:end].decode().endswith(SHY), "Manual mode added an automatic break")
             require(key != "literal", "Hyphenation disabled in #literal")
-    if scene["layoutEngine"] == "flow":
-        stats = scene["paragraphStats"]
-        require(len(stats) == len(counts), "Missing paragraph counters")
-        for (key, count), stat in zip(counts.items(), stats):
-            require(stat["lines"] == count and stat["hyphens"] == len(breaks[key]),
-                    f"Inconsistent counters for {key}, {stat}")
-            require(stat["candidates"] > 0 and not stat["fallback"], f"Unexpected fallback {key}, {stat}")
+    stats = scene["paragraphStats"]
+    require(len(stats) == len(counts), "Missing paragraph counters")
+    for (key, count), stat in zip(counts.items(), stats):
+        require(stat["lines"] == count and stat["hyphens"] == len(breaks[key]),
+                f"Inconsistent counters for {key}, {stat}")
+        require(stat["candidates"] > 0 and not stat["fallback"], f"Unexpected fallback {key}, {stat}")
     return mapping, {key: values for key, values in breaks.items() if values}
 
 
 def chapter(exe, book, strategy, key, width, *flags):
     index = (*CHAPTERS, *TAGS).index(key) + 1
-    resume = ["--resume"] if strategy != "rich" and key in CHAPTERS else []
+    resume = ["--resume"] if key in CHAPTERS else []
     scene = render(exe, book, book.parent / "chapter", width, strategy,
                    "--spine", str(index), "--cache-replay", *resume, *flags)
     require(scene["chapter"] == f"EPUB/{key}.xhtml" and scene["cacheBytes"], "Spine or cache error")
@@ -65,11 +64,11 @@ def chapter(exe, book, strategy, key, width, *flags):
 
 def check_quote(exe, book, strategy):
     quote = str(book.parent / "press.quote")
-    if strategy == "rich":
+    if strategy == "greedy":
         flags = ["--highlight", QUOTE.replace("\n", " "), "--save-quote", quote]
     else:
         flags = ["--load-quote", quote]
-    width = {"rich": 320, "greedy": 360, "optimized": 480}[strategy]
+    width = {"greedy": 320, "optimized": 480}[strategy]
     scene = chapter(exe, book, strategy, "press", width, *flags)
     mapping, _ = inspect(scene, source("press"))
     first, second = QUOTE.split("\n")
@@ -168,7 +167,7 @@ def check_hyphens(exe, book, strategy):
     # this hyphen. Both the plain search and the restored quote must still
     # select the same original bytes, including U+00AD.
     quote = str(book.parent / "unexpected.quote")
-    save = ["--save-quote", quote] if strategy == "rich" else []
+    save = ["--save-quote", quote] if strategy == "greedy" else []
     direct = chapter(exe, book, strategy, "hyphens", 320, "--highlight", "unexpected", *save)
     mapping, _ = inspect(direct, source("hyphens"))
     text = "un" + SHY + "expected"
@@ -182,7 +181,7 @@ def check_hyphens(exe, book, strategy):
 
 
 def check_emergency(exe, directory, strategy):
-    # One unbreakable syllable exceeds the 25 px measure. Flow can break
+    # One unbreakable syllable exceeds the 25 px measure. Lines can break
     # between graphemes only. The combining diaeresis stays with its base.
     path = directory / "emergency.xhtml"
     unit = "a\u0308"
@@ -208,8 +207,7 @@ def check(exe, directory, out):
         check_quote(exe, book, mode)
         languages = check_languages(exe, book, mode)
         cuts = check_hyphens(exe, book, mode)
-        if mode != "rich":
-            check_emergency(exe, directory, mode)
+        check_emergency(exe, directory, mode)
         evidence[mode] = {"languageCuts360": languages, "compoundCuts": cuts}
         print(mode, evidence[mode])
     results = benchmark(exe, out or directory, STRATEGIES)

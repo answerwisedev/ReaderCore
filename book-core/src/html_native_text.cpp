@@ -11,7 +11,7 @@ namespace bookcore::html {
 struct NativeTextPlatform::State {
     struct Style {
         float size, spacing;
-        FlowFonts fonts;
+        FontCascade fonts;
         std::vector<text::Feature> features;
         std::vector<text::FontMetrics> metrics;
     };
@@ -26,11 +26,11 @@ NativeTextPlatform::~NativeTextPlatform() = default;
 
 void NativeTextPlatform::set_language(const std::string& language) { state_->language = language; }
 
-FlowFonts NativeTextPlatform::flow_fonts(std::uint32_t id) const {
+FontCascade NativeTextPlatform::font_cascade(std::uint32_t id) const {
     return state_->styles.at(id - 1).fonts;
 }
 
-Font NativeTextPlatform::register_style(FlowFonts fonts, float size, float spacing,
+Font NativeTextPlatform::register_style(FontCascade fonts, float size, float spacing,
                                         const std::vector<FontFeature>& features) {
     if (fonts.faces.empty() || fonts.faces.size() != fonts.descriptors.size())
         throw std::invalid_argument("Incomplete font cascade");

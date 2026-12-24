@@ -214,7 +214,7 @@ class Layout:
         headers = self.check_headers()
         self.check_anchors()
         return {"pages": len(self.pages), "tablePages": headers, "headerPages": headers[1:],
-                "longRowPages": long_pages, "flowResumes": self.scene["flowResumes"],
+                "longRowPages": long_pages, "pageResumes": self.scene["pageResumes"],
                 "copyBytes": len(self.quote.encode())}
 
     def check_selection(self, scene):

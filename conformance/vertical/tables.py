@@ -44,8 +44,8 @@ def verify_scene(d, selection, expected_compact, scroll, header_words):
     require(d['missingGlyphs'] == 0, ('missing glyphs', d['missingGlyphs']))
     require(d['cacheBytes'] > 0, 'empty cache replay')
     require(d['selection'] == selection and d['highlights'], ('changed quote', d['selection']))
-    require(d['flowResumes'] == (0 if scroll else len(d['pages']) - 1),
-            ('restart count', d['flowResumes'], len(d['pages'])))
+    require(d['pageResumes'] == (0 if scroll else len(d['pages']) - 1),
+            ('restart count', d['pageResumes'], len(d['pages'])))
     if scroll:
         require(d['sceneWidth'] > d['width'], ('continuous width did not grow', d['sceneWidth'], d['width']))
     else:
@@ -107,7 +107,7 @@ def verify_scene(d, selection, expected_compact, scroll, header_words):
         for h in repeated_headers:
             require(any(w in h['text'] or h['text'].strip() in w for w in header_words),
                     ('unexpected generated text', h['text']))
-        for f in d['flowFragments']:
+        for f in d['columnFragments']:
             require(f['vertical'], ('fragment not vertical', f))
             rows = [t for t in text if f['begin'] <= t['command'] < f['end']]
             require(all(inside(f, t) for t in rows), ('track overflow', f))
@@ -161,7 +161,7 @@ def check_watch(exe, folder, extended):
                             require(len(reps) > 0, ('expected repeated headers on multi-page watch', tag))
                     records.append(dict(fixture='watch', mode=mode, size=[w, h], columns=cols,
                                         layout=layout, strategy=strat, pages=len(d['pages']),
-                                        resumes=d['flowResumes'], repeatedHeaderCmds=len(reps)))
+                                        resumes=d['pageResumes'], repeatedHeaderCmds=len(reps)))
     return records
 
 
@@ -249,17 +249,21 @@ def check_cjk_specimen(exe, folder, extended):
                         require(len(reps) > 0, ('expected repeated cjk header', tag))
                     records.append(dict(fixture='cjk', mode=mode, size=[w, h], columns=cols,
                                         layout=layout, strategy=strat, pages=len(d['pages']),
-                                        resumes=d['flowResumes'], repeatedHeaderCmds=len(reps)))
+                                        resumes=d['pageResumes'], repeatedHeaderCmds=len(reps)))
 
-    # Negative check: orthogonal writing-mode inside a vertical table must reject explicitly.
+    # An orthogonal cell inside a vertical table is approximated and reported.
     bad = folder / 'orthogonal.xhtml'
     bad.write_text('<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><style>'
                    'body{writing-mode:vertical-rl}td{writing-mode:horizontal-tb}'
                    '</style></head><body><table><tr><td>Mix</td></tr></table></body></html>',
                    encoding='utf-8')
     res = subprocess.run([str(exe), str(bad), '--writing-mode', 'auto', '--width', '300', '--height', '400',
-                          '--output', str(folder / 'bad.png')], capture_output=True, text=True)
-    require(res.returncode != 0, 'orthogonal writing mode inside vertical table was not rejected')
+                          '--output', str(folder / 'bad.png'), '--json', str(folder / 'bad.json')],
+                         capture_output=True, text=True)
+    require(res.returncode == 0, res.stderr)
+    scene = json.loads((folder / 'bad.json').read_bytes())
+    require(any('writing' in w for w in scene['warnings']), ('orthogonal cell was not reported', scene['warnings']))
+    require(''.join(t['text'] for t in scene['text']).strip() == 'Mix', 'orthogonal cell lost its text')
     return records
 
 

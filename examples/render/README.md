@@ -43,11 +43,11 @@ input, CSS, font and output files. The default output is `page.png`.
 | `--mode reader --font-size N` | Apply a sample user stylesheet with body sizing, leading, padding and width constraints. The default size is 20 CSS pixels. |
 | `--mode custom --styles FILE` | Pass a separate user-origin stylesheet to the engine. Specifying only `--styles` also selects custom mode. |
 | `--font FILE` | Repeat for the fallback list. Supplying any font replaces the default [Source Serif 4](../../conformance/fonts/README.md). |
-| `--first-page` | Commit one Flow content slot and paint only the first physical sheet, which can be blank. Enables automatic writing mode unless overridden. |
-| `--preview FILE` | Paint the first physical page for paged Flow or a rich chapter with side constraints. Ordinary rich chapters and continuous mode preview the first viewport. Previews omit highlights. |
-| `--paragraph STRATEGY` | Choose `greedy` for line-by-line or `optimized` for bounded paragraph breaking for [Flow](../../conformance/experiments/flow.md). This implies `--writing-mode auto` unless explicitly set. Flow defaults to greedy. |
-| `--writing-mode DIRECTION` | Opt into [finite page layout](../../conformance/experiments/flow.md). Use `auto` for author direction or choose `horizontal-tb`, `vertical-rl` or `vertical-lr`. |
-| `--columns N` | Request 1–64 columns per page in Flow. Use 0 for automatic sizing. |
+| `--first-page` | Lay out one content page and paint only the first physical sheet, which can be blank. |
+| `--preview FILE` | Paint the first physical page, or the first viewport with `--continuous`, before the rest of the chapter is laid out. Previews omit highlights. |
+| `--paragraph STRATEGY` | Choose `greedy` for line-by-line or `optimized` for bounded [paragraph breaking](../../conformance/experiments/pages.md). Defaults to greedy. |
+| `--writing-mode DIRECTION` | Use `auto` (the default) for the author's direction or override it with `horizontal-tb`, `vertical-rl` or `vertical-lr`. |
+| `--columns N` | Request 1–64 columns per page. Use 0 for automatic sizing. |
 | `--column-width PX` | Preferred minimum column width in CSS pixels. Use 0 for automatic sizing. With both count and width, the count sets an upper bound. |
 | `--column-gap PX` | Nonnegative gap in CSS pixels. Width and gap accept fractional values such as `18.5`. |
 | `--column-fill MODE` | Use `auto` for sequential filling, `balance` for the last page or an explicit page break, or `balance-all` to balance earlier pages as well. |
@@ -73,9 +73,8 @@ executable. For a book with embedded multilingual fonts, see the
 
 ## Columns within a page
 
-Use `--paragraph greedy` or `--paragraph optimized` to read the publisher's
-`column-count`, `column-width`, `column-gap` and `column-fill` on `body`.
-Passing any column option selects Flow and replaces count and width as a
+Pages follow the publisher's `column-count`, `column-width`, `column-gap`
+and `column-fill` on `body`. Any column option replaces count and width as a
 pair. Omitted count or width becomes automatic. Omitted gap and fill keep
 their CSS settings. For example, specify `--columns 2 --column-gap 18` to
 set the gap while keeping a two-column reading preference.
@@ -96,7 +95,7 @@ vertical-lr it is the right edge. A `break-before: column` or
 current column is last. Column balancing respects mandatory breaks and
 content that must stay together, so column lengths can differ.
 
-`--continuous` uses a single full-width Flow surface. `--spread` puts two
+`--continuous` uses a single full-width surface. `--spread` puts two
 finished pages side by side. Each page retains its own column settings.
 The [offline column gallery](../../conformance/columns/README.md) compares
 sequential and balanced pages. The [EPUB reflow sweep](../../conformance/columns/reflow.md) checks saved
@@ -104,7 +103,7 @@ selections, footnotes and column geometry across 120 layouts.
 
 ## Horizontal groups in vertical text
 
-In vertical Flow a short horizontal group can occupy one em of the line,
+In vertical text a short horizontal group can occupy one em of the line,
 as in a timetable or date. Apply `text-combine-upright: all` to a short
 inline span, or `text-combine-upright: digits 2` through `digits 4` to group
 digit runs up to the specified length. Longer runs retain their ordinary
@@ -124,8 +123,7 @@ transforms, both annotation positions and a selection inside a four-digit year.
 
 ## Inline and display math
 
-For a horizontal chapter, select Flow with `--paragraph greedy` or
-`--paragraph optimized` to use the [Presentation MathML subset](../../conformance/math/README.md).
+Chapters can use the [Presentation MathML subset](../../conformance/math/README.md).
 This example builds a notebook with embedded Source Serif 4 and Noto Sans
 Math, then renders its first page with the publisher’s styles.
 
@@ -141,7 +139,6 @@ The [offline viewer and checks](../../conformance/math/field.md) follow
 the same fraction, radical or matrix after a font or column change.
 Formulas stay together in horizontal body text. Vertical math and formulas
 inside table cells, footnotes, figures or ruby are outside this path.
-The default rich layout has its own [simple inline fractions](../../conformance/publication/README.md#inline-fractions).
 
 ## Fixed-layout EPUB
 
@@ -203,7 +200,7 @@ above, the links to spine items 2 and 3 each produce a `start` match.
 | `anchor` | The scene exposes the requested ID. | First matching rectangle in scene coordinates, with `x`, `y`, `width` and `height`. |
 | `missing` | The scene has no anchor for that ID. | `null` |
 
-For rich layout and Flow, anchor coordinates cover the full chapter, even
+For reflowable chapters, anchor coordinates cover the full chapter, even
 outside the selected page. Fixed pages use the local author viewport of
 each sheet. Use the sheet's scale and destination to map to display pixels.
 
@@ -222,7 +219,7 @@ See the [sample EPUB and native callback](../../conformance/reading/README.md).
 python3 examples/render/test_reading.py "$exe"
 ```
 
-Rich layout and Flow expose one top-level `readingOrder` for the complete
+A reflowable chapter has one top-level `readingOrder` for the complete
 chapter. A fixed spread has a separate `pages[i].readingOrder` for each
 spine item in book order. The field is absent by default and is `null` when
 requested for a scene without a semantic tree.
@@ -327,15 +324,11 @@ right. The preview shows page 1 alone, including a blank if one is required.
 `--spread` controls the display order of the two selected pages independently
 of the publication's progression and text direction. It preserves blank
 halves. Choose `--spread rtl` to put the selected page on the right.
-`--continuous` draws the first viewport directly. In continuous Flow the
-chapter has no forced side breaks. The rich engine retains a separate page
-map in the report even when scrolling.
+`--continuous` draws the first viewport directly. A scrolled
+chapter has no forced side breaks.
 
-Flow can preview a leading blank as soon as it commits the first content
-slot. Rich layout resolves author page sides after its staged viewport
-callback. With a side constraint or an explicit `--progression` or
-`--first-side`, the rich preview waits for pagination and reports
-`earlyPreview: false`. A blank preview has zero `previewCommands`.
+The preview is ready as soon as the first content page is, including a
+leading blank. A blank preview has zero `previewCommands`.
 
 ## Save and reopen the second visible occurrence
 
@@ -356,7 +349,7 @@ in scene coordinates and only its visible portion is painted on the chosen page.
 
 ## Reading the report
 
-- `layoutEngine` identifies `litehtml`, `flow` or `plate`. The resolved
+- `layoutEngine` is present, with the value `fixed`, only for fixed pages. The resolved
   `writingMode` describes layout. Text command `axis` records the paint direction.
 - `progression` and `firstSide` report the effective settings. `openingSide`
   records the author request for the first content page. Each physical page
@@ -364,26 +357,26 @@ in scene coordinates and only its visible portion is painted on the chosen page.
   `nextPageSide` records the request at the end of its source interval. The
   value `any` means no side was requested. An inserted `blank` has equal
   `top` and `bottom`, consumes no text, and contributes no paint fragments.
-- Flow reports `paragraphStrategy` and one entry per text block in
+- The report has `paragraphStrategy` and one entry per text block in
   `paragraphStats`. Each entry contains `lines`, discretionary `hyphens`,
   examined `candidates` and a `fallback` value. See the
   [paragraph checks](../../conformance/typography/README.md) for interpretation.
   Synthetic hyphens have node zero. Exclude them when reconstructing text.
-- Flow's `columns` object gives the resolved `count`, `width`, `gap`,
+- The `columns` object gives the resolved `count`, `width`, `gap`,
   `fill` and `reverse` flag. Width and gap follow the inline axis, so in
   vertical writing they are measured along page height. `reverse` indicates
   that the first column occupies the far end of the inline axis. The count
   describes available columns even when the last page only uses some.
-- `flowFragments` describes occupied columns in paged Flow. Each entry has
+- `columnFragments` describes occupied columns of pages. Each entry has
   zero-based `page` and `column` indices in content order. Parity blanks
   consume no content slot. The `x`, `y`, `width` and `height` values are the
   full column box in scene coordinates. `used` measures content and notes
   along the block axis, which runs horizontally when `vertical` is true.
   `begin` and `end` delimit a half-open range in the full scene command list,
   including non-text commands. Continuous mode leaves this array empty.
-- In paged Flow, `--resume` opens a fresh cursor at each non-final content boundary
+- With pages, `--resume` opens a fresh cursor at each non-final content boundary
   and verifies that the resulting scene matches uninterrupted layout.
-  `flowResumes` excludes parity blanks. `flowCheckpointBytes` is the size
+  `pageResumes` excludes parity blanks. `checkpointBytes` is the size
   of the first checkpoint. The independent `resumes` count includes each
   physical page, including blanks and the final cut in the completed scene.
   The [illustrated EPUB](../../conformance/illustrated/README.md)
@@ -393,11 +386,9 @@ in scene coordinates and only its visible portion is painted on the chosen page.
   zero. The `footnote` fields of links and anchors distinguish calls and
   targets from ordinary links. `footnoteText` is the anchor's bounded
   preview. See the [sample EPUB and gallery](../../conformance/footnotes/README.md).
-- In Flow, table cells are individual paragraph inputs. Table headings
+- Table cells are individual paragraph inputs. Table headings
   repeated on continuation pages are generated text with node and source
-  offsets zero. Omit them when recovering the original text. In the page
-  report, `headers` counts separate compositor bands used by the rich
-  path. Flow paints its headings inside the page. See the
+  offsets zero. Omit them when recovering the original text. See the
   [table gallery](../../conformance/tables/README.md).
 - `text` lists display commands and their font sizes, baselines and UTF-8 DOM
   ranges. Each `command` is a zero-based index into the full display list,
@@ -413,9 +404,9 @@ in scene coordinates and only its visible portion is painted on the chosen page.
   `(originX + scaleX * x, baseline + y)`. Scale the outline along x as
   well. The command box and highlights already use physical coordinates.
   The other axes (`horizontal`, `upright`, `sideways`) have unit `scaleX`.
-- `math` lists Flow expressions with `id`, `display`, author `altText`,
+- `math` lists expressions with `id`, `display`, author `altText`,
   `nodes` and painted `rules`. `mathFont` reports whether the primary face
-  supplied OpenType MATH metrics. A `scale` below one means Flow remeasured
+  supplied OpenType MATH metrics. A `scale` below one means layout remeasured
   that expression to fit a fresh column. Its positions and glyph sizes
   already include this adjustment.
 - Formula nodes are in preorder. `role` names the element and `operand`
@@ -473,6 +464,6 @@ describes the single physical sheet requested. A leading blank can precede the
 content in the scene. Source nodes and optional reading order remain chapter-wide.
 Cache replay covers just this committed scene. The mode excludes chapter-wide
 search, navigation, media overlays, spreads, resume, continuous layout and preview.
-For Flow with a preview or first page, `timingsMs.flowReady` and `firstSlot` are
+With a preview or first page, `timingsMs.pagesReady` and `firstSlot` are
 cumulative milliseconds through model construction and the first successful
 layout step. See [benchmark procedures](../../conformance/benchmarks/README.md).

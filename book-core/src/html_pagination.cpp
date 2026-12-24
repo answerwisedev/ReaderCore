@@ -368,188 +368,29 @@ float validate(const Scene& scene, const PaginationConfig& config,
 			throw std::invalid_argument("Invalid HTML page source scene");
 		validate_fragmentation_boundaries(source.height, source.fragmentation_breaks);
 	}
-	std::size_t continuation_count = 0;
-	std::size_t edge_count = 0;
-	for (std::size_t index = 0; index < scene.table_fragmentation_contexts.size(); ++index) {
-		const auto& table = scene.table_fragmentation_contexts[index];
-		const bool header_absent = table.header_top == 0 && table.header_bottom == 0;
-		const bool footer_absent = table.footer_top == 0 && table.footer_bottom == 0;
-		if (table.id != index + 1 || !std::isfinite(table.table_left) ||
-			!std::isfinite(table.table_right) || table.table_right <= table.table_left ||
-			!std::isfinite(table.table_top) ||
-			!std::isfinite(table.table_bottom) || !std::isfinite(table.header_top) ||
-			!std::isfinite(table.header_bottom) || !std::isfinite(table.footer_top) ||
-			!std::isfinite(table.footer_bottom) || table.table_top < 0 ||
-			table.table_bottom <= table.table_top || table.table_bottom > scene.height ||
-			(!header_absent && (table.table_top > table.header_top ||
-				table.header_top >= table.header_bottom ||
-				table.header_bottom > table.table_bottom)) ||
-			(!footer_absent && (table.footer_top <
-					(header_absent ? table.table_top : table.header_bottom) ||
-				table.footer_top >= table.footer_bottom ||
-				table.footer_bottom > table.table_bottom)) ||
-			table.continuation_boundaries.empty() ||
-			!std::is_sorted(table.continuation_boundaries.begin(),
-				table.continuation_boundaries.end()))
-			throw std::invalid_argument("Invalid HTML table fragmentation context");
-		if (table.continuation_boundaries.size() > 4096 ||
-			continuation_count > 500000 || table.continuation_boundaries.size() >
-				500000 - continuation_count)
-			throw std::invalid_argument("HTML table continuation boundary limit exceeded");
-		continuation_count += table.continuation_boundaries.size();
-		const float continuation_start = header_absent ? table.table_top : table.header_bottom;
-		const float continuation_end = footer_absent ? table.table_bottom : table.footer_top;
-		for (std::size_t boundary_index = 0;
-			boundary_index < table.continuation_boundaries.size(); ++boundary_index) {
-			const auto value = table.continuation_boundaries[boundary_index];
-			if (!std::isfinite(value) || value < continuation_start - .01f ||
-				value >= continuation_end - .01f ||
-				(boundary_index && value - table.continuation_boundaries[boundary_index - 1] < .01f))
-				throw std::invalid_argument("Invalid HTML table continuation boundary");
-			const auto found = std::lower_bound(scene.fragmentation_breaks.begin(),
-				scene.fragmentation_breaks.end(), value - .01f,
-				[](const FragmentationBoundary& boundary, float target) {
-					return boundary.y < target;
-				});
-			if (found == scene.fragmentation_breaks.end() ||
-				std::abs(found->y - value) >= .01f ||
-				found->rule == FragmentationRule::Prohibit)
-				throw std::invalid_argument("Table continuation is not a legal fragmentation boundary");
-		}
-		if (table.edges.size() > 4096 || edge_count > 500000 ||
-			table.edges.size() > 500000 - edge_count)
-			throw std::invalid_argument("HTML table fragment edge limit exceeded");
-		edge_count += table.edges.size();
-		for (std::size_t edge_index = 0; edge_index < table.edges.size(); ++edge_index) {
-			const auto& edge = table.edges[edge_index];
-			const auto matches = [&](float value) { return std::abs(value - edge.y) < .01f; };
-			const bool eligible = matches(table.table_top) || matches(table.table_bottom) ||
-				(!header_absent && (matches(table.header_top) || matches(table.header_bottom))) ||
-				(!footer_absent && (matches(table.footer_top) || matches(table.footer_bottom))) ||
-				std::any_of(table.continuation_boundaries.begin(),
-					table.continuation_boundaries.end(), matches);
-			if (!eligible || !std::isfinite(edge.y) || !std::isfinite(edge.ink.x) ||
-				!std::isfinite(edge.ink.y) || !std::isfinite(edge.ink.width) ||
-				!std::isfinite(edge.ink.height) || !(edge.ink.width > 0) ||
-				!(edge.ink.height > 0) || edge.ink.y > edge.y + .01f ||
-				edge.ink.y + edge.ink.height < edge.y - .01f ||
-				(edge_index && edge.y - table.edges[edge_index - 1].y < .01f))
-				throw std::invalid_argument("Invalid HTML table fragment edge");
-		}
-	}
 	return extent;
 }
 
-std::vector<RepeatedTableHeader> repeated_headers_at(
-	const Scene& scene, float top, const PaginationConfig& config, float extent) {
-	std::vector<const TableFragmentationContext*> active;
-	for (const auto& table : scene.table_fragmentation_contexts) {
-		if (table.header_top == 0 && table.header_bottom == 0) continue;
-		const auto found = std::lower_bound(table.continuation_boundaries.begin(),
-			table.continuation_boundaries.end(), top - .01f);
-		if (found != table.continuation_boundaries.end() && std::abs(*found - top) < .01f)
-			active.push_back(&table);
-	}
-	std::sort(active.begin(), active.end(), [](const auto* left, const auto* right) {
-		if (left->table_top != right->table_top) return left->table_top < right->table_top;
-		if (left->table_bottom != right->table_bottom) return left->table_bottom > right->table_bottom;
-		return left->id < right->id;
-	});
-
-	std::vector<RepeatedTableHeader> result;
-	float repeated_height = 0;
-	const float maximum_headers = extent * (1 - config.minimum_fill_ratio);
-	for (const auto* table : active) {
-		const float header_height = table->header_bottom - table->header_top;
-		if (!(header_height > 0) || repeated_height + header_height > maximum_headers + .01f)
-			continue;
-		result.push_back({
-			table->id,
-			table->header_top,
-			table->header_bottom,
-			config.inset_top + repeated_height,
-		});
-		repeated_height += header_height;
-	}
-	return result;
-}
-
-std::vector<RepeatedTableFooter> repeated_footers_at(
-	const Scene& scene, float bottom, const PaginationConfig& config,
-	float extent, float repeated_header_height) {
-	std::vector<const TableFragmentationContext*> active;
-	for (const auto& table : scene.table_fragmentation_contexts) {
-		if (table.footer_top == 0 && table.footer_bottom == 0) continue;
-		const auto found = std::lower_bound(table.continuation_boundaries.begin(),
-			table.continuation_boundaries.end(), bottom - .01f);
-		if (found != table.continuation_boundaries.end() && std::abs(*found - bottom) < .01f)
-			active.push_back(&table);
-	}
-	// Outer footer is bottommost. Allocate it first from the page bottom, then
-	// stack any nested footer immediately above it.
-	std::sort(active.begin(), active.end(), [](const auto* left, const auto* right) {
-		if (left->table_top != right->table_top) return left->table_top < right->table_top;
-		if (left->table_bottom != right->table_bottom) return left->table_bottom > right->table_bottom;
-		return left->id < right->id;
-	});
-
-	std::vector<RepeatedTableFooter> result;
-	float repeated_height = 0;
-	const float maximum_decorations = extent * (1 - config.minimum_fill_ratio);
-	for (const auto* table : active) {
-		const float footer_height = table->footer_bottom - table->footer_top;
-		if (!(footer_height > 0) || repeated_header_height + repeated_height + footer_height >
-			maximum_decorations + .01f) continue;
-		repeated_height += footer_height;
-		result.push_back({
-			table->id,
-			table->footer_top,
-			table->footer_bottom,
-			config.viewport_height - config.inset_bottom - repeated_height,
-		});
-	}
-	return result;
-}
-
-float repeated_height(const std::vector<RepeatedTableFooter>& footers) {
-	float result = 0;
-	for (const auto& footer : footers) result += footer.source_bottom - footer.source_top;
-	return result;
-}
-
 struct PageDecorations {
-	std::vector<RepeatedTableFooter> footers;
 	std::vector<PageFootnote> footnotes;
 	float reserved_height = 0;
 	FootnoteIndex::State next_footnotes;
 	bool forced_footnote = false;
 };
 
-PageDecorations page_decorations_at(const Scene& scene, const FootnoteIndex* footnote_index,
+PageDecorations page_decorations_at(const FootnoteIndex* footnote_index,
 	const FootnoteIndex::State* footnote_state,
-	float top, float bottom, const PaginationConfig& config, float full_extent,
-	float repeated_header_height) {
+	float top, float bottom, const PaginationConfig& config, float full_extent) {
 	PageDecorations result;
 	if (footnote_state) result.next_footnotes = *footnote_state;
-	if (!(full_extent > 0)) return result;
-	result.footers = repeated_footers_at(
-		scene, bottom, config, full_extent, repeated_header_height);
-	const float footer_height = repeated_height(result.footers);
-	result.reserved_height = footer_height;
-	if (!footnote_index || !footnote_state) return result;
-	const float maximum_decorations = full_extent * (1 - config.minimum_fill_ratio);
-	const float available = maximum_decorations - repeated_header_height - footer_height;
-	const float page_bottom = config.viewport_height - config.inset_bottom;
-	auto placement = footnote_index->at(
-		*footnote_state, top, bottom, available, page_bottom);
+	if (!(full_extent > 0) || !footnote_index || !footnote_state) return result;
+	auto placement = footnote_index->at(*footnote_state, top, bottom,
+		full_extent * (1 - config.minimum_fill_ratio),
+		config.viewport_height - config.inset_bottom);
 	result.next_footnotes = std::move(placement.next_state);
 	result.forced_footnote = placement.forced;
 	if (!(placement.reserved_height > 0)) return result;
-	// Footnotes own the physical page bottom. A repeated table footer remains
-	// adjacent to the continued table body immediately above the note block.
-	for (auto& footer : result.footers)
-		footer.destination_top -= placement.reserved_height;
-	result.reserved_height += placement.reserved_height;
+	result.reserved_height = placement.reserved_height;
 	result.footnotes = std::move(placement.values);
 	return result;
 }
@@ -558,17 +399,12 @@ void discard_footnotes(PageDecorations& decorations,
 	FootnoteIndex::State deferred_footnotes) {
 	decorations.next_footnotes = std::move(deferred_footnotes);
 	decorations.forced_footnote = false;
-	if (decorations.footnotes.empty()) return;
-	const float footer_height = repeated_height(decorations.footers);
-	const float footnote_height = decorations.reserved_height - footer_height;
-	for (auto& footer : decorations.footers) footer.destination_top += footnote_height;
 	decorations.footnotes.clear();
-	decorations.reserved_height = footer_height;
+	decorations.reserved_height = 0;
 }
 
 PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& config,
 	float extent, float full_extent,
-	std::vector<RepeatedTableHeader> repeated_headers = {},
 	const FootnoteIndex* footnote_index = nullptr,
 	const FootnoteIndex::State* footnote_state = nullptr,
 	FootnoteIndex::State* next_footnote_state = nullptr) {
@@ -586,9 +422,6 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 		return footnote_index->at(*footnote_state, top, body_bottom, 0,
 			config.viewport_height - config.inset_bottom).next_state;
 	};
-	float repeated_header_height = 0;
-	for (const auto& header : repeated_headers)
-		repeated_header_height += header.source_bottom - header.source_top;
 	auto upper = std::upper_bound(scene.fragmentation_breaks.begin(),
 		scene.fragmentation_breaks.end(), target + .005f,
 		[](float value, const FragmentationBoundary& boundary) { return value < boundary.y; });
@@ -605,9 +438,9 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 			bottom = candidate->y;
 			required = true;
 			next_page_side = candidate->page_side;
-			auto candidate_decorations = page_decorations_at(scene, footnote_index,
+			auto candidate_decorations = page_decorations_at(footnote_index,
 				footnote_state,
-				top, bottom, config, full_extent, repeated_header_height);
+				top, bottom, config, full_extent);
 			if (bottom - top > extent - candidate_decorations.reserved_height + .005f)
 				discard_footnotes(candidate_decorations, deferred_footnotes(bottom));
 			if (bottom - top <= extent - candidate_decorations.reserved_height + .005f)
@@ -617,9 +450,9 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 	}
 	bool select_boundary = target < body_end - .01f;
 	if (!required && !select_boundary) {
-		auto final_decorations = page_decorations_at(scene, footnote_index,
+		auto final_decorations = page_decorations_at(footnote_index,
 			footnote_state,
-			top, target, config, full_extent, repeated_header_height);
+			top, target, config, full_extent);
 		if (target - top <= extent - final_decorations.reserved_height + .005f)
 			decorations = std::move(final_decorations);
 		else select_boundary = true;
@@ -635,9 +468,9 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 			if ((candidate->rule == FragmentationRule::Allow &&
 				(!preferred || !protective)) ||
 				(candidate->rule == FragmentationRule::Avoid && !avoided)) {
-				auto candidate_decorations = page_decorations_at(scene, footnote_index,
+				auto candidate_decorations = page_decorations_at(footnote_index,
 					footnote_state,
-					top, candidate->y, config, full_extent, repeated_header_height);
+					top, candidate->y, config, full_extent);
 				const float body_extent = extent - candidate_decorations.reserved_height;
 				if (body_extent > 0 && candidate->y - top <= body_extent + .005f) {
 					const bool filled = candidate->y - top >=
@@ -672,13 +505,9 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 					end->rule == FragmentationRule::Prohibit)) ++end;
 			if (end != breaks_end) {
 				// Live-origin stepping passes a zero full_extent to suppress
-				// repeated table bands, not to erase the actual viewport size used
-				// by keep-together/atomic fit decisions.
-				float next_extent = full_extent > 0 ? full_extent : extent;
-				if (full_extent > 0)
-					for (const auto& header : repeated_headers_at(
-						scene, protective->first->y, config, full_extent))
-						next_extent -= header.source_bottom - header.source_top;
+				// footnotes, not to erase the actual viewport size used by
+				// keep-together/atomic fit decisions.
+				const float next_extent = full_extent > 0 ? full_extent : extent;
 				defer_atomic_region = next_extent > 0 &&
 					end->y - protective->first->y <= next_extent + .005f;
 			}
@@ -704,8 +533,7 @@ PageSlice next_slice(const Scene& scene, float top, const PaginationConfig& conf
 	forced = forced || decorations.forced_footnote;
 	if (next_footnote_state)
 		*next_footnote_state = std::move(decorations.next_footnotes);
-	return {top, bottom, forced, required, std::move(repeated_headers),
-		std::move(decorations.footers), std::move(decorations.footnotes),
+	return {top, bottom, forced, required, std::move(decorations.footnotes),
 		next_page_side, false};
 }
 
@@ -786,8 +614,6 @@ void FootnoteIndex::find_terminal_notes(const Scene& scene, float extent) {
 		if (media.bounds.y + media.bounds.height > start) return;
 	for (const auto& region : scene.horizontal_scroll_regions)
 		if (region.viewport.y + region.viewport.height > start) return;
-	for (const auto& table : scene.table_fragmentation_contexts)
-		if (table.table_bottom > start) return;
 
 	const auto space = [](char c) {
 		return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f';
@@ -887,8 +713,6 @@ const std::map<float, FootnoteIndex::Band>& FootnoteIndex::bands(const Scene& sc
 		keep_body(media.bounds.y, media.bounds.y + media.bounds.height);
 	for (const auto& region : scene.horizontal_scroll_regions)
 		keep_body(region.viewport.y, region.viewport.y + region.viewport.height);
-	for (const auto& table : scene.table_fragmentation_contexts)
-		keep_body(table.table_top, table.table_bottom);
 	// The anchor box alone cannot establish ownership of overlapping floats,
 	// negative margins or positioned content. Accept plain, isolated text
 	// when paint is available. Retain ambiguous or decorated bands intact.
@@ -995,18 +819,6 @@ std::uint64_t pagination_identity(const Scene& scene, const PaginationConfig& co
 	if (config.opening_side != FragmentationPageSide::Any)
 		h.byte(static_cast<std::uint8_t>(config.opening_side));
 	h.number(scene.width); h.number(scene.height); h.boundaries(scene.fragmentation_breaks);
-	h.integer(scene.table_fragmentation_contexts.size());
-	for (const auto& table : scene.table_fragmentation_contexts) {
-		h.integer(table.id);
-		h.number(table.table_left); h.number(table.table_right);
-		h.number(table.table_top); h.number(table.table_bottom);
-		h.number(table.header_top); h.number(table.header_bottom);
-		h.number(table.footer_top); h.number(table.footer_bottom);
-		h.integer(table.continuation_boundaries.size());
-		for (float y : table.continuation_boundaries) h.number(y);
-		h.integer(table.edges.size());
-		for (const auto& edge : table.edges) { h.number(edge.y); h.box(edge.ink); }
-	}
 	h.integer(scene.text_nodes.size());
 	for (const auto& node : scene.text_nodes) {
 		h.integer(node.id); h.text(node.text);
@@ -1122,16 +934,13 @@ std::optional<PageSlice> PaginationCursor::next() {
 	if (blank) {
 		blank = false;
 		++emitted;
-		return PageSlice{top, top, false, false, {}, {}, {}, FragmentationPageSide::Any, true};
+		return PageSlice{top, top, false, false, {}, FragmentationPageSide::Any, true};
 	}
 
 	PageSlice page;
 	FootnoteIndex::State next_notes;
 	if (top < scene.height - .01f) {
-		auto headers = repeated_headers_at(scene, top, config, extent);
-		float height = 0;
-		for (const auto& header : headers) height += header.source_bottom - header.source_top;
-		page = next_slice(scene, top, config, extent - height, extent, std::move(headers),
+		page = next_slice(scene, top, config, extent, extent,
 			&impl_->notes, &footnotes, &next_notes);
 		impl_->notes.commit(scene, page, promoted);
 	} else {
@@ -1258,23 +1067,10 @@ PageComposition compose_page(
 			(!page.blank &&
 				(page.footnotes.empty() || std::abs(page.source_top - scene.height) >= .01f))) ||
 		(page.blank && (page.source_bottom != page.source_top ||
-			!page.repeated_table_headers.empty() || !page.repeated_table_footers.empty() ||
 			!page.footnotes.empty() || !page.promoted_footnote_tail.empty() || page.terminal_footnotes)) ||
 		page.source_bottom > scene.height + .01f)
 		throw std::invalid_argument("Invalid HTML page slice");
 
-	const auto table_for = [&](std::uint32_t id) -> const TableFragmentationContext& {
-		if (!id || id > scene.table_fragmentation_contexts.size() ||
-			scene.table_fragmentation_contexts[id - 1].id != id)
-			throw std::invalid_argument("Page fragment refers to an unknown table");
-		const auto& table = scene.table_fragmentation_contexts[id - 1];
-		if (!std::isfinite(table.table_left) || !std::isfinite(table.table_right) ||
-			table.table_right <= table.table_left || !std::isfinite(table.header_top) ||
-			!std::isfinite(table.header_bottom) || !std::isfinite(table.footer_top) ||
-			!std::isfinite(table.footer_bottom))
-			throw std::invalid_argument("Page fragment refers to invalid table geometry");
-		return table;
-	};
 	for (std::size_t index = 0; index < source_scenes.size(); ++index) {
 		const auto& source = source_scenes[index];
 		if (source.id != index + 1 || !std::isfinite(source.width) || source.width <= 0 ||
@@ -1288,10 +1084,6 @@ PageComposition compose_page(
 			throw std::invalid_argument("Page footnote refers to an unknown source scene");
 		return {source_scenes[id - 1].width, source_scenes[id - 1].height};
 	};
-	const auto near = [](float left, float right) {
-		return std::abs(left - right) < .01f;
-	};
-
 	PageComposition result{
 		.width = scene.width,
 		.height = config.viewport_height,
@@ -1299,71 +1091,10 @@ PageComposition compose_page(
 		.fragments = {},
 	};
 	if (page.blank) return result;
-	result.fragments.reserve(1 + page.repeated_table_headers.size() * 3 +
-		page.repeated_table_footers.size() * 3 +
-		page.footnotes.size() +
-		scene.table_fragmentation_contexts.size() * 2);
+	result.fragments.reserve(1 + page.footnotes.size());
 
-	float body_top = config.inset_top;
-	std::unordered_set<std::uint32_t> header_ids;
-	std::vector<PagePaintFragment> headers;
-	headers.reserve(page.repeated_table_headers.size());
-	for (const auto& header : page.repeated_table_headers) {
-		const auto& table = table_for(header.table_id);
-		const float height = header.source_bottom - header.source_top;
-		if (!header_ids.insert(header.table_id).second || !(height > 0) ||
-			!near(header.source_top, table.header_top) ||
-			!near(header.source_bottom, table.header_bottom) ||
-			!near(header.destination_top, body_top))
-			throw std::invalid_argument("Invalid repeated table header fragment");
-		headers.push_back({
-			PageFragmentKind::RepeatedTableHeader,
-			header.table_id,
-			0,
-			{table.table_left, header.source_top,
-				table.table_right - table.table_left, height},
-			{table.table_left, header.destination_top,
-				table.table_right - table.table_left, height},
-			0,
-		});
-		body_top += height;
-	}
-
+	const float body_top = config.inset_top;
 	float body_bottom_limit = config.viewport_height - config.inset_bottom;
-	std::unordered_set<std::uint32_t> footer_ids;
-	std::vector<PagePaintFragment> footers;
-	footers.reserve(page.repeated_table_footers.size());
-	for (const auto& footer : page.repeated_table_footers) {
-		const auto& table = table_for(footer.table_id);
-		const float height = footer.source_bottom - footer.source_top;
-		if (!footer_ids.insert(footer.table_id).second || !(height > 0) ||
-			!near(footer.source_top, table.footer_top) ||
-			!near(footer.source_bottom, table.footer_bottom) ||
-			!std::isfinite(footer.destination_top) ||
-			footer.destination_top < config.inset_top - .01f ||
-			footer.destination_top + height >
-				config.viewport_height - config.inset_bottom + .01f)
-			throw std::invalid_argument("Invalid repeated table footer fragment");
-		for (const auto& other : footers) {
-			const float other_bottom = other.destination.y + other.destination.height;
-			const float footer_bottom = footer.destination_top + height;
-			if (footer.destination_top < other_bottom - .01f &&
-				footer_bottom > other.destination.y + .01f)
-				throw std::invalid_argument("Overlapping repeated table footer fragments");
-		}
-		footers.push_back({
-			PageFragmentKind::RepeatedTableFooter,
-			footer.table_id,
-			0,
-			{table.table_left, footer.source_top,
-				table.table_right - table.table_left, height},
-			{table.table_left, footer.destination_top,
-				table.table_right - table.table_left, height},
-			0,
-		});
-		body_bottom_limit = std::min(body_bottom_limit, footer.destination_top);
-	}
-
 	std::vector<PagePaintFragment> footnotes;
 	footnotes.reserve(page.footnotes.size());
 	for (const auto& footnote : page.footnotes) {
@@ -1383,11 +1114,7 @@ PageComposition compose_page(
 			if (destination.y < other.destination.y + other.destination.height - .01f &&
 				destination.y + destination.height > other.destination.y + .01f)
 				throw std::invalid_argument("Overlapping page footnote fragments");
-		for (const auto& footer : footers)
-			if (destination.y < footer.destination.y + footer.destination.height - .01f &&
-				destination.y + destination.height > footer.destination.y + .01f)
-				throw std::invalid_argument("Page footnote overlaps a repeated table footer");
-		footnotes.push_back({PageFragmentKind::Footnote, 0, 0, source, destination,
+		footnotes.push_back({PageFragmentKind::Footnote, source, destination,
 			footnote.source_scene});
 		body_bottom_limit = std::min(body_bottom_limit, destination.y);
 	}
@@ -1405,7 +1132,7 @@ PageComposition compose_page(
 	}
 	const float body_height = body_end - page.source_top;
 	if (body_top + body_height > body_bottom_limit + .01f)
-		throw std::invalid_argument("HTML page body overlaps repeated table bands");
+		throw std::invalid_argument("HTML page body overlaps its footnotes");
 	float paint_bottom = body_end;
 	for (const auto index : page.promoted_footnote_tail) {
 		if (index >= scene.anchors.size() ||
@@ -1417,65 +1144,10 @@ PageComposition compose_page(
 	if (paint_height > .01f)
 		result.fragments.push_back({
 			PageFragmentKind::Body,
-			0,
-			0,
 			{0, page.source_top, scene.width, paint_height},
 			{0, body_top, scene.width, paint_height},
 			0,
 		});
-	const auto append_edge = [&](const TableFragmentationContext& table,
-		float source_y, float destination_y) {
-		const auto found = std::lower_bound(table.edges.begin(), table.edges.end(),
-			source_y - .01f,
-			[](const TableFragmentationContext::Edge& edge, float value) {
-				return edge.y < value;
-			});
-		if (found == table.edges.end() || !near(found->y, source_y)) return;
-		for (const auto& fragment : result.fragments)
-			if (fragment.kind == PageFragmentKind::TableFragmentEdge &&
-				fragment.table_id == table.id && near(fragment.source_edge_y, found->y) &&
-				near(fragment.destination.y - fragment.source.y,
-					destination_y - found->y)) return;
-		result.fragments.push_back({
-			PageFragmentKind::TableFragmentEdge,
-			table.id,
-			found->y,
-			found->ink,
-			{found->ink.x, destination_y + found->ink.y - found->y,
-				found->ink.width, found->ink.height},
-			0,
-		});
-	};
-	// If a repeated band exists, its own resolved boundary is authoritative.
-	// Otherwise repair only a real collapsed-grid edge present at the body cut.
-	for (const auto& table : scene.table_fragmentation_contexts) {
-		const auto starts_here = std::any_of(table.continuation_boundaries.begin(),
-			table.continuation_boundaries.end(), [&](float value) {
-				return near(value, page.source_top);
-			});
-		if (starts_here && !header_ids.contains(table.id))
-			append_edge(table, page.source_top, body_top);
-		const auto ends_here = std::any_of(table.continuation_boundaries.begin(),
-			table.continuation_boundaries.end(), [&](float value) {
-				return near(value, body_end);
-			});
-		if (ends_here && !footer_ids.contains(table.id))
-			append_edge(table, body_end, body_top + body_height);
-	}
-	for (const auto& header : headers) {
-		result.fragments.push_back(header);
-		const auto& table = table_for(header.table_id);
-		append_edge(table, table.header_top, header.destination.y);
-		append_edge(table, table.header_bottom,
-			header.destination.y + header.destination.height);
-	}
-	for (const auto& footer : footers) {
-		result.fragments.push_back(footer);
-		const auto& table = table_for(footer.table_id);
-		append_edge(table, table.footer_top, footer.destination.y);
-		append_edge(table, table.footer_bottom,
-			footer.destination.y + footer.destination.height);
-	}
 	for (const auto& footnote : footnotes) result.fragments.push_back(footnote);
 	return result;
 }

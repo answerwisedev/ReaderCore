@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the legacy continuous viewport and the first page of FlowCursor.
+"""Compare the legacy continuous viewport and the first page of PageCursor.
 
 Run from ReaderCore with a Release build on macOS or Linux:
 python3 conformance/experiments/tail_benchmark.py build-reference/examples/reader-render \
@@ -27,7 +27,7 @@ from render import deadline, digest, measure, summarize
 sys.path.insert(0, str(ROOT.parents[1] / "examples/render"))
 from test_paint import read_png
 
-ENGINES = {"litehtml": ["--continuous"], "flow": ["--writing-mode", "auto"]}
+SURFACES = {"scroll": ["--continuous"], "paged": []}
 FACTORS = (1, 10)
 
 
@@ -126,18 +126,16 @@ def raster_difference(first, second, args):
     return {"changedPixels": count, "maxChannelDelta": maximum}
 
 
-def run(args, source, expected, engine):
+def run(args, source, expected, surface):
     preview, png, report = [source.parent / f for f in ("preview.png", "final.png", "scene.json")]
     for file in (preview, png, report):
         file.unlink(missing_ok=True)
     command = [args.executable, source, "--width", args.width, "--height", args.height,
-               "--font", FONT, "--preview", preview, "--output", png, "--json", report, *ENGINES[engine]]
+               "--font", FONT, "--preview", preview, "--output", png, "--json", report, *SURFACES[surface]]
     wall, peak = measure([str(x) for x in command])
     scene = json.loads(report.read_bytes())
     if scene.get("writingMode") != "horizontal-tb":
         raise ValueError("Expected a horizontal Japanese chapter")
-    if scene.get("layoutEngine") != engine:
-        raise ValueError(f"Expected {engine}, got {scene.get('layoutEngine')!r}. Rebuild reader-render.")
     ordered = sorted(scene["text"], key=lambda run: (run["node"], run["begin"]))
     rendered = "".join("".join(run["text"] for run in ordered).split())
     failures = []
@@ -166,23 +164,23 @@ def run(args, source, expected, engine):
 
 def benchmark(args, tmp):
     inputs = {factor: chapter(tmp, factor) for factor in FACTORS}
-    cases = [(engine, factor) for engine in ENGINES for factor in FACTORS]
+    cases = [(surface, factor) for surface in SURFACES for factor in FACTORS]
     result = {
         "schema": 1, "platform": platform.platform(), "machine": platform.machine(),
         "python": platform.python_version(), "rendererSha256": digest(args.executable),
         "fontSha256": digest(FONT), "sourceSha256": digest(SOURCE), "scriptSha256": digest(Path(__file__)),
         "width": args.width, "height": args.height, "samples": args.samples, "warmups": 1,
-        "flags": ENGINES, "inputs": {str(f): inputs[f][2] for f in FACTORS},
+        "flags": SURFACES, "inputs": {str(f): inputs[f][2] for f in FACTORS},
         "cases": {f"{e}-{f}x": {"runs": []} for e, f in cases},
         "tailRasterDiagnostics": {}, "failures": [],
     }
     for iteration in range(-1, args.samples):
         # Rotate launch order to spread cold-start and load effects.
         offset = iteration % len(cases)
-        for engine, factor in cases[offset:] + cases[:offset]:
-            key = f"{engine}-{factor}x"
+        for surface, factor in cases[offset:] + cases[:offset]:
+            key = f"{surface}-{factor}x"
             src, expected, _ = inputs[factor]
-            row = run(args, src, expected, engine)
+            row = run(args, src, expected, surface)
             if iteration == 0:
                 shutil.copyfile(tmp / "final.png", tmp / (key + ".png"))
             if iteration >= 0:
@@ -191,20 +189,20 @@ def benchmark(args, tmp):
                 detail = key + " " + failure
                 if detail not in result["failures"]:
                     result["failures"].append(detail)
-    for engine in ENGINES:
+    for surface in SURFACES:
         hashes = set()
         for f in FACTORS:
-            case = result["cases"][f"{engine}-{f}x"]
+            case = result["cases"][f"{surface}-{f}x"]
             rows = case["runs"]
             if len({row["finalSha256"] for row in rows}) != 1:
-                result["failures"].append(f"{engine}-{f}x raster changed on identical input")
+                result["failures"].append(f"{surface}-{f}x raster changed on identical input")
             hashes.update(row["firstGeometrySha256"] for row in rows)
             case["summary"] = summarize([row["metrics"] for row in rows])
             case["earlyCount"] = sum(row["earlyPreview"] for row in rows)
         if len(hashes) != 1:
-            result["failures"].append(engine + " first viewport glyph geometry or DOM order changed")
-        result["tailRasterDiagnostics"][engine] = raster_difference(
-            tmp / f"{engine}-1x.png", tmp / f"{engine}-10x.png", args)
+            result["failures"].append(surface + " first viewport glyph geometry or DOM order changed")
+        result["tailRasterDiagnostics"][surface] = raster_difference(
+            tmp / f"{surface}-1x.png", tmp / f"{surface}-10x.png", args)
     if digest(args.executable) != result["rendererSha256"]:
         raise RuntimeError("Renderer changed during measurement")
     return result
@@ -219,11 +217,10 @@ def markdown(report):
     lines.extend(["", "The title and opening paragraph come from the same horizontal Japanese chapter. "
                   "Ruby annotations are removed for this plain-text workload. The remaining "
                   f"{report['inputs']['1']['tailParagraphs']} paragraphs are included once or ten times.", "",
-                  "The legacy renderer previews a continuous viewport. Flow previews its first finite page. "
-                  "Fixed-input previews must match the final first frame of the same engine. As the tail grows, "
-                  "the first viewport must retain its DOM ranges, glyphs, positions and advances. "
-                  "Pagination may differ between the two engines.", "",
-                  "| Engine and tail | HTML | DOM | Styles | Prepare | First layout + commands | First raster | First paint p50 / p95 | Remaining layout | Final frame | Peak RSS MiB | Early |",
+                  "Scrolling previews a continuous viewport. Paging previews its first page. "
+                  "Fixed-input previews must match the final first frame of the same surface. As the tail grows, "
+                  "the first viewport must retain its DOM ranges, glyphs, positions and advances.", "",
+                  "| Surface and tail | HTML | DOM | Styles | Prepare | First layout + commands | First raster | First paint p50 / p95 | Remaining layout | Final frame | Peak RSS MiB | Early |",
                   "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
     for key, case in report["cases"].items():
         stats = case["summary"]
@@ -234,11 +231,11 @@ def markdown(report):
                    f"{stats['peakRssBytes']['p50']/2**20:.1f}", f"{case['earlyCount']}/{report['samples']}"]
         lines.append("| " + key + " | " + " | ".join(values) + " |")
     lines.extend(["", "## First viewport stability", ""])
-    for engine, diagnostic in report["tailRasterDiagnostics"].items():
-        short, long = [report["cases"][f"{engine}-{f}x"]["runs"][0] for f in FACTORS]
+    for surface, diagnostic in report["tailRasterDiagnostics"].items():
+        short, long = [report["cases"][f"{surface}-{f}x"]["runs"][0] for f in FACTORS]
         status = "equal" if short["firstGeometrySha256"] == long["firstGeometrySha256"] else "different"
         delta = diagnostic["changedPixels"]
-        lines.append(f"- {engine} had {short['firstGlyphs']} and {long['firstGlyphs']} visible glyphs "
+        lines.append(f"- {surface} had {short['firstGlyphs']} and {long['firstGlyphs']} visible glyphs "
                      f"with {status} geometry. The preview command counts were {short['metrics']['previewCommands']} "
                      f"and {long['metrics']['previewCommands']}. A total of {delta} "
                      f"{'pixel' if delta == 1 else 'pixels'} differed, with a maximum channel delta of "
@@ -253,9 +250,8 @@ def markdown(report):
               "Whole-chapter parsing and style resolution still precede preview. The early count records "
               "previews published before layout completion. It does not establish constant-time startup. "
               "Peak RSS is the per-process high-water mark from wait4, including final output and JSON serialization. "
-              "The new path also collects paragraph inputs across the entire chapter before its first page. "
-              "The frontier milestone includes command creation in Flow. The legacy renderer builds its "
-              "preview commands after the frontier milestone. No timing ratio decides success.", "",
+              "Paragraph inputs of the entire chapter are also collected before its first page. "
+              "No timing ratio decides success.", "",
               "See tail-benchmark.json for all samples, stage timestamps, hashes, preview command counts and failures."]
     return "\n".join(lines) + "\n"
 

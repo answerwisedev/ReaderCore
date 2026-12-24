@@ -356,7 +356,7 @@ void validate_text_scale(const Command& command) {
         !std::isfinite(text->font_size) || !(text->font_size > 0) ||
         (!math && (command.box.width != text->font_size || command.box.height != text->font_size)) ||
         !std::isfinite(text->x_advance) || text->x_advance <= 0 ||
-        !(command.text_scale_x > 0 && command.text_scale_x <= 1) ||
+        !(command.text_scale_x > 0 && command.text_scale_x <= (math ? 256 : 1)) ||
         text->x_advance * command.text_scale_x > std::nextafter(command.box.width, INFINITY))
         throw std::invalid_argument("Invalid scaled text command");
     if (math && (!(command.box.width > 0) || !(command.box.height > 0) || text->y_advance != 0 ||
@@ -373,7 +373,7 @@ void write_command(Writer& writer, const Command& command) {
     validate_decoration_shadow(command);
     const auto axis = static_cast<std::uint32_t>(command.text_axis);
     if (axis > static_cast<std::uint32_t>(TextAxis::MathStretch) ||
-        (axis && command.kind != CommandKind::Text))
+        (axis && command.kind != CommandKind::Text && command.kind != CommandKind::TextShadow))
         throw std::invalid_argument("Invalid command text axis");
     validate_text_scale(command);
     // Version 31 reserves the high byte of the command tag for the text axis.
@@ -396,8 +396,6 @@ void write_command(Writer& writer, const Command& command) {
 	writer.f32(command.text_x);
 	writer.f32(command.text_baseline);
 	writer.u32(command.scroll_region);
-	writer.u32(command.table_fragment_edge);
-	writer.f32(command.table_fragment_edge_y);
     write_shaped(writer, command.shaped_text);
     if (has_text_scale(command.text_axis)) writer.f32(command.text_scale_x);
 }
@@ -406,7 +404,8 @@ Command read_command(Reader& reader, std::size_t& glyph_count) {
     const auto kind = tag & 0xffffffu;
     const auto axis = tag >> 24;
     if (axis > static_cast<std::uint32_t>(TextAxis::MathStretch) ||
-        (axis && kind != static_cast<std::uint32_t>(CommandKind::Text)))
+        (axis && kind != static_cast<std::uint32_t>(CommandKind::Text) &&
+         kind != static_cast<std::uint32_t>(CommandKind::TextShadow)))
         throw std::invalid_argument("Invalid cached text axis");
     if (kind > static_cast<std::uint32_t>(CommandKind::TextDecorationShadow))
         throw std::invalid_argument("Unknown HTML scene command");
@@ -436,8 +435,6 @@ Command read_command(Reader& reader, std::size_t& glyph_count) {
     command.text_x = reader.f32();
 	command.text_baseline = reader.f32();
 	command.scroll_region = reader.u32();
-	command.table_fragment_edge = reader.u32();
-	command.table_fragment_edge_y = reader.f32();
     command.shaped_text = read_shaped(reader, glyph_count);
     if (has_text_scale(command.text_axis)) command.text_scale_x = reader.f32();
     validate_text_scale(command);
@@ -490,16 +487,16 @@ bool within_edge(float start, float length, float edge) {
     return double(start) + length <= double(edge) + 4 * ulp;
 }
 
-void validate_flow_fragments(const Scene& scene) {
-    const FlowFragment* previous = nullptr;
+void validate_column_fragments(const Scene& scene) {
+    const ColumnFragment* previous = nullptr;
     int direction = 0;
-    for (const auto& f : scene.flow_fragments) {
+    for (const auto& f : scene.column_fragments) {
         if (f.column >= 64 || scene.fragmentation_breaks.size() < 2 ||
             f.page >= scene.fragmentation_breaks.size() - 1 ||
             f.command_begin >= f.command_end || f.command_end > scene.commands.size() ||
             (previous && (previous->command_end > f.command_begin || previous->page > f.page ||
                           (previous->page == f.page && previous->column >= f.column))))
-            throw std::invalid_argument("Invalid Flow fragment order or command range");
+            throw std::invalid_argument("Invalid fragment order or command range");
         const auto& b = f.bounds;
         if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.width) ||
             !std::isfinite(b.height) || !std::isfinite(f.used) ||
@@ -508,7 +505,7 @@ void validate_flow_fragments(const Scene& scene) {
             !within_edge(b.x, b.width, scene.width) ||
             !within_edge(b.y, b.height, scene.fragmentation_breaks[f.page + 1].y) ||
             !within_edge(0, f.used, f.vertical ? b.width : b.height))
-            throw std::invalid_argument("Invalid Flow fragment extent");
+            throw std::invalid_argument("Invalid fragment extent");
 
         // In reading order the tracks advance monotonically on the inline
         // axis. Permit decreasing positions for RTL and gaps after projection.
@@ -522,17 +519,17 @@ void validate_flow_fragments(const Scene& scene) {
                                        (f.vertical ? b.height : b.width);
             if (f.vertical != previous->vertical || (direction && direction != step) || start == next ||
                 !within_edge(std::min(start, next), span, std::max(start, next)))
-                throw std::invalid_argument("Overlapping or unordered Flow tracks");
+                throw std::invalid_argument("Overlapping or unordered tracks");
             direction = step;
         }
         previous = &f;
     }
 }
 
-void write_flow_fragments(Writer& writer, const Scene& scene) {
-    validate_flow_fragments(scene);
-    writer.count(scene.flow_fragments.size(), max_commands);
-    for (const auto& f : scene.flow_fragments) {
+void write_column_fragments(Writer& writer, const Scene& scene) {
+    validate_column_fragments(scene);
+    writer.count(scene.column_fragments.size(), max_commands);
+    for (const auto& f : scene.column_fragments) {
         writer.u32(f.page); writer.u32(f.column);
         writer.u32(f.command_begin); writer.u32(f.command_end);
         write_box(writer, f.bounds);
@@ -540,14 +537,14 @@ void write_flow_fragments(Writer& writer, const Scene& scene) {
     }
 }
 
-void read_flow_fragments(Reader& reader, Scene& scene) {
+void read_column_fragments(Reader& reader, Scene& scene) {
     // Non-empty, disjoint ranges give us a bound before allocation.
     const auto count = reader.count(static_cast<std::uint32_t>(scene.commands.size()));
-    scene.flow_fragments.reserve(count);
+    scene.column_fragments.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i)
-        scene.flow_fragments.push_back({reader.u32(), reader.u32(), reader.u32(), reader.u32(),
+        scene.column_fragments.push_back({reader.u32(), reader.u32(), reader.u32(), reader.u32(),
                                         read_box(reader), reader.f32(), reader.boolean()});
-    validate_flow_fragments(scene);
+    validate_column_fragments(scene);
 }
 
 constexpr std::uint32_t max_math_nodes = 131072, max_expression_nodes = 4096;
@@ -595,9 +592,11 @@ struct MathValidation {
         const auto& node = nodes[next++];
         const auto me = next; // one-based
         const auto role = node.role;
-        if (node.parent != parent || role > MathRole::MatrixCell ||
+        if (node.parent != parent || role > MathRole::Enclosed ||
             (role == MathRole::Formula) != (parent == 0) || node.id.size() > max_math_string ||
-            node.command_begin >= node.command_end || node.command_end > commands.size())
+            node.command_begin > node.command_end || node.command_end > commands.size() ||
+            (node.command_begin == node.command_end &&
+             role != MathRole::MatrixRow && role != MathRole::MatrixCell))
             throw std::invalid_argument("Invalid MathML role, parent or command range");
         const auto& b = node.bounds;
         if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.width) ||
@@ -624,8 +623,7 @@ struct MathValidation {
                 command.source_begin || command.source_end)
                 throw std::invalid_argument("Invalid MathML decoration");
         };
-        const auto radical = role == MathRole::Root || role == MathRole::SquareRoot;
-        if (radical && commands[cursor].kind == CommandKind::FillPath) {
+        const auto outline = [&] {
             const auto& c = commands[cursor];
             decoration(CommandKind::FillPath, "");
             if (c.shaped_text || c.stroke_width || c.path.size() < 10 || c.path.size() > 64 ||
@@ -638,8 +636,29 @@ struct MathValidation {
                     !math_contains(c.box.x, c.box.width, c.path[i+1], 0) ||
                     !math_contains(c.box.y, c.box.height, c.path[i+2], 0))
                     throw std::invalid_argument("Invalid MathML radical vertex");
-        } else if (radical) decoration(CommandKind::Text, "√");
-        if (radical || role == MathRole::Fraction) decoration(CommandKind::Fill, "");
+        };
+        // Children partition the rest, so ink before the first of them is generated.
+        const auto first = next < nodes.size() && nodes[next].parent == me ? nodes[next].command_begin : node.command_end;
+        const auto radical = role == MathRole::Root || role == MathRole::SquareRoot;
+        if (radical) {
+            if (commands[cursor].kind == CommandKind::FillPath) outline();
+            else decoration(CommandKind::Text, "√");
+            decoration(CommandKind::Fill, "");
+        } else if (role == MathRole::Fraction) {
+            // linethickness="0" stacks two operands without a bar.
+            if (cursor < first) decoration(CommandKind::Fill, "");
+        } else if (role == MathRole::Fenced || role == MathRole::Enclosed || role == MathRole::Matrix) {
+            while (cursor < first) {
+                const auto& c = commands[cursor];
+                if (c.kind == CommandKind::FillPath && role == MathRole::Enclosed) { outline(); continue; }
+                const bool sign = c.kind == CommandKind::Text && role == MathRole::Fenced && !c.text.empty() &&
+                                  c.text.size() <= 64;
+                decoration(sign ? CommandKind::Text : CommandKind::Fill, sign ? std::string_view(c.text) : "");
+                if (!math_contains(b.x, b.width, c.box.x, c.box.width) ||
+                    !math_contains(b.y, b.height, c.box.y, c.box.height))
+                    throw std::invalid_argument("MathML decoration outside its element");
+            }
+        }
         std::size_t n = 0, columns = 0;
         while (next < nodes.size() && nodes[next].parent == me) {
             const auto& child = nodes[next];
@@ -659,8 +678,11 @@ struct MathValidation {
             }
         }
         const bool binary = role == MathRole::Fraction || role == MathRole::Root ||
-                            role == MathRole::Superscript || role == MathRole::Subscript;
-        if (!n || cursor != node.command_end || (binary && n != 2) || (role == MathRole::SubSup && n != 3))
+                            role == MathRole::Superscript || role == MathRole::Subscript ||
+                            role == MathRole::Under || role == MathRole::Over;
+        const bool ternary = role == MathRole::SubSup || role == MathRole::UnderOver;
+        if ((!n && role != MathRole::MatrixCell && role != MathRole::Fenced) || cursor != node.command_end || (binary && n != 2) ||
+            (ternary && n != 3) || (role == MathRole::Multiscripts && n < 2))
             throw std::invalid_argument("Invalid MathML operands or command coverage");
         return n;
     }
@@ -674,7 +696,7 @@ void validate_math(const Scene& scene) {
     for (const auto& node : scene.text_nodes)
         if (!sources.emplace(node.id, node.text).second)
             throw std::invalid_argument("Ambiguous MathML source");
-    auto fragment = scene.flow_fragments.begin();
+    auto fragment = scene.column_fragments.begin();
     std::size_t count = 0;
     std::uint32_t end = 0;
     for (const auto& expression : scene.math) {
@@ -688,12 +710,12 @@ void validate_math(const Scene& scene) {
         validation.subtree(0, 0);
         if (validation.next != nodes.size()) throw std::invalid_argument("Detached MathML subtree");
         end = nodes.front().command_end;
-        if (!scene.flow_fragments.empty()) {
+        if (!scene.column_fragments.empty()) {
             const auto begin = nodes.front().command_begin;
-            while (fragment != scene.flow_fragments.end() && fragment->command_end <= begin) ++fragment;
-            if (fragment == scene.flow_fragments.end() ||
+            while (fragment != scene.column_fragments.end() && fragment->command_end <= begin) ++fragment;
+            if (fragment == scene.column_fragments.end() ||
                 fragment->command_begin > begin || fragment->command_end < end)
-                throw std::invalid_argument("MathML expression outside its Flow fragment");
+                throw std::invalid_argument("MathML expression outside its fragment");
         }
     }
 }
@@ -811,144 +833,6 @@ void read_reading_order(Reader& reader, Scene& scene) {
     scene.reading_order = std::move(order);
 }
 
-void validate_table_fragmentation_contexts(const Scene& scene) {
-	if (scene.table_fragmentation_contexts.size() > 4096)
-		throw std::invalid_argument("Too many HTML table fragmentation contexts");
-	std::size_t total_boundaries = 0;
-	std::size_t total_edges = 0;
-	for (std::size_t index = 0; index < scene.table_fragmentation_contexts.size(); ++index) {
-		const auto& table = scene.table_fragmentation_contexts[index];
-		const bool header_absent = table.header_top == 0 && table.header_bottom == 0;
-		const bool footer_absent = table.footer_top == 0 && table.footer_bottom == 0;
-		if (table.id != index + 1 || !std::isfinite(table.table_left) ||
-			!std::isfinite(table.table_right) || table.table_right <= table.table_left ||
-			!std::isfinite(table.table_top) ||
-			!std::isfinite(table.table_bottom) || !std::isfinite(table.header_top) ||
-			!std::isfinite(table.header_bottom) || !std::isfinite(table.footer_top) ||
-			!std::isfinite(table.footer_bottom) || table.table_top < 0 ||
-			table.table_bottom <= table.table_top || table.table_bottom > scene.height ||
-			(!header_absent && (table.table_top > table.header_top ||
-				table.header_top >= table.header_bottom ||
-				table.header_bottom > table.table_bottom)) ||
-			(!footer_absent && (table.footer_top <
-					(header_absent ? table.table_top : table.header_bottom) ||
-				table.footer_top >= table.footer_bottom ||
-				table.footer_bottom > table.table_bottom)) ||
-			table.continuation_boundaries.empty() ||
-			table.continuation_boundaries.size() > 4096 ||
-			!std::is_sorted(table.continuation_boundaries.begin(),
-				table.continuation_boundaries.end()))
-			throw std::invalid_argument("Invalid HTML table fragmentation context");
-		if (total_boundaries > max_commands || table.continuation_boundaries.size() >
-			max_commands - total_boundaries)
-			throw std::invalid_argument("HTML table continuation boundary limit exceeded");
-		total_boundaries += table.continuation_boundaries.size();
-		const float start = header_absent ? table.table_top : table.header_bottom;
-		const float end = footer_absent ? table.table_bottom : table.footer_top;
-		for (std::size_t boundary_index = 0;
-			boundary_index < table.continuation_boundaries.size(); ++boundary_index) {
-			const auto value = table.continuation_boundaries[boundary_index];
-			if (!std::isfinite(value) || value < start - .01f ||
-				value >= end - .01f ||
-				(boundary_index && value - table.continuation_boundaries[boundary_index - 1] < .01f))
-				throw std::invalid_argument("Invalid HTML table continuation boundary");
-			const auto found = std::lower_bound(scene.fragmentation_breaks.begin(),
-				scene.fragmentation_breaks.end(), value - .01f,
-				[](const FragmentationBoundary& boundary, float target) {
-					return boundary.y < target;
-				});
-			if (found == scene.fragmentation_breaks.end() ||
-				std::abs(found->y - value) >= .01f ||
-				found->rule == FragmentationRule::Prohibit)
-				throw std::invalid_argument("Table continuation is not a legal fragmentation boundary");
-		}
-		if (table.edges.size() > 4096 || total_edges > max_commands ||
-			table.edges.size() > max_commands - total_edges)
-			throw std::invalid_argument("HTML table fragment edge limit exceeded");
-		total_edges += table.edges.size();
-		const auto eligible = [&](float y) {
-			const auto near = [y](float value) { return std::abs(value - y) < .01f; };
-			if (near(table.table_top) || near(table.table_bottom) ||
-				(!header_absent && (near(table.header_top) || near(table.header_bottom))) ||
-				(!footer_absent && (near(table.footer_top) || near(table.footer_bottom)))) return true;
-			return std::any_of(table.continuation_boundaries.begin(),
-				table.continuation_boundaries.end(), near);
-		};
-		for (std::size_t edge_index = 0; edge_index < table.edges.size(); ++edge_index) {
-			const auto& edge = table.edges[edge_index];
-			if (!std::isfinite(edge.y) || !std::isfinite(edge.ink.x) ||
-				!std::isfinite(edge.ink.y) || !std::isfinite(edge.ink.width) ||
-				!std::isfinite(edge.ink.height) || !(edge.ink.width > 0) ||
-				!(edge.ink.height > 0) || !eligible(edge.y) ||
-				edge.ink.y > edge.y + .01f ||
-				edge.ink.y + edge.ink.height < edge.y - .01f ||
-				(edge_index && edge.y - table.edges[edge_index - 1].y < .01f))
-				throw std::invalid_argument("Invalid HTML table fragment edge");
-		}
-	}
-}
-
-void validate_command_table_fragment_edges(const Scene& scene) {
-	for (const auto& command : scene.commands) {
-		if (!command.table_fragment_edge) {
-			if (command.table_fragment_edge_y != 0)
-				throw std::invalid_argument("Untagged HTML command has a table fragment edge y");
-			continue;
-		}
-		if (command.table_fragment_edge > scene.table_fragmentation_contexts.size() ||
-			!std::isfinite(command.table_fragment_edge_y))
-			throw std::invalid_argument("HTML command refers to an unknown table fragment edge");
-		const auto& table = scene.table_fragmentation_contexts[command.table_fragment_edge - 1];
-		const auto found = std::lower_bound(table.edges.begin(), table.edges.end(),
-			command.table_fragment_edge_y - .01f,
-			[](const TableFragmentationContext::Edge& edge, float value) {
-				return edge.y < value;
-			});
-		if (found == table.edges.end() ||
-			std::abs(found->y - command.table_fragment_edge_y) >= .01f)
-			throw std::invalid_argument("HTML command refers to an unregistered table fragment edge");
-	}
-}
-
-void write_table_fragmentation_contexts(Writer& writer, const Scene& scene) {
-	validate_table_fragmentation_contexts(scene);
-	writer.count(scene.table_fragmentation_contexts.size(), 4096);
-	for (const auto& table : scene.table_fragmentation_contexts) {
-		writer.u32(table.id);
-		writer.f32(table.table_left); writer.f32(table.table_right);
-		writer.f32(table.table_top); writer.f32(table.table_bottom);
-		writer.f32(table.header_top); writer.f32(table.header_bottom);
-		writer.f32(table.footer_top); writer.f32(table.footer_bottom);
-		write_floats(writer, table.continuation_boundaries, 4096);
-		writer.count(table.edges.size(), 4096);
-		for (const auto& edge : table.edges) {
-			writer.f32(edge.y);
-			write_box(writer, edge.ink);
-		}
-	}
-}
-
-std::vector<TableFragmentationContext> read_table_fragmentation_contexts(Reader& reader) {
-	const auto count = reader.count(4096);
-	std::vector<TableFragmentationContext> result;
-	result.reserve(count);
-	for (std::uint32_t index = 0; index < count; ++index) {
-		TableFragmentationContext table;
-		table.id = reader.u32();
-		table.table_left = reader.f32(); table.table_right = reader.f32();
-		table.table_top = reader.f32(); table.table_bottom = reader.f32();
-		table.header_top = reader.f32(); table.header_bottom = reader.f32();
-		table.footer_top = reader.f32(); table.footer_bottom = reader.f32();
-		table.continuation_boundaries = read_floats(reader, 4096);
-		const auto edge_count = reader.count(4096);
-		table.edges.reserve(edge_count);
-		for (std::uint32_t edge_index = 0; edge_index < edge_count; ++edge_index)
-			table.edges.push_back({reader.f32(), read_box(reader)});
-		result.push_back(std::move(table));
-	}
-	return result;
-}
-
 void validate_horizontal_scroll_regions(const Scene& scene) {
 	if (scene.horizontal_scroll_regions.size() > 4096)
 		throw std::invalid_argument("Too many horizontal scroll regions");
@@ -992,8 +876,6 @@ std::vector<std::uint8_t> serialize_payload(const Scene& scene) {
     Writer writer;
     writer.f32(scene.width); writer.f32(scene.height);
 	validate_fragmentation_breaks(scene);
-	validate_table_fragmentation_contexts(scene);
-	validate_command_table_fragment_edges(scene);
     writer.count(scene.font_faces.size(), max_font_faces);
     for (const auto& face : scene.font_faces) write_font_face(writer, face);
     writer.count(scene.fonts.size(), max_fonts);
@@ -1056,14 +938,13 @@ std::vector<std::uint8_t> serialize_payload(const Scene& scene) {
     writer.count(scene.commands.size(), max_commands);
     for (const auto& command : scene.commands) write_command(writer, command);
 	write_fragmentation_breaks(writer, scene);
-	write_table_fragmentation_contexts(writer, scene);
     write_strings(writer, scene.warnings);
     writer.count(scene.svgs.size(), max_misc);
     for (const auto& svg : scene.svgs) {
         writer.string(svg.key); writer.string(svg.source); writer.string(svg.base);
     }
     writer.boolean(scene.footnotes_in_flow);
-    write_flow_fragments(writer, scene);
+    write_column_fragments(writer, scene);
     write_math(writer, scene);
     write_reading_order(writer, scene);
     return std::move(writer.out);
@@ -1187,16 +1068,13 @@ Scene deserialize_payload(std::span<const std::uint8_t> bytes) {
 	validate_horizontal_scroll_regions(scene);
 	scene.fragmentation_breaks = read_fragmentation_breaks(reader);
 	validate_fragmentation_breaks(scene);
-	scene.table_fragmentation_contexts = read_table_fragmentation_contexts(reader);
-	validate_table_fragmentation_contexts(scene);
-	validate_command_table_fragment_edges(scene);
     scene.warnings = read_strings(reader);
     const auto svg_count = reader.count(max_misc);
     scene.svgs.reserve(svg_count);
     for (std::uint32_t index = 0; index < svg_count; ++index)
         scene.svgs.push_back({reader.string(), reader.string(), reader.string()});
     scene.footnotes_in_flow = reader.boolean();
-    read_flow_fragments(reader, scene);
+    read_column_fragments(reader, scene);
     read_math(reader, scene);
     read_reading_order(reader, scene);
     if (!reader.done()) throw std::invalid_argument("Trailing bytes in HTML scene cache");
@@ -1254,7 +1132,7 @@ struct SceneWindowIndex::Impl {
     explicit Impl(const Scene& scene)
         : parent_state(scene.commands.size(), no_state),
           state_end(scene.commands.size(), no_state), math(scene.math) {
-        validate_flow_fragments(scene);
+        validate_column_fragments(scene);
         validate_math(scene);
         if (has_reading_order(scene)) validate_reading_order(*scene.reading_order, scene);
         std::vector<OpenState> states;
@@ -1425,7 +1303,6 @@ Scene SceneWindowIndex::project(float top, float bottom) const {
     projected.width = scene.width;
     projected.height = scene.height;
 	projected.fragmentation_breaks = scene.fragmentation_breaks;
-	projected.table_fragmentation_contexts = scene.table_fragmentation_contexts;
 	projected.horizontal_scroll_regions = scene.horizontal_scroll_regions;
     projected.font_faces = scene.font_faces;
     projected.warnings = scene.warnings;
@@ -1440,8 +1317,8 @@ Scene SceneWindowIndex::project(float top, float bottom) const {
     std::unordered_set<std::uint32_t> text_node_ids;
     std::unordered_set<std::string> svg_keys;
     projected.commands.reserve(selected.size());
-    auto fragment = scene.flow_fragments.begin();
-    const auto end = scene.flow_fragments.end();
+    auto fragment = scene.column_fragments.begin();
+    const auto end = scene.column_fragments.end();
     auto formula = scene.math.begin();
     for (const auto index : selected) {
         if (formula != scene.math.end() && index >= formula->nodes.front().command_end)
@@ -1463,7 +1340,7 @@ Scene SceneWindowIndex::project(float top, float bottom) const {
             fragment = std::upper_bound(fragment, end, index,
                 [](std::size_t i, const auto& f) { return i < f.command_end; });
         if (fragment != end && index >= fragment->command_begin) {
-            auto& parts = projected.flow_fragments;
+            auto& parts = projected.column_fragments;
             const auto position = static_cast<std::uint32_t>(projected.commands.size());
             if (parts.empty() || parts.back().page != fragment->page || parts.back().column != fragment->column) {
                 parts.push_back(*fragment);

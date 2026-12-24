@@ -47,8 +47,6 @@ void assert_contiguous(const std::vector<bookcore::html::PageSlice>& pages, floa
 	for (std::size_t index = 0; index < pages.size(); ++index) {
 		if (pages[index].blank) {
 			assert(pages[index].source_bottom == pages[index].source_top);
-			assert(pages[index].repeated_table_headers.empty());
-			assert(pages[index].repeated_table_footers.empty());
 			assert(pages[index].footnotes.empty());
 			assert(pages[index].promoted_footnote_tail.empty());
 		} else assert(pages[index].source_bottom > pages[index].source_top);
@@ -426,182 +424,6 @@ int main() {
 		assert(inset.size() == 2);
 		assert_contiguous(inset, 160);
 		assert(!inset[0].forced && !inset[1].forced);
-	}
-
-	{
-		// A continuation beginning at a legal table-row edge reserves the
-		// repeated header band. Source coordinates remain contiguous; only the
-		// second page's available body extent becomes shorter.
-		auto value = scene(420, {0, 60, 120, 180, 240, 300, 360, 420});
-		value.table_fragmentation_contexts.push_back({
-			.id = 1,
-			.table_left = 12,
-			.table_right = 308,
-			.table_top = 0,
-			.table_bottom = 360,
-			.header_top = 0,
-			.header_bottom = 60,
-			.continuation_boundaries = {60, 120, 180, 240, 300},
-		});
-		const auto pages = paginate_continuous_scene(
-			value, PaginationConfig{.viewport_height = 180});
-		assert_contiguous(pages, 420);
-		assert(pages.size() == 3);
-		assert(pages[0].source_bottom == 180 && pages[0].repeated_table_headers.empty());
-		assert(pages[1].source_top == 180 && pages[1].source_bottom == 300);
-		assert(pages[1].repeated_table_headers.size() == 1);
-		const auto& repeat = pages[1].repeated_table_headers.front();
-		assert(repeat.table_id == 1 && repeat.source_top == 0 && repeat.source_bottom == 60);
-		assert(repeat.destination_top == 0);
-		assert(pages[2].source_top == 300 && pages[2].source_bottom == 420);
-		assert(pages[2].repeated_table_headers.size() == 1);
-
-		// A geometric cut through an oversized row is not an advertised table
-		// continuation and therefore must not synthesize a repeated header.
-		auto atomic = scene(300, {0, 20, 300});
-		atomic.table_fragmentation_contexts.push_back({
-			.id = 1, .table_left = 0, .table_right = 320,
-			.table_top = 0, .table_bottom = 300,
-			.header_top = 0, .header_bottom = 20,
-			.continuation_boundaries = {20},
-		});
-		const auto forced = paginate_continuous_scene(
-			atomic, PaginationConfig{.viewport_height = 100});
-		assert(forced[1].source_top == 100);
-		assert(forced[1].forced && forced[1].repeated_table_headers.empty());
-	}
-
-	{
-		// A page ending inside a table reserves its authored footer at the
-		// bottom. The resulting earlier row edge becomes the page boundary;
-		// source coordinates remain contiguous and the last table fragment uses
-		// the original footer rather than duplicating it.
-		auto value = scene(450, {0, 40, 100, 160, 220, 280, 340, 390, 450});
-		value.table_fragmentation_contexts.push_back({
-			.id = 1,
-			.table_left = 24,
-			.table_right = 624,
-			.table_top = 0,
-			.table_bottom = 390,
-			.header_top = 0,
-			.header_bottom = 40,
-			.footer_top = 360,
-			.footer_bottom = 390,
-			.continuation_boundaries = {40, 100, 160, 220, 280, 340},
-		});
-		const auto pages = paginate_continuous_scene(
-			value, PaginationConfig{.viewport_height = 240});
-		assert_contiguous(pages, 450);
-		assert(pages.size() == 3);
-		assert(pages[0].source_bottom == 160);
-		assert(pages[0].repeated_table_headers.empty());
-		assert(pages[0].repeated_table_footers.size() == 1);
-		const auto& first_footer = pages[0].repeated_table_footers.front();
-		assert(first_footer.table_id == 1 && first_footer.source_top == 360 &&
-			first_footer.source_bottom == 390 && first_footer.destination_top == 210);
-		assert(pages[1].source_top == 160 && pages[1].source_bottom == 280);
-		assert(pages[1].repeated_table_headers.size() == 1);
-		assert(pages[1].repeated_table_footers.size() == 1);
-		assert(pages[2].source_top == 280 && pages[2].source_bottom == 450);
-		assert(pages[2].repeated_table_headers.size() == 1);
-		assert(pages[2].repeated_table_footers.empty());
-		assert_resumable(value, {.viewport_height = 240});
-		const auto composition = compose_page(
-			value, pages[1], PaginationConfig{.viewport_height = 240});
-		assert(composition.width == value.width && composition.height == 240);
-		assert((composition.content_clip == Box{0, 0, value.width, 240}));
-		assert(composition.fragments.size() == 3);
-		const auto& body = composition.fragments[0];
-		assert(body.kind == PageFragmentKind::Body && body.table_id == 0);
-		assert((body.source == Box{0, 160, value.width, 120}));
-		assert((body.destination == Box{0, 40, value.width, 120}));
-		const auto& header = composition.fragments[1];
-		assert(header.kind == PageFragmentKind::RepeatedTableHeader && header.table_id == 1);
-		assert((header.source == Box{24, 0, 600, 40}));
-		assert((header.destination == Box{24, 0, 600, 40}));
-		const auto& footer = composition.fragments[2];
-		assert(footer.kind == PageFragmentKind::RepeatedTableFooter && footer.table_id == 1);
-		assert((footer.source == Box{24, 360, 600, 30}));
-		assert((footer.destination == Box{24, 210, 600, 30}));
-		auto invalid_header = pages[1];
-		invalid_header.repeated_table_headers[0].destination_top = 1;
-		assert(rejects<std::invalid_argument>([&] {
-			(void)compose_page(value, invalid_header,
-				PaginationConfig{.viewport_height = 240});
-		}));
-		auto overlapping_body = pages[1];
-		overlapping_body.source_bottom += 60;
-		assert(rejects<std::invalid_argument>([&] {
-			(void)compose_page(value, overlapping_body,
-				PaginationConfig{.viewport_height = 240});
-		}));
-		assert(step_continuous_scene(
-			value, 0, PageStepDirection::Forward,
-			PaginationConfig{.viewport_height = 240}) == 220);
-
-		auto bordered = value;
-		bordered.table_fragmentation_contexts[0].edges = {
-			{0, {24, -2, 600, 4}},
-			{40, {24, 38, 600, 4}},
-			{160, {24, 158, 600, 4}},
-			{280, {24, 278, 600, 4}},
-			{360, {24, 358, 600, 4}},
-			{390, {24, 388, 600, 4}},
-		};
-		const auto repaired = compose_page(
-			bordered, pages[1], PaginationConfig{.viewport_height = 240});
-		assert(repaired.fragments.size() == 7);
-		assert(repaired.fragments[0].kind == PageFragmentKind::Body);
-		assert(repaired.fragments[1].kind == PageFragmentKind::RepeatedTableHeader);
-		assert(repaired.fragments[2].kind == PageFragmentKind::TableFragmentEdge &&
-			repaired.fragments[2].source_edge_y == 0);
-		assert(repaired.fragments[3].kind == PageFragmentKind::TableFragmentEdge &&
-			repaired.fragments[3].source_edge_y == 40);
-		assert((repaired.fragments[3].destination == Box{24, 38, 600, 4}));
-		assert(repaired.fragments[4].kind == PageFragmentKind::RepeatedTableFooter);
-		assert(repaired.fragments[5].kind == PageFragmentKind::TableFragmentEdge &&
-			repaired.fragments[5].source_edge_y == 360);
-		assert((repaired.fragments[5].destination == Box{24, 208, 600, 4}));
-		assert(repaired.fragments[6].kind == PageFragmentKind::TableFragmentEdge &&
-			repaired.fragments[6].source_edge_y == 390);
-
-		auto oversized = value;
-		oversized.table_fragmentation_contexts[0].footer_top = 290;
-		oversized.table_fragmentation_contexts[0].footer_bottom = 390;
-		oversized.table_fragmentation_contexts[0].continuation_boundaries =
-			{40, 100, 160, 220, 280};
-		const auto without_footer = paginate_continuous_scene(
-			oversized, PaginationConfig{.viewport_height = 180});
-		assert(without_footer.front().repeated_table_footers.empty());
-	}
-
-	{
-		// A table does not need an authored header to expose certified
-		// continuation edges. Its footer can still repeat without inventing an
-		// empty header band or shifting the body down from the top inset.
-		auto value = scene(450, {0, 60, 120, 180, 240, 300, 360, 390, 450});
-		value.table_fragmentation_contexts.push_back({
-			.id = 1,
-			.table_left = 24,
-			.table_right = 324,
-			.table_top = 0,
-			.table_bottom = 390,
-			.footer_top = 360,
-			.footer_bottom = 390,
-			.continuation_boundaries = {60, 120, 180, 240, 300},
-		});
-		const PaginationConfig config{
-			.viewport_height = 180, .inset_top = 12, .inset_bottom = 8};
-		const auto pages = paginate_continuous_scene(value, config);
-		assert_contiguous(pages, 450);
-		assert(!pages.front().repeated_table_footers.empty());
-		for (const auto& page : pages) assert(page.repeated_table_headers.empty());
-		const auto composition = compose_page(value, pages.front(), config);
-		assert(composition.fragments.size() == 2);
-		assert(composition.fragments[0].kind == PageFragmentKind::Body);
-		assert(composition.fragments[0].destination.y == 12);
-		assert(composition.fragments[1].kind == PageFragmentKind::RepeatedTableFooter);
-		assert(composition.fragments[1].destination.y == 142);
 	}
 
 	{
@@ -1089,16 +911,6 @@ int main() {
 	assert(rejects<std::length_error>([] {
 		(void)paginate_continuous_scene(scene(300, {0, 300}),
 			PaginationConfig{.viewport_height = 100, .maximum_pages = 2});
-	}));
-	assert(rejects<std::invalid_argument>([] {
-		auto value = scene(200, {0, 100, 200});
-		value.table_fragmentation_contexts.push_back({
-			.id = 1, .table_left = 0, .table_right = 320,
-			.table_top = 0, .table_bottom = 200,
-			.header_top = 0, .header_bottom = 40,
-			.continuation_boundaries = {90},
-		});
-		(void)paginate_continuous_scene(value, PaginationConfig{.viewport_height = 100});
 	}));
 	assert(rejects<std::invalid_argument>([] {
 		(void)step_continuous_scene(scene(100, {0, 100}), -1,

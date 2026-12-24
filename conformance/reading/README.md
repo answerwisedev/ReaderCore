@@ -30,7 +30,7 @@ The button reads one selected step. A step can be part of a sentence.
 No audio is bundled with this book.
 
 [check.py](check.py) reads the authored XHTML independently of the renderer.
-It checks all four choices of notes and ruby with continuous layout and Flow,
+It checks all four choices of notes and ruby with continuous layout and ReaderCore,
 two viewport widths and two font sizes. For each page it checks cache replay,
 resume and the on-page positions of selected source words and artwork.
 The default sequence contains 18 steps. Including both extras yields 20.

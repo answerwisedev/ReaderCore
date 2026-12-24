@@ -155,9 +155,8 @@ def benchmark(args, directory):
     for name, paragraphs in (("ordinary", count), ("long", count * 10)):
         source = directory / (name + ".xhtml")
         expected_text = chapter(source, size, paragraphs)
-        # The preview is a continuous viewport. A paginated page can end
-        # earlier to keep a line intact, so it is the wrong preview oracle.
-        _, reference, _ = run(args.executable, source, (width, height), "continuous", expected_text)
+        # The preview is the first page, confirmed before the rest is composed.
+        _, reference, _ = run(args.executable, source, (width, height), "full", expected_text)
         case = {"paragraphs": paragraphs, "sourceBytes": source.stat().st_size,
                 "sourceSha256": digest(source), "viewportSha256": reference["pageSha256"],
                 "modes": {mode: {"runs": []} for mode in MODES}}
@@ -168,7 +167,7 @@ def benchmark(args, directory):
             for mode in MODES[first:] + MODES[:first]:
                 row, signature, image = run(args.executable, source, (width, height), mode, expected_text)
                 if image and image != case["viewportSha256"]:
-                    raise ValueError(f"{name} preview differs from full continuous rendering")
+                    raise ValueError(f"{name} preview differs from the finished first page")
                 if signature != case.setdefault("final", signature):
                     raise ValueError(f"{name} final page or layout changed in {mode}")
                 if iteration >= 0:

@@ -39,7 +39,7 @@ def run(args, folder):
             authorParseMs=stages['AuthorStylesParsed']-stages['AttributesParsed'],
             authorMatchMs=stages['AuthorStylesApplied']-stages['AuthorStylesParsed'],
             computedMs=stages['ComputedValuesResolved']-stages['ReaderStylesApplied'],
-            modelMs=times['flowReady']-stages['DocumentCreated'],
+            modelMs=times['pagesReady']-stages['DocumentCreated'],
             firstFrameMs=times['toFrame'], peakMiB=rss/2**20, processMs=wall)
 
     # The short sheet takes the linear path. Add unmatched rules between

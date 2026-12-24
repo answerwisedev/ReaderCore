@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "note": "M0 public corpus. Only editions whose licence explicitly allows redistribution. Files are fetched by fetch_corpus.py and never committed.",
+  "books": [
+    {
+      "id": "gutenberg-11",
+      "title": "Alice's Adventures in Wonderland",
+      "language": "en",
+      "source": "Project Gutenberg",
+      "url": "https://www.gutenberg.org/cache/epub/11/pg11.epub",
+      "license": "Public domain in the USA, Project Gutenberg License",
+      "licenseUrl": "https://www.gutenberg.org/policy/license.html",
+      "sha256": "625ab7b2388bfdc2252f4154a03469258788c77caa62aeb9727e08d4c55800fa"
+    },
+    {
+      "id": "gutenberg-84",
+      "title": "Frankenstein",
+      "language": "en",
+      "source": "Project Gutenberg",
+      "url": "https://www.gutenberg.org/cache/epub/84/pg84.epub",
+      "license": "Public domain in the USA, Project Gutenberg License",
+      "licenseUrl": "https://www.gutenberg.org/policy/license.html",
+      "sha256": "4af39abf2fce568360b493c01d3d1a1be8cdf01ab2d819cac58c32b9320af4d6"
+    },
+    {
+      "id": "gutenberg-1342",
+      "title": "Pride and Prejudice",
+      "language": "en",
+      "source": "Project Gutenberg",
+      "url": "https://www.gutenberg.org/cache/epub/1342/pg1342.epub",
+      "license": "Public domain in the USA, Project Gutenberg License",
+      "licenseUrl": "https://www.gutenberg.org/policy/license.html",
+      "sha256": "cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6"
+    },
+    {
+      "id": "gutenberg-23962",
+      "title": "西遊記",
+      "language": "zh",
+      "source": "Project Gutenberg",
+      "url": "https://www.gutenberg.org/cache/epub/23962/pg23962.epub",
+      "license": "Public domain in the USA, Project Gutenberg License",
+      "licenseUrl": "https://www.gutenberg.org/policy/license.html",
+      "sha256": "54ff24258166194a8d7300d514a4d51fa9b40dc3cb918570f1c13bb8341fdd27"
+    },
+    {
+      "id": "gutenberg-24264",
+      "title": "紅樓夢",
+      "language": "zh",
+      "source": "Project Gutenberg",
+      "url": "https://www.gutenberg.org/cache/epub/24264/pg24264.epub",
+      "license": "Public domain in the USA, Project Gutenberg License",
+      "licenseUrl": "https://www.gutenberg.org/policy/license.html",
+      "sha256": "3682f59e2fef570eaacc2e12a94253e3df6e2ec420cf833fb48686fcdef6280d"
+    },
+    {
+      "id": "gutenberg-1982",
+      "title": "羅生門",
+      "language": "ja",
+      "source": "Project Gutenberg",
+      "url": "https://www.gutenberg.org/cache/epub/1982/pg1982.epub",
+      "license": "Public domain in the USA, Project Gutenberg License",
+      "licenseUrl": "https://www.gutenberg.org/policy/license.html",
+      "sha256": "adc7bea9977ea6815225112a810de9d42ed98b4ad7295bdef00ebe0c1a5530eb"
+    },
+    {
+      "id": "se-flatland",
+      "title": "Flatland",
+      "language": "en",
+      "source": "Standard Ebooks",
+      "url": "https://standardebooks.org/ebooks/edwin-a-abbott/flatland/downloads/edwin-a-abbott_flatland.epub",
+      "license": "CC0 1.0 (edition), public domain text",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sha256": "c312752667d1db280ee165d0cd1100cce9e0239f63dacbf5b1da4de8f7dd7714"
+    },
+    {
+      "id": "se-dorian-gray",
+      "title": "The Picture of Dorian Gray",
+      "language": "en",
+      "source": "Standard Ebooks",
+      "url": "https://standardebooks.org/ebooks/oscar-wilde/the-picture-of-dorian-gray/downloads/oscar-wilde_the-picture-of-dorian-gray.epub",
+      "license": "CC0 1.0 (edition), public domain text",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sha256": "3d6ad6db415d6dc298d5f889f841a16179abc7471cf03ce0c6eaddd5d84a41a1"
+    },
+    {
+      "id": "se-meditations",
+      "title": "Meditations (George Long)",
+      "language": "en",
+      "source": "Standard Ebooks",
+      "url": "https://standardebooks.org/ebooks/marcus-aurelius/meditations/george-long/downloads/marcus-aurelius_meditations_george-long.epub",
+      "license": "CC0 1.0 (edition), public domain text",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sha256": "303e6b1ab03ec7e5fc0fd35c63f780458ccc7400da4fc27d159ad222f1f13d83"
+    },
+    {
+      "id": "se-ulysses",
+      "title": "Ulysses",
+      "language": "en",
+      "source": "Standard Ebooks",
+      "url": "https://standardebooks.org/ebooks/james-joyce/ulysses/downloads/james-joyce_ulysses.epub",
+      "license": "CC0 1.0 (edition), public domain text",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "sha256": "d167972e89bcb7ec65689bbe66a90c2e7d7a9e935ea31fa6c92b640442718e86"
+    }
+  ]
+}

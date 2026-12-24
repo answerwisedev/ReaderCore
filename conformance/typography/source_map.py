@@ -13,7 +13,7 @@ def require(condition, message):
 
 
 def check_glyphs(item, original):
-    """A synthetic rich hyphen alone can have an empty source range."""
+    """A synthetic hyphen alone can have an empty source range."""
     a, b = item["begin"], item["end"]
     painted = item["text"]
     context = f"node {item['node']}, bytes {a}..{b}, {painted!r}, source {original!r}"
@@ -48,7 +48,7 @@ def mapped(scene, html):
         if item["node"]:
             nodes.setdefault(item["node"], []).append(item)
         else:
-            require(scene["layoutEngine"] == "flow" and item["text"] in MARKS and
+            require(item["text"] in MARKS and
                     item["begin"] == item["end"] == 0, f"Unexpected generated text {item['text']!r}")
     body = ET.fromstring(html).find("{*}body")
     expected = [(block.get("id"), text.encode()) for block in body
@@ -64,8 +64,7 @@ def mapped(scene, html):
             require(offset <= a < b <= len(raw), f"Out of order or invalid range {context}")
             require(not raw[offset:a].decode().strip(), f"Missing text {context}")
             original = raw[a:b].decode()
-            if scene["layoutEngine"] == "flow":
-                require(original == item["text"], f"Flow changed source text {context}")
+            require(original == item["text"], f"Changed source text {context}")
             check_glyphs(item, original)
             offset = b
         require(not raw[offset:].decode().strip(), f"Missing end of {key}")

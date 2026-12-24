@@ -115,8 +115,8 @@ function setup(){
   $('previous').setAttribute('aria-label',text('上一页','Previous page'))
   $('next').setAttribute('aria-label',text('下一页','Next page'))
   $('png').textContent = text('原图 ↗','Original PNG ↗')
-  $('summary').textContent = text(report.layouts+' 种排版 · '+report.pages+' 页 · '+report.flowResumes+' 次断点恢复',
-    report.layouts+' layouts · '+report.pages+' pages · '+report.flowResumes+' Flow resumes')
+  $('summary').textContent = text(report.layouts+' 种排版 · '+report.pages+' 页 · '+report.pageResumes+' 次断点恢复',
+    report.layouts+' layouts · '+report.pages+' pages · '+report.pageResumes+' resumes')
   $('caption').textContent = text('点选绿色公式可查看原图局部。这里展示段落优化模式的渲染图，公式说明取自书中 MathML 的替代文本。',
     'Select a teal formula to inspect the page crop. The pages use optimized paragraph breaking. The descriptions come from the book’s MathML alternatives.')
   update()

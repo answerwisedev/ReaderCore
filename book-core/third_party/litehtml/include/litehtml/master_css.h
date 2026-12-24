@@ -22,12 +22,6 @@ rt { font-size: 50%; text-indent: 0; }
 rp { display: none; }
 
 )##";
-inline constexpr char rich_math[] = R"##(/* Compact inline MathML. Author styles can override the script scale. */
-math > mfrac { display: inline-block; white-space: nowrap; line-height: normal; text-indent: 0; }
-math > mfrac > mn, math > mfrac > mi, math > mfrac > mo,
-math > mfrac > mtext, math > mfrac > mrow { font-size: 71%; line-height: normal; }
-
-)##";
 inline constexpr char suffix[] = R"##(head {
 	display: none
 }
@@ -59,8 +53,8 @@ body {
 
 p {
 	display:block; 
-	margin-top:1em; 
-	margin-bottom:1em;
+	margin-block-start:1em; 
+	margin-block-end:1em;
 }
 
 b, strong {
@@ -100,42 +94,42 @@ h1, h2, h3, h4, h5, h6, div {
 
 h1 {
 	font-weight:bold; 
-	margin-top:0.67em; 
-	margin-bottom:0.67em; 
+	margin-block-start:0.67em; 
+	margin-block-end:0.67em; 
 	font-size: 2em;
 }
 
 h2 {
 	font-weight:bold; 
-	margin-top:0.83em; 
-	margin-bottom:0.83em; 
+	margin-block-start:0.83em; 
+	margin-block-end:0.83em; 
 	font-size: 1.5em;
 }
 
 h3 {
 	font-weight:bold; 
-	margin-top:1em; 
-	margin-bottom:1em; 
+	margin-block-start:1em; 
+	margin-block-end:1em; 
 	font-size:1.17em;
 }
 
 h4 {
 	font-weight:bold; 
-	margin-top:1.33em; 
-	margin-bottom:1.33em
+	margin-block-start:1.33em; 
+	margin-block-end:1.33em
 }
 
 h5 {
 	font-weight:bold; 
-	margin-top:1.67em; 
-	margin-bottom:1.67em;
+	margin-block-start:1.67em; 
+	margin-block-end:1.67em;
 	font-size:.83em;
 }
 
 h6 {
 	font-weight:bold; 
-	margin-top:2.33em; 
-	margin-bottom:2.33em;
+	margin-block-start:2.33em; 
+	margin-block-end:2.33em;
 	font-size:.67em;
 } 
 
@@ -288,7 +282,7 @@ pre, xmp, plaintext, listing {
 	display: block;
 	font-family: monospace;
 	white-space: pre;
-	margin: 1em 0
+	margin-block: 1em
 }
 
 /***************** LISTS ********************/
@@ -296,21 +290,21 @@ pre, xmp, plaintext, listing {
 ul, menu, dir {
 	display: block;
 	list-style-type: disc;
-	margin-top: 1em;
-	margin-bottom: 1em;
-	margin-left: 0;
-	margin-right: 0;
-	padding-left: 40px
+	margin-block-start: 1em;
+	margin-block-end: 1em;
+	margin-inline-start: 0;
+	margin-inline-end: 0;
+	padding-inline-start: 40px
 }
 
 ol {
 	display: block;
 	list-style-type: decimal;
-	margin-top: 1em;
-	margin-bottom: 1em;
-	margin-left: 0;
-	margin-right: 0;
-	padding-left: 40px
+	margin-block-start: 1em;
+	margin-block-end: 1em;
+	margin-inline-start: 0;
+	margin-inline-end: 0;
+	padding-inline-start: 40px
 }
 
 li {
@@ -327,15 +321,15 @@ ol ol ul, ol ul ul, ul ol ul, ul ul ul {
 
 dd {
 	display: block;
-	margin-left: 40px;
+	margin-inline-start: 40px;
 }
 
 dl {
 	display: block;
-	margin-top: 1em;
-	margin-bottom: 1em;
-	margin-left: 0;
-	margin-right: 0;
+	margin-block-start: 1em;
+	margin-block-end: 1em;
+	margin-inline-start: 0;
+	margin-inline-end: 0;
 }
 
 dt {
@@ -343,16 +337,16 @@ dt {
 }
 
 ol ul, ul ol, ul ul, ol ol {
-	margin-top: 0;
-	margin-bottom: 0
+	margin-block-start: 0;
+	margin-block-end: 0
 }
 
 blockquote {
 	display: block;
-	margin-top: 1em;
-	margin-bottom: 1em;
-	margin-left: 40px;
-	margin-right: 40px;
+	margin-block-start: 1em;
+	margin-block-end: 1em;
+	margin-inline-start: 40px;
+	margin-inline-end: 40px;
 }
 
 /*********** FORM ELEMENTS ************/
@@ -397,10 +391,10 @@ sup {
 
 figure {
 	display: block;
-	margin-top: 1em;
-	margin-bottom: 1em;
-	margin-left: 40px;
-	margin-right: 40px;
+	margin-block-start: 1em;
+	margin-block-end: 1em;
+	margin-inline-start: 40px;
+	margin-inline-end: 40px;
 }
 
 figcaption {
@@ -408,11 +402,7 @@ figcaption {
 }
 
 )##";
-// The legacy renderer scales simple fractions in CSS. Flow's math
-// typesetter owns script scaling, so omit just these rules in its UA sheet.
-inline const std::string rich = std::string(prefix) + rich_math + suffix;
 } // namespace ua_css
-inline const char* const master_css = ua_css::rich.c_str();
-inline const std::string flow_master_css = std::string(ua_css::prefix) + ua_css::suffix;
+inline const std::string master_css = std::string(ua_css::prefix) + ua_css::suffix;
 } // namespace litehtml
 #endif  // LH_MASTER_CSS_H

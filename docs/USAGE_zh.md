@@ -395,34 +395,38 @@ python3 packaging/stage-native.py android ./slices ./dist-android \
 
 ---
 
-## 7. Flow 优先统一排版入口与跨语言 C ABI
+## 7. 统一排版入口与跨语言 C ABI
 
-### 7.1 统一 Flow/Rich 自动回退入口（C++）
+### 7.1 章节排版（C++）
 
-头文件：`book/core/html_layout.h`
+头文件：`book/core/reader.h`
 
-Auto 优先使用 Flow。只有在解析阶段发现明确的能力缺口，且宿主与文档均未要求竖排时，才允许尝试 Rich。宿主应检查实际引擎和回退原因。竖排无法保留时会抛出 `FlowUnsupported`。参数错误、资源超限和取消直接传给调用方。`try_open_flow` 只检查游标能否打开。失败时 `rich_eligible` 表示是否允许尝试 Rich，不能保证后续排版成功。
+内核只有一套排版引擎。`bookcore::reader::layout` 处理横排、竖排、公式、分栏、表格、浮动和固定版式。`Options::continuous` 为真时输出一整条可滚动的内容，否则每页占满给定高度。
+
+- 单处样式或元素暂不支持时，保留文字、链接、图片和锚点，并在 `Diagnostics::items` 中说明。书页不会因此打不开。
+- 无效参数、资源超限和取消直接抛给调用方。
+- 字体尚未到齐时 `needs_fonts` 为真。此时的结果只能临时显示，不要确认、缓存或保存续排检查点，字体到齐后重新排版。
+- 判断诊断时使用结构化代码，不要匹配警告文字。
 
 ```cpp
-#include "book/core/html_layout.h"
+#include "book/core/reader.h"
 
-bookcore::html::AutoLayoutOptions opt;
-opt.engine = bookcore::html::LayoutEnginePreference::Auto; // 优先 Flow，检查实际引擎与方向
-opt.flow.paragraph = bookcore::html::ParagraphStrategy::Optimized;
-
-auto res = bookcore::html::layout_auto(
-    chapter_xhtml, "OEBPS/ch01.xhtml", viewport_w, viewport_h, platform, font_resolver, opt);
-if (res.diagnostics.engine == bookcore::html::ResolvedLayoutEngine::Rich &&
-    !res.diagnostics.fallback_reason.empty()) {
-    // 记录结构化回退原因，便于书库统计与定向增强
-}
+bookcore::reader::Options options;
+options.continuous = scrolling;
+options.font_supply = [&](uint32_t font, const bookcore::html::Scene& text) {
+    bookcore::html::FontSupply supply;
+    supply.fonts = host_fonts(font, text);   // 现在可用的字体
+    supply.pending = host_loading_ranges();  // 仍在加载的字符范围
+    return supply;
+};
+auto page = bookcore::reader::layout(chapter_xhtml, "OEBPS/ch01.xhtml", width, height, platform, options);
 ```
 
 ### 7.2 精简版本化 C ABI（Swift / Kotlin / ArkTS / Rust / WASM）
 
-头文件：`book/core/reader_core_c.h`（当前 `RC_ABI_VERSION == 1`）
+头文件：`book/core/reader_core_c.h`（当前 `RC_ABI_VERSION == 2`）
 
-排版失败时会清空输出会话。能力不足返回 `RC_ERR_UNSUPPORTED`，无效参数返回 `RC_ERR_INVALID_ARG`，超出预算返回 `RC_ERR_LIMIT`，资源查询失败返回 `RC_ERR_NOT_FOUND`。遇到竖排能力不足时，应由调用方决定如何提示读者。
+排版失败时会清空输出会话。无效参数返回 `RC_ERR_INVALID_ARG`，超出预算返回 `RC_ERR_LIMIT`，资源查询失败返回 `RC_ERR_NOT_FOUND`。暂不支持的内容按普通文字、链接和图片显示，并列在诊断中。
 
 C ABI 使用不透明句柄与内置内存字体束（`rc_font_bundle_t`），所有 C++ 异常在边界处转换为 `rc_status_t` 与错误字符串，适合直接通过 FFI/JNI/N-API 绑定：
 
@@ -442,7 +446,7 @@ if (rc_layout_create(xhtml, xhtml_len, "ch01.xhtml", fonts, &opt, &session, err,
 rc_font_bundle_destroy(fonts);
 ```
 
-ABI 1 新增能力位 `rc_features() & RC_FEATURE_FONT_STYLES`。使用含新符号的 SDK 时，可以在创建布局前注册同一家族的多个字形，例如
+能力位 `rc_features() & RC_FEATURE_FONT_STYLES`。使用含新符号的 SDK 时，可以在创建布局前注册同一家族的多个字形，例如
 ```c
 rc_status_t status = rc_font_bundle_add_face(fonts, bold_bytes, bold_len,
     "MainFont-Bold", "MainFont", 700, 0, err, sizeof(err));

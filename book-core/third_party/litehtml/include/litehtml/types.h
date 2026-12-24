@@ -336,6 +336,7 @@ namespace litehtml
 		// outside the text font height so shaping and baselines remain stable.
 		pixel_t		emphasis_height = 0;
 		bool		emphasis_under = false;
+		uint_ptr	emphasis_font = 0;
 
 		pixel_t base_line() const	{ return descent; }
 	};
@@ -729,6 +730,13 @@ namespace litehtml
 
 #define css_direction_strings	"ltr;rtl"
 
+	enum writing_mode
+	{
+		writing_mode_horizontal_tb,
+		writing_mode_vertical_rl,
+		writing_mode_vertical_lr
+	};
+
 	enum css_direction
 	{
 		direction_ltr,
@@ -954,49 +962,7 @@ namespace litehtml
 		content_property_no_close_quote,
 	};
 
-	class render_item;
 
-	struct floated_box
-	{
-		position		                pos;
-		element_float	                float_side;
-		element_clear	                clear_floats;
-		std::shared_ptr<render_item>	el;
-		int								context;
-		pixel_t							min_width;
-
-		floated_box() = default;
-		floated_box(const floated_box& val)
-		{
-			pos = val.pos;
-			float_side = val.float_side;
-			clear_floats = val.clear_floats;
-			el = val.el;
-			context = val.context;
-			min_width = val.min_width;
-		}
-
-		floated_box& operator=(const floated_box& val) = default;
-
-		floated_box(floated_box&& val)
-		{
-			pos = val.pos;
-			float_side = val.float_side;
-			clear_floats = val.clear_floats;
-			el = std::move(val.el);
-			context = val.context;
-			min_width = val.min_width;
-		}
-		void operator=(floated_box&& val)
-		{
-			pos = val.pos;
-			float_side = val.float_side;
-			clear_floats = val.clear_floats;
-			el = std::move(val.el);
-			context = val.context;
-			min_width = val.min_width;
-		}
-	};
 
 	struct pixel_pixel_cache
 	{

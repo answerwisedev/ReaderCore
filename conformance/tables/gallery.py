@@ -85,7 +85,7 @@ function render(){
  const dir=[current,size,mode].join('/')+'/';
  document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.value===current||b.value===size));
  get('intro').textContent=current==='watch'?'检查合并单元格、跨页长记录和表格前后的正文。开启选区后，续页表头应保持未选中。':'18 条每日记录按顺序排列。续页重复表头，短行整体换页。';
- get('summary').textContent=s.pages+' 页 · '+s.headerPages.length+' 次重复表头 · '+s.flowResumes+' 次断点恢复';
+ get('summary').textContent=s.pages+' 页 · '+s.headerPages.length+' 次重复表头 · '+s.pageResumes+' 次断点恢复';
  get('continuation').href='#page-'+s.headerPages[0];
  get('longRow').hidden=!s.longRowPages.length;
  get('longRow').textContent=s.longRowPages.length>1?'查看跨页长行':'查看长行';

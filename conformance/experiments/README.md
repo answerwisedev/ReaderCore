@@ -1,4 +1,4 @@
-# Flow experiments
+# Page layout experiments
 
 Two original, reflowable EPUB 3 books exercise page layout, annotations and
 writing direction. The chapters, illustrations and checked-in fonts are
@@ -6,8 +6,8 @@ self-contained. Use the same EPUB bytes across readers. Record its SHA-256,
 reader build, viewport, margins, enabled publisher styles and font settings
 with each observation.
 
-See [finite pages](flow.md) for the C++ cursor and checkpoint contract
-and [rich pagination](pagination.md) for paginated notes and plates.
+See [finite pages](pages.md) for the C++ cursor and checkpoint contract
+and [chapter pagination](pagination.md) for paginated notes and plates.
 
 ## Build and inspect
 

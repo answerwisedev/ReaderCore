@@ -35,6 +35,7 @@ namespace litehtml
 		text_align				m_text_align;
 		text_justify			m_text_justify;
 		css_direction			m_direction;
+		writing_mode			m_writing_mode;
 		int						m_direction_auto;
 		unicode_bidi			m_unicode_bidi;
 		overflow				m_overflow;
@@ -64,7 +65,9 @@ namespace litehtml
 		// Zero preserves the computed `auto` value. Its used count can only be
 		// resolved once the containing block's inline size is known.
 		int                     m_column_count = 0;
-		css_length              m_column_width;
+		// The initial value is the predefined `auto` (keyword index 0), also
+		// for text nodes, which never compute column properties.
+		css_length              m_column_width = css_length::predef_value(0);
 		css_length              m_column_gap;
 		css_border              m_column_rule;
 		css_margins				m_css_margins;
@@ -153,6 +156,7 @@ namespace litehtml
 				m_text_align(text_align_start),
 				m_text_justify(text_justify_auto),
 				m_direction(direction_ltr),
+				m_writing_mode(writing_mode_horizontal_tb),
 				m_direction_auto(0),
 				m_unicode_bidi(unicode_bidi_normal),
 				m_overflow(overflow_visible),
@@ -203,7 +207,7 @@ namespace litehtml
 				m_order(0)
 		{}
 
-		void compute(const html_tag* el, const std::shared_ptr<document>& doc);
+		void compute(html_tag* el, const std::shared_ptr<document>& doc);
 		int get_ruby_align() const { return m_ruby_align; }
 		int get_ruby_position() const { return m_ruby_position; }
 		int get_ruby_overhang() const { return m_ruby_overhang; }
@@ -232,6 +236,7 @@ namespace litehtml
 		void set_white_space(white_space mWhiteSpace);
 		word_break get_word_break() const { return m_word_break; }
 		void set_word_break(word_break value) { m_word_break = value; }
+		const css_length& get_word_spacing() const { return m_word_spacing; }
 		line_break get_line_break() const { return m_line_break; }
 		void set_line_break(line_break value) { m_line_break = value; }
 		hyphens get_hyphens() const { return m_hyphens; }

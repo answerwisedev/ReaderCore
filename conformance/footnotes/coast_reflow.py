@@ -23,7 +23,7 @@ CHAPTER = (ROOT / COAST.spine[0]).read_bytes()
 def examine(scene, height, mapping=None):
     total = len(scene["pages"])
     require(scene["footnotesInFlow"] and not scene["warnings"], "Footnotes missing or warnings")
-    require(scene["flowResumes"] == total - 1 and scene["resumes"] == total, "Incomplete restore")
+    require(scene["pageResumes"] == total - 1 and scene["resumes"] == total, "Incomplete restore")
     require(scene["cacheBytes"] and scene["earlyPreview"], "Missing cache or first sheet")
     require(all(not p["footnotes"] and not p["blank"] and not p["forced"] for p in scene["pages"]),
             "Duplicate note, empty or clipped sheet")
@@ -63,7 +63,7 @@ def examine(scene, height, mapping=None):
         result[key] = pages
     require(scene["selection"]["text"] == QUERY and scene["highlights"] and
             all(sheet(box) in result["long"] for box in scene["highlights"]), "Moved selected note")
-    return {"pages": total, "flowResumes": total - 1, "notePages": result,
+    return {"pages": total, "pageResumes": total - 1, "notePages": result,
             "selectedPage": sheet(scene["highlights"][0])}
 
 
@@ -112,7 +112,7 @@ def run(exe, work, samples):
     require(sha256(exe.read_bytes()).hexdigest() == digest, "Renderer changed while running checks")
     return {"bookSHA256": sha256(book.read_bytes()).hexdigest(), "rendererSHA256": digest,
             "selection": saved, "cases": len(runs), "pages": sum(r["pages"] for r in runs),
-            "flowResumes": sum(r["flowResumes"] for r in runs), "runs": runs}
+            "pageResumes": sum(r["pageResumes"] for r in runs), "runs": runs}
 
 
 def gallery(report, samples):
@@ -130,7 +130,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         report = run(args.exe.resolve(), Path(tmp), args.samples)
-    print({k: report[k] for k in ("cases", "pages", "flowResumes", "selection")})
+    print({k: report[k] for k in ("cases", "pages", "pageResumes", "selection")})
     if args.samples:
         gallery(report, args.samples)
     if args.out:

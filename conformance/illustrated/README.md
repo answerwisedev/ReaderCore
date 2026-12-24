@@ -1,6 +1,6 @@
 # The Lantern Walk
 
-This offline EPUB 3 exercises horizontal Flow with original prose and three new
+This offline EPUB 3 exercises horizontal layout with original prose and three new
 SVG illustrations. It also packages the seven existing [shore layouts](../layout/README.md).
 The same Source Serif 4 Regular font is embedded throughout, with its complete
 [license](../fonts/LICENSE-SourceSerif.md) in the navigation document. All graphics
@@ -28,7 +28,7 @@ paragraph along with the illustration, supply that executable with
 `--before`. The optional comparison renders the same EPUB with the same
 font and both strategies, verifies source node equivalence and records
 both executable hashes. The baseline must support the reference CLI's
-Flow checkpoints and JSON reports.
+Checkpoints and JSON reports.
 
 ```sh
 python3 conformance/illustrated/check.py build-reference/examples/reader-render \
@@ -96,9 +96,9 @@ sync is outside their scope.
 
 Each publisher scene is compared before and after cache replay. The
 `--resume` probe reconstructs pagination at every boundary. For every
-finite-page run with this option, the check also requires `flowResumes` to
+finite-page run with this option, the check also requires `pageResumes` to
 equal the number of pages minus one. Each non-final boundary restores the
-checkpoint into a fresh Flow cursor and continues from that cursor. The CLI
+checkpoint into a fresh page cursor and continues from that cursor. The CLI
 compares the completed scene against uninterrupted layout. A preview and a
 complete render from the same executable and input must produce identical
 first-page PNGs. These cases focus on horizontal prose, a single picture per figure

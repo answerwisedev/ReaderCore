@@ -233,6 +233,31 @@ void author_space() {
     assert(svg_cache.width == 150 && svg_cache.height == 80 && svg_cache.commands.size() == 1);
     assert(svg_cache.svgs[0].base == "b.svg" && svg_cache.svgs[0].source == svg);
 }
+
+// A page that does not give its size in numbers is still shown.
+void unsized_pages() {
+    Host h;
+    const auto page = [&](const std::string& head, const std::string& body, FixedViewport display = {400, 800},
+                          const char* type = "application/xhtml+xml", bool guessed = true) {
+        FixedFonts fonts;
+        fonts.display = display;
+        const auto source = *type == 'a' ? "<html><head><style>body{margin:0}</style>" + head + "</head><body>" + body + "</body></html>" : body;
+        const auto scene = layout_fixed_page(source, "a.xhtml", type, h, {}, {}, {}, fonts);
+        assert(scene.warnings.size() == guessed &&
+               (!guessed || scene.warnings[0].find("does not give its size") != std::string::npos));
+        return FixedViewport{scene.width, scene.height};
+    };
+    const auto meta = [](const std::string& value) { return "<meta name='viewport' content='" + value + "'/>"; };
+    assert((page(meta("width=device-width, height=device-height"), "<p>A</p>") == FixedViewport{400, 800}));
+    assert((page(meta("width=600, height=device-height"), "<p>A</p>") == FixedViewport{600, 1200}));
+    assert((page(meta("width=-1, height=500"), "<p>A</p>") == FixedViewport{250, 500}));
+    assert((page("", "<p>A</p>", {}) == FixedViewport{768, 1024}));
+    // Scanned pages: the only picture is the page.
+    assert((page("", "<div><img src='a.jpg'/></div>") == FixedViewport{10, 10}));
+    assert((page("", "<img src='a.jpg'/><img src='b.jpg'/>") == FixedViewport{400, 800}));
+    assert((page("", "<svg width='30px' height='20'/>", {400, 800}, "image/svg+xml", false) == FixedViewport{30, 20}));
+    assert((page("", "<svg width='100%'/>", {400, 800}, "image/svg+xml") == FixedViewport{400, 800}));
+}
 } // namespace
 
 int main() {
@@ -240,4 +265,5 @@ int main() {
     spreads();
     geometry();
     author_space();
+    unsized_pages();
 }

@@ -1,4 +1,4 @@
-"""Verify Flow footnotes, page turns, source selection and the continuous counterpart."""
+"""Verify Footnotes, page turns, source selection and the continuous counterpart."""
 
 import argparse
 from hashlib import sha256
@@ -28,12 +28,12 @@ def render(exe, path, key, size, mode, png, report, *extra):
     require(result.returncode == 0, f"{key}/{mode} {size} {result.stderr}")
     require(png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), "PNG was not written")
     scene = json.loads(report.read_bytes())
-    require(scene["layoutEngine"] == "flow" and scene["paragraphStrategy"] == mode and
-            scene["writingMode"] == "horizontal-tb", "Wrong Flow configuration")
+    require(scene["paragraphStrategy"] == mode and
+            scene["writingMode"] == "horizontal-tb", "Wrong layout configuration")
     if "--resume" in extra:
         count = len(scene["pages"])
         expected = 0 if "--continuous" in extra else count - 1
-        require(scene["resumes"] == count and scene["flowResumes"] == expected,
+        require(scene["resumes"] == count and scene["pageResumes"] == expected,
                 f"Expected {expected} flow checkpoint restores and {count} pagination restores")
     if "--cache-replay" in extra:
         require(scene["cacheBytes"] > 0, "Cache replay skipped")
@@ -70,7 +70,7 @@ def verify(exe, book, key, size, mode, directory, work, keep):
     layout = Layout(key, scene)
     summary = layout.check()
     if len(layout.pages) > 1:
-        require(scene["earlyPreview"] and scene["flowCheckpointBytes"], "Missing early first page")
+        require(scene["earlyPreview"] and scene["checkpointBytes"], "Missing early first page")
     require(scene["previewCommands"] and preview.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"),
             "Preview was not painted")
     cold = render(exe, book, key, size, mode, work / "cold.png", json_file)
@@ -100,7 +100,7 @@ def verify(exe, book, key, size, mode, directory, work, keep):
         native.check()
         require(native.selection(standalone) == selection, "EPUB packaging changed source anchors")
 
-    # Continuous Flow keeps every aside in DOM position. The CLI normally
+    # Continuous layout keeps every aside in DOM position. The CLI normally
     # draws only the first screen. Export one tall viewport for the gallery.
     stream = render(exe, book, key, size, mode, work / "first.png", directory / "continuous.json",
                     "--continuous", "--load-quote", quote, "--resume", "--cache-replay")
@@ -145,7 +145,7 @@ def check(exe, out, work, cases, keep):
                     require(chapter.setdefault(field, value) == value,
                             f"{relative} changed the source field {field}")
                 chapter["layouts"].setdefault(profile, {})[mode] = info
-                print(relative, info["pages"], "pages", info["notePages"], info["flowResumes"], "restores")
+                print(relative, info["pages"], "pages", info["notePages"], info["pageResumes"], "restores")
     require(sha256(exe.read_bytes()).hexdigest() == report["rendererSHA256"], "Renderer changed during test")
     (out / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if keep:

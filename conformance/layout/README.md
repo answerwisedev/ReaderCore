@@ -44,11 +44,10 @@ build-reference/examples/reader-render conformance/layout/tidepool.xhtml \
 ## Optional browser comparisons
 
 The manual [Illustrated layout comparison workflow](../../.github/workflows/layout-comparison.yml)
-runs all seven cases in Chromium and WebKit across all three profiles for the
-rich engine and both Flow strategies. Download the `illustrated-layout` artifact
+runs all seven cases in Chromium and WebKit across all three profiles and
+both paragraph strategies. Download the `illustrated-layout` artifact
 and extract it. Open `wide/index.html`, `narrow/index.html` or `large/index.html`
-for the rich engine, or the corresponding file under `greedy/` or `optimized/`
-for Flow. The [paged EPUB gallery](../illustrated/README.md) and reflow report
+under `greedy/` or `optimized/`. The [paged EPUB gallery](../illustrated/README.md) and reflow report
 are under `illustrated/`. To reproduce on macOS with Node 22, install the tools
 outside the repository.
 
@@ -75,16 +74,15 @@ runs two cases. Each folder contains an interactive `index.html`, raw geometry
 JSON files and PNGs for all three engines, and a `report.json` with the font
 SHA-256, browser versions, failures and diagnostics.
 
-### Comparing Flow paragraph strategies
+### Comparing paragraph strategies
 
-Leave `--paragraph` unset to use the default rich HTML layout. Specify
-`--paragraph greedy` or `--paragraph optimized` to render the same seven inputs
-through Flow in continuous mode. Only the native renderer receives this flag.
+Specify `--paragraph greedy` (the default) or `--paragraph optimized` to render
+the same seven inputs. Only the native renderer receives this flag.
 Both browsers keep the same XHTML, styles, font and viewport.
 
 ```sh
 for strategy in greedy optimized; do
-  dir="build-reference/layout/flow-$strategy"
+  dir="build-reference/layout/$strategy"
   for profile in wide narrow large; do
     node conformance/layout/compare.cjs --profile "$profile" --paragraph "$strategy" \
       --out "$dir/$profile"
@@ -94,8 +92,8 @@ done
 ```
 
 Open a profile's `index.html` to see the requested strategy next to ReaderCore.
-Its `report.json` records `layoutEngine` and `paragraphStrategy`. The checks
-verify the actual engine, strategy, horizontal writing mode and continuous
+Its `report.json` records `paragraphStrategy`. The checks
+verify the actual strategy, horizontal writing mode and continuous
 output in every native report. Inspect `*.core.json` for the per-paragraph
 `paragraphStats`. A reported fallback also appears in `diagnostics` with its
 paragraph index and reason. Both strategies use the same flow checks below.

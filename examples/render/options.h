@@ -1,7 +1,7 @@
 #pragma once
 
 #include "book/core/epub_fixed.h"
-#include "book/core/html_flow.h"
+#include "book/core/html_pages.h"
 #include "book/core/html_pagination.h"
 
 #include <filesystem>
@@ -17,7 +17,7 @@ struct Options {
     std::string query, mode, writing, spread, paragraph;
     std::optional<bookcore::html::PaginationConfig::Progression> progression;
     std::optional<bookcore::html::PaginationConfig::PhysicalSide> first_side;
-    std::optional<bookcore::html::FlowColumns> columns;
+    std::optional<bookcore::html::ColumnOptions> columns;
     std::optional<bookcore::epub::SpreadPreference> fixed_spread;
     std::optional<bookcore::epub::FixedPoint> hit;
     std::optional<std::array<bookcore::epub::FixedPoint, 2>> drag;

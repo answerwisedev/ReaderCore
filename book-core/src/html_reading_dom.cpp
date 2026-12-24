@@ -253,8 +253,7 @@ struct Builder {
             if (!visible || !t->source_node()) return;
             const auto it = sources.find(t->source_node());
             if (it == sources.end()) return;
-            // Rich layout splits a DOM node into tokens and Flow keeps it
-            // whole. In either case, the original source owns the text once.
+            // The original source owns the text once.
             const auto value = it->second;
             sources.erase(it);
             const auto first = value.find_first_not_of(spaces);
@@ -285,7 +284,7 @@ struct Builder {
                 throw std::length_error("Reading attribute too long");
             std::string target(href);
             if (role == Role::Image && element == "img" && !attr(e, "src").empty()) {
-                target = platform.resolve(std::string(attr(e, "src")), path);
+                target = platform.resolve(std::string(trim(attr(e, "src"))), path);
             } else if (const auto svg = artwork.find(&e); svg != artwork.end()) {
                 target = svg->second->key;
                 if (label.empty()) {

@@ -29,21 +29,20 @@ word gaps in `metrics.json`, UTF-8 break offsets in `breaks.json` and
 the seven language controls in `multilingual.json`.
 For the English measurements alone, run
 `python3 conformance/typography/metrics.py build/examples/reader-render`.
-Add `--rich` to measure the default HTML path alone.
 
 ## Reading order and checks
 
 | Spine | Passage | What to inspect |
 | --- | --- | --- |
-| 1 | [The Night Edition](press.xhtml) | Nine justified paragraphs. A quote spans the end of `#arrival` and the start of `#phone`. The check saves it in rich HTML and restores the exact source endpoints in both Flow strategies at different widths. |
+| 1 | [The Night Edition](press.xhtml) | Nine justified paragraphs. A quote spans the end of `#arrival` and the start of `#phone`. The check saves it and restores the exact source endpoints with both paragraph strategies at different widths. |
 | 2 | [Letters from the pier](languages.xhtml) | Each of seven paragraphs uses a different locale. The last paragraph switches between English, German and French inside nested spans. |
 | 3 | [The copy desk](hyphens.xhtml) | Soft hyphens, literal ASCII hyphens, composed and decomposed accents and a long German compound. |
 | 4–10 | Single-language controls | The seven paragraphs from spine 2 in order, each inheriting its language from the document root. |
 
-The check renders all ten chapters through the normal HTML path and through
-horizontal Flow with `--paragraph greedy` and `--paragraph optimized`.
+The check renders all ten chapters with `--paragraph greedy` and
+`--paragraph optimized`.
 It checks embedded font usage, source text, UTF-8 glyph coverage and scene
-cache replay. Flow also verifies checkpoint restoration throughout the
+cache replay. It also verifies checkpoint restoration throughout the
 three multi-page chapters and reports paragraph line and hyphen counts.
 
 At 360 CSS px the checks compare actual line-end offsets with the root
@@ -56,20 +55,18 @@ language selection and inheritance. They do not establish dictionary
 accuracy for every word or regional spelling.
 
 The German compound must split at known dictionary positions, with at least
-two cuts at 144 and 200 px and one at 320 px. A separate Flow probe uses a
+two cuts at 144 and 200 px and one at 320 px. A separate probe uses a
 25 px text area and a sequence of decomposed letters without a fitting
 syllable break. Emergency wrapping must keep each combining mark with its
-base. The rich HTML path can overflow on such an unbreakable sequence.
+base.
 
-In rich HTML a generated U+2010 suffix maps to zero source bytes. A visible
-soft hyphen maps to the original two bytes of U+00AD. Flow uses a separate
-generated command with node zero. The plain query `unexpected` must select
+A visible hyphen is a separate generated command with node zero. The plain query `unexpected` must select
 the original word including its soft hyphen, even after quote restoration
 at a different width. Source checks also cover a search containing U+00AD.
 
 ## Reading direction and selection
 
-The separate [bidi test](check_bidi.py) exercises both Flow strategies on
+The separate [bidi test](check_bidi.py) exercises both paragraph strategies on
 [Arabic and mixed numbers](../multilingual/ar-numbers.xhtml) with a real
 Arabic font. It checks joining across an inline style boundary, combining
 marks, number order, alignment, logical source mapping and painted highlights.
@@ -79,12 +76,9 @@ line and page breaks at each size.
 
 ## Paragraph strategies and diagnostics
 
-`--paragraph greedy` and `--paragraph optimized` both select the experimental
-[finite-page engine](../experiments/flow.md). In the C++ API set
-`FlowOptions::paragraph` and optionally provide `paragraph_ready`. Use the
+See [page layout](../experiments/pages.md). In the C++ API set
+`PageOptions::paragraph` and optionally provide `paragraph_ready`. Use the
 block index as a key because retries may prepare a paragraph again.
-The default rich HTML engine remains available by omitting both
-`--paragraph` and `--writing-mode`.
 
 The optimizer scores possible lines using dimensionless ratios. It
 penalizes excessive spacing, consecutive hyphens and an unusually short
@@ -130,24 +124,24 @@ line and hyphen counts only. Discretionary hyphen streaks reset at paragraph
 boundaries. The aggregate pools individual word gaps across widths, using
 population standard deviation and the nearest-rank 95th percentile. The
 check rejects nonpositive gaps and advance overflow beyond 1/64 CSS px.
-It compares the two Flow strategies on this corpus, requiring lower pooled
+It compares the two strategies on this corpus, requiring lower pooled
 dispersion and no increase in P95, total marks or the longest streak.
 A separately laid out natural space provides the 20% shrink limit.
 
-| Four widths combined | Rich HTML | Flow greedy | Flow optimized |
-| --- | ---: | ---: | ---: |
-| Lines | 339 | 339 | 336 |
-| Observed word gaps | 1,739 | 1,739 | 1,736 |
-| Mean gap, em | 0.4147 | 0.4156 | 0.3826 |
-| Standard deviation, em | 0.1703 | 0.1711 | 0.1381 |
-| P95, em | 0.7609 | 0.7627 | 0.6518 |
-| Largest gap, em | 1.8174 | 1.8224 | 1.0422 |
-| Discretionary marks | 92 | 91 | 82 |
-| Longest streak | 3 | 3 | 3 |
-| Overflowing lines | 0 | 0 | 0 |
+| Four widths combined | ReaderCore greedy | ReaderCore optimized |
+| --- | ---: | ---: |
+| Lines | 339 | 336 |
+| Observed word gaps | 1,739 | 1,736 |
+| Mean gap, em | 0.4156 | 0.3826 |
+| Standard deviation, em | 0.1711 | 0.1381 |
+| P95, em | 0.7627 | 0.6518 |
+| Largest gap, em | 1.8224 | 1.0422 |
+| Discretionary marks | 91 | 82 |
+| Longest streak | 3 | 3 |
+| Overflowing lines | 0 | 0 |
 
 The largest gains in this run were on narrow screens. At 640 px, the
-standard deviation changed from 0.0823 to 0.0817 em between Flow strategies.
+standard deviation changed from 0.0823 to 0.0817 em between strategies.
 The table records one run with a fixed font. It supplies context for visual
 inspection and does not set exact numerical or pixel targets.
 
@@ -168,7 +162,7 @@ inter-word gap, so its empty margin is invisible to the spacing distribution.
 We count such lines separately and compare both strategies on the combined
 corpus. Individual language samples can move in different directions.
 
-| Seven passages at four widths | Flow greedy | Flow optimized |
+| Seven passages at four widths | ReaderCore greedy | ReaderCore optimized |
 | --- | ---: | ---: |
 | Lines | 175 | 173 |
 | Standard deviation, em | 0.1630 | 0.1496 |

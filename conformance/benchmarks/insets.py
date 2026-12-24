@@ -35,7 +35,7 @@ def verify(exe, root):
             img = '<img src="hermit.svg">'
             body = ('' if nested else img)+'<p id="start">'+(img if nested else '')+prose+'</p>'
             d = draw('p{margin:0 10%;padding:0 12px}img{width:96px;height:96px;float:'+side+'}',body)
-            check(d['flowResumes'] >= 1, 'no cold resume')
+            check(d['pageResumes'] >= 1, 'no cold resume')
             image, = d['images']
             target, = d['anchors']
             check((target['x'],target['width']) == (40,320), 'padding removed from anchor')
@@ -54,7 +54,7 @@ def verify(exe, root):
     for mode in ['vertical-rl','vertical-lr']:
         d = draw('body{writing-mode:'+mode+'}p{margin:24px 0 34px;padding:6px 0 8px}',
                  '<p id="story">'+'海辺の駅から。'*65+'</p>', jp=True)
-        check(d['flowResumes'] and d['anchors'][0]['height'] == 332, 'vertical box')
+        check(d['pageResumes'] and d['anchors'][0]['height'] == 332, 'vertical box')
         for t in d['text']:
             y = t['y'] % 390
             check(y >= 30 and y+t['height'] <= 348, 'vertical inset')

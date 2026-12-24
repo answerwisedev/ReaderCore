@@ -1,9 +1,8 @@
 # Columns on a finite page
 
-[FlowCursor](../../book-core/include/book/core/html_flow.h) can flow a chapter
-through equal-width columns within each content page. This is an opt-in
-experimental layout path. The ordinary rich document path and the presentation
-of two finished pages as a spread have separate controls.
+[PageCursor](../../book-core/include/book/core/html_pages.h) can flow a chapter
+through equal-width columns within each content page. The presentation
+of two finished pages as a spread has separate controls.
 
 ## Reproduce the comparison
 
@@ -46,10 +45,10 @@ The [second sweep](reflow.md) exercises portable selections over 120 layouts.
 
 ```cpp
 using namespace bookcore::html;
-FlowOptions options;
-options.columns = FlowColumns{.count = 3, .width = 310, .gap = 28,
+PageOptions options;
+options.columns = ColumnOptions{.count = 3, .width = 310, .gap = 28,
                               .fill = ColumnFill::BalanceAll};
-FlowCursor cursor(source, path, width, height, host, fonts, options);
+PageCursor cursor(source, path, width, height, host, fonts, options);
 const auto layout = cursor.columns();
 ```
 
@@ -65,7 +64,7 @@ individually to keep their CSS values.
 The publisher can use `columns`, `column-count`, `column-width`,
 `column-gap`, `column-fill` and a solid `column-rule` on the chapter body.
 A root column definition is available when the body has no definition.
-Flow supports one set of up to 64 columns on a page. Nested multicolumn
+ReaderCore supports one set of up to 64 columns on a page. Nested multicolumn
 containers, spanning elements and vertical tables are outside this scope.
 Continuous reading keeps one full-width surface. The layout does not insert
 blank parity pages between columns.
@@ -84,7 +83,7 @@ to make an otherwise infeasible distribution fit.
 
 ## Guarantees and limits
 
-The [solver](../../book-core/src/html_flow_columns.cpp) first lays out the
+The [solver](../../book-core/src/html_page_columns.cpp) first lays out the
 page in reading order. It tries a direct line distribution, then at most seven
 common height probes and one replay. Equal lines use the same floating-point
 advances as the line fitter. A candidate must reach the same body, table,
@@ -107,9 +106,9 @@ separate caps of 4,096 shaping units and 4,096 retained layout items. Row
 splits are rebuilt for the new space. The extra group is released when the
 page is confirmed. Cold restore works independently of these optimizations.
 
-Each occupied track has a `Scene::flow_fragments` entry with zero-based
+Each occupied track has a `Scene::column_fragments` entry with zero-based
 content page and reading-order column, physical box, occupied block extent,
-axis and half-open command range. The one-based `flow_fragment` in text
+axis and half-open command range. The one-based `column_fragment` in text
 geometry indexes **that scene's** entries. Zero means no ownership.
 A window projection remaps these indices. Never persist them as a reading
 position. Use original text anchors and portable quotes. Touching columns or

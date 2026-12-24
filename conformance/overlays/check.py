@@ -109,13 +109,12 @@ def verify(scene, expected, reference, visible):
     return sorted(seen)
 
 
-def run(exe, book, work, out, expected, reference, engine, width, font):
-    prefix = f"{engine}-{width}-{font}"
+def run(exe, book, work, out, expected, reference, strategy, width, font):
+    prefix = f"{strategy}-{width}-{font}"
     png, report = work/"page.png", work/"page.json"
     args = [exe, book, "--mode", "reader", "--width", width, "--height", 500,
             "--font-size", font, "--output", png, "--json", report]
-    if engine == "flow":
-        args += ["--writing-mode", "horizontal-tb"]
+    args += ["--writing-mode", "horizontal-tb", "--paragraph", strategy]
 
     def render(*opts):
         png.unlink(missing_ok=True)
@@ -123,7 +122,7 @@ def run(exe, book, work, out, expected, reference, engine, width, font):
         result = subprocess.run(list(map(str, [*args, *opts])), capture_output=True, text=True, timeout=30)
         require(result.returncode == 0, (prefix, opts, result.returncode, result.stderr))
         data = json.loads(report.read_bytes())
-        require(data["layoutEngine"] == engine and not data["warnings"] and not data["missingGlyphs"],
+        require(data["paragraphStrategy"] == strategy and not data["warnings"] and not data["missingGlyphs"],
                 (prefix, data["warnings"]))
         return data, png.read_bytes()
 
@@ -151,7 +150,7 @@ def run(exe, book, work, out, expected, reference, engine, width, font):
         require(all(covered[k] or raw[k] == 32 for k in range(len(raw))), (prefix, "missing source bytes", i))
     if width == 360 and font == 26:
         require(sum(7 in p["cues"] for p in pages) >= 2, "Long sentence should cross pages")
-    return dict(engine=engine, width=width, height=500, fontSize=font, pages=pages)
+    return dict(strategy=strategy, width=width, height=500, fontSize=font, pages=pages)
 
 
 def gallery(out, summary):
@@ -178,8 +177,8 @@ def check(exe, work, out):
     book = work/NAME
     book.write_bytes(data)
     reference = {}
-    profiles = [run(exe, book, work, out, expected, reference, engine, w, f)
-                for engine in ("litehtml", "flow") for w in (360, 640) for f in (18, 26)]
+    profiles = [run(exe, book, work, out, expected, reference, strategy, w, f)
+                for strategy in ("greedy", "optimized") for w in (360, 640) for f in (18, 26)]
     require(digest(exe.read_bytes()) == binary, "Renderer changed during the check")
     # Use the verified native clock for playback. This recording happens to
     # be continuous and begins at zero. Other SMILs can jump between tracks.

@@ -2,7 +2,7 @@
 
 #include "book/core/epub_media_overlay.h"
 #include "book/core/html_pagination.h"
-#include "book/core/html_flow.h"
+#include "book/core/html_pages.h"
 #include "book/core/html_interaction.h"
 #include <map>
 #include <optional>
@@ -22,11 +22,11 @@ struct Report {
     std::size_t cache_bytes = 0;
     bool preview_early = false;
     std::string strategy;
-    std::optional<bookcore::html::FlowColumnLayout> columns;
+    std::optional<bookcore::html::ColumnLayout> columns;
     std::vector<bookcore::html::ParagraphStats> paragraphs;
-    std::string engine = "litehtml", writing_mode = "horizontal-tb";
+    std::string writing_mode = "horizontal-tb";
     bool layout_complete = false;
-    std::size_t preview_commands = 0, resumes = 0, flow_resumes = 0, flow_checkpoint_bytes = 0;
+    std::size_t preview_commands = 0, resumes = 0, page_resumes = 0, checkpoint_bytes = 0;
 
     void write(const Options& options, const bookcore::html::Scene& scene,
                const bookcore::html::PaginationConfig& config,

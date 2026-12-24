@@ -8,12 +8,12 @@
 
 [English](./README.md) | 简体中文 · **[开发者接入指南](./docs/USAGE_zh.md)** · **[可运行示例](./examples/quickstart_demo.cpp)** · **[参考渲染器](./examples/render/README.md)** · [2.0 技术规划](docs/ROADMAP_zh.md) · [开发交接](docs/HANDOFF_zh.md)
 
-[实验性分页排版](./conformance/experiments/flow.md)和[两本可复现的 EPUB 样书](./conformance/experiments/README.md)覆盖日文竖排、跨列选择、分页恢复、长脚注和整页插图。新路径由参考渲染器显式启用。[图文样书和离线预览](./conformance/illustrated/README.md)展示了文字绕图、图注随图移页和逐页续排。[表格样书](./conformance/tables/README.md)展示了重复表头、合并单元格和跨页选取长行文字。[脚注样书](./conformance/footnotes/README.md)可以对照页底脚注与连续滚动，验证回链、跨页选区和字号变化后的批注定位。
+[实验性分页排版](./conformance/experiments/pages.md)和[两本可复现的 EPUB 样书](./conformance/experiments/README.md)覆盖日文竖排、跨列选择、分页恢复、长脚注和整页插图。新路径由参考渲染器显式启用。[图文样书和离线预览](./conformance/illustrated/README.md)展示了文字绕图、图注随图移页和逐页续排。[表格样书](./conformance/tables/README.md)展示了重复表头、合并单元格和跨页选取长行文字。[脚注样书](./conformance/footnotes/README.md)可以对照页底脚注与连续滚动，验证回链、跨页选区和字号变化后的批注定位。
 
 [标题测试](./conformance/headings/README.md)和[对页样书](./conformance/sides/README.md)可用于检查标题与正文的连排、章节起始页和 EPUB 翻页方向。
 [分栏对照](./conformance/columns/README.md)可离线比较顺序填充和逐页均衡，查看中文图文绕排与脚注、英文长表格续排和日文竖排。
 [中日文竖排样页](./conformance/vertical/README.md)展示日期和编号的纵中横、分组注音和连续标点间距，并提供与 Chromium、WebKit 的离线对照。
-[数学样书](./conformance/math/README.md)展示横排 Flow 如何处理 MathML，可切换字号和分栏，追踪同一条公式在重排后的位置。
+[数学样书](./conformance/math/README.md)展示横排如何处理 MathML，可切换字号和分栏，追踪同一条公式在重排后的位置。
 [固定版式样书](./conformance/fixed/README.md)展示跨越左右两页的全景插图。切换到单页后，可按原文位置找回同一句话。
 [导航样书](./conformance/navigation/README.md)可在不同字号和视口下检查目录、正文入口和原书页码的跳转位置。
 [朗读样书](./conformance/reading/README.md)展示文字、图片说明与书页高亮的对应关系，可独立开关脚注和注音。
@@ -78,7 +78,7 @@
   - **字体规范化管线**（`font_obfuscation.h`、`font_woff.h`）：支持 IDPF 与 Adobe EPUB 字体去混淆，以及 WOFF 1.0 / WOFF 2.0 到标准 SFNT 缓冲区的安全解码。
 - **无 WebView 的书籍级排版与分页**：
   - 连续场景到物理页的零重塑切片组合（`html_pagination.h`），支持跨页表格 `thead`/`tfoot` 重复与合并边框修复、EPUB 脚注自动提升至引用页底部、多栏与 Flex 合法分页边界，以及 `O(log n)` 实时翻页步进。
-  - 显式启用横排 Flow 后，可排版行内公式和独立成行的公式，支持 MathML 上下标、分式、根式和矩阵。[公式导航接口](./book-core/include/book/core/html_math.h)可定位分子、分母等组成部分及其原文。默认富文本排版支持[简单行内分式](./conformance/publication/README.md#inline-fractions)。
+  - 可排版行内公式和独立成行的公式，支持 MathML 上下标、分式、根式和矩阵。[公式导航接口](./book-core/include/book/core/html_math.h)可定位分子、分母等组成部分及其原文。
 - **跨平台一致的排版与多语种塑形**：
   - 集成 `HarfBuzz` + `FreeType` + `SheenBidi`（UAX #9 双向文本）+ `libunibreak`（Unicode 17.0 断行与字素簇）+ 英文 Liang 连字符断词（`hyph-utf8`），支持水平 Ruby 注音、独立 `text-decoration` 源盒及字素级字体回退。
   - 启用 `hyphens: auto` 后，引擎读取最近一层 `lang` 或 `xml:lang` 声明，按主语言标签选择[内置 Liang 断词表](./book-core/data/hyphenation/README.md)，支持段内切换语言。英语统一采用美式拼写，德语采用 1996 年拼写规则，法语、西班牙语、意大利语各用一张表，巴西与葡萄牙的葡语共用一张表。文档未标明语言时回退到出版物语言，语言未知或缺少对应断词表时不自动断词。默认的 `hyphens: manual` 保留作者指定的软连字符（U+00AD）断点。

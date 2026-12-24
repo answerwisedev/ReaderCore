@@ -44,6 +44,4 @@ float collapse_cjk_opening_spacing(const std::string& before, const std::string&
 // replacing a trailing fullwidth closing punctuation advance with half an em.
 float trim_cjk_line_end_spacing(const std::string& text, float text_advance,
     float closing_advance, float ideograph_advance);
-void split_html_text(const std::string& text, const std::string& language,
-    const std::function<void(const char*)>& word, const std::function<void(const char*)>& space);
 }

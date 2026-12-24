@@ -137,14 +137,12 @@ namespace litehtml
 			}
 			return (int) m_image.size();
 		}
-		bool get_layer(int idx, position pos, const element* el, const std::shared_ptr<render_item>& ri, background_layer& layer) const;
 		layer_type get_layer_type(int idx) const;
 		std::unique_ptr<background_layer::image> get_image_layer(int idx) const;
 		std::unique_ptr<background_layer::color> get_color_layer(int idx) const;
 		std::unique_ptr<background_layer::linear_gradient> get_linear_gradient_layer(int idx, const background_layer& layer) const;
 		std::unique_ptr<background_layer::radial_gradient> get_radial_gradient_layer(int idx, const background_layer& layer) const;
 		std::unique_ptr<background_layer::conic_gradient> get_conic_gradient_layer(int idx, const background_layer& layer) const;
-		void draw_layer(uint_ptr hdc, int idx, const background_layer& layer, document_container* container) const;
 	};
 }
 

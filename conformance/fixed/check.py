@@ -184,12 +184,13 @@ def variants(exe, book, work, out, originals):
     require([p['spine'] for p in mixed_fixed['pages']] == [2] and mixed_fixed['pages'][0]['side'] == 'left'
             and mixed_fixed['nextSpine'] == 3, 'Reflowable neighbor consumed as fixed')
     mixed_flow, _ = run(exe, mixed, work, (480, 640), 3, '--spread', 'ltr', '--cache-replay', '--resume')
-    require(mixed_flow['layoutEngine'] == 'litehtml' and mixed_flow['openingSide'] == 'right' and
+    require('layoutEngine' not in mixed_flow and mixed_flow['openingSide'] == 'right' and
             mixed_flow['pages'][0]['blank'] and not mixed_flow['pages'][1]['blank'] and
             mixed_flow['fragments'][0]['destination']['x'] == 480, 'Spine must override CSS in a spread')
     broken = fixture(book, work, 'missing', {'EPUB/east.xhtml': [(b'name="viewport"', b'name="invalid"')]})
     run(exe, broken, work, (390, 780), 2)  # An unread neighbor stays lazy.
-    require('viewport' in run(exe, broken, work, size, 2, fail=True), 'Diagnose missing viewport')
+    unsized, _ = run(exe, broken, work, size, 2)
+    require(any('does not give its size' in w for w in unsized['warnings']), 'Diagnose missing viewport')
     run(exe, book, work, size, 2, '--page', 2, fail=True)
     run(exe, book, work, size, 2, '--continuous', fail=True)
     # A clipped-out link must never activate. A drag across two visible

@@ -30,7 +30,7 @@ def run(exe, root, width, height, size, side):
                    check=True, timeout=45, stdout=subprocess.DEVNULL)
     d = json.loads(report.read_bytes())
     entry = dict(width=width, height=height, size=size, side=side,
-                 pages=len(d['pages']), resumes=d['flowResumes'])
+                 pages=len(d['pages']), resumes=d['pageResumes'])
     expected = re.sub('<[^>]+>', '', source.split('<body>')[1])
     text = ''.join(t['text'] for t in d['text'])
     if ''.join(text.split()) != ''.join(expected.split()):

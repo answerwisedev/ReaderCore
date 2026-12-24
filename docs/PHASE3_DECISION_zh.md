@@ -7,7 +7,7 @@
 ## 一、复现环境与测量方法
 
 - 平台：macOS 27.0 arm64（Apple C++ / CMake 4.4.4 / Python 3.9.6），Release 构建（`build-reference/examples/reader-render`）。
-- 对照脚本：[`conformance/experiments/rich_vs_flow.py`](../conformance/experiments/rich_vs_flow.py)（26 份代表性 XHTML 样本，390 × 640 CSS px，覆盖图文/浮动、表格、脚注、多语种/排版、数学/内联 5 类）与 [`conformance/experiments/tail_benchmark.py`](../conformance/experiments/tail_benchmark.py)（1× / 10× 尾部扩长，10 次独立进程采样）。
+- 对照脚本：[`conformance/experiments/rich_vs_flow.py`](../conformance/experiments/modes.py)（26 份代表性 XHTML 样本，390 × 640 CSS px，覆盖图文/浮动、表格、脚注、多语种/排版、数学/内联 5 类）与 [`conformance/experiments/tail_benchmark.py`](../conformance/experiments/tail_benchmark.py)（1× / 10× 尾部扩长，10 次独立进程采样）。
 - 复现命令（在 `ReaderCore/` 根目录执行）：
   ```sh
   python3 conformance/experiments/rich_vs_flow.py build-reference/examples/reader-render --out build-reference/rich-vs-flow.json

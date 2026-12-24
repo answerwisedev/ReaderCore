@@ -77,7 +77,7 @@ function measure() {
   const anchors = [...document.querySelectorAll('[id]')].map(el=>{
     const r = box(el.getBoundingClientRect())
     if (el === document.body) {
-      // Flow records the body's content box, and table/cell border boxes.
+      // Layout records the body's content box, and table/cell border boxes.
       const css = getComputedStyle(el)
       r.x += parseFloat(css.paddingLeft)
       r.y += parseFloat(css.paddingTop)
@@ -261,7 +261,7 @@ function pixels(a,b) {
 function compare(name,width,mode,engine,core,ref,folder) {
   const failures = new Set()
   const check = (ok,msg) => { if (!ok) failures.add(msg) }
-  check(core.layoutEngine==='flow' && core.paragraphStrategy===mode &&
+  check(core.paragraphStrategy===mode &&
     core.page===0 && core.writingMode==='horizontal-tb','unexpected native mode')
   check(core.glyphs>0 && core.missingGlyphs===0 &&
     core.text.every(c=>c.runs.length && c.runs.every(r=>r.face==='font:0')),'missing glyphs or unexpected face')
@@ -272,7 +272,7 @@ function compare(name,width,mode,engine,core,ref,folder) {
     spans.length===(name==='watch'?3:0),'wrong table fixture')
   const native = {...core,blocks:nativeBlocks(core,ref,check)}
   const stats = (s,label) => geometry(s,ref,(ok,msg)=>check(ok,label+' '+msg))
-  const flow = stats(native,'Flow'), browser = stats(ref,engine)
+  const flow = stats(native,'ReaderCore'), browser = stats(ref,engine)
   const boxDeltas = {}
   for (const other of [...ref.anchors,...ref.images]) {
     const own = other.id ? core.anchors.find(a=>a.id===other.id) : core.images.find(i=>i.src===other.src)
@@ -389,10 +389,10 @@ th,td{text-align:right;padding:5px 10px;border-bottom:1px solid #d6e2de}th:first
 <strong id="result"></strong></div>
 <div class="metrics"><div>检查通过<strong id="total"></strong></div><div>表格高度（px）<strong id="heights"></strong></div>
 <div>行数不同的文本块<strong id="lines"></strong></div><div>像素差异占比<strong id="ratio"></strong></div></div>
-<p>每项先列 Flow，再列浏览器。检查原文与阅读顺序、行列关系、跨行跨列和内容越界。尺寸与换行差异只供诊断。像素差异按完整截图合并范围计算，任一 RGB 通道相差超过 32 即计入。</p>
+<p>每项先列 ReaderCore，再列浏览器。检查原文与阅读顺序、行列关系、跨行跨列和内容越界。尺寸与换行差异只供诊断。像素差异按完整截图合并范围计算，任一 RGB 通道相差超过 32 即计入。</p>
 <div id="failures"></div>
 <details><summary>展开几何与行数差异</summary><div class="scroll"><table><thead><tr><th>元素</th><th>Δ x</th><th>Δ y</th><th>Δ 宽</th><th>Δ 高</th><th>行数</th></tr></thead><tbody id="deltas"></tbody></table></div></details>
-<div id="grid"><figure><figcaption><strong id="left"></strong><a id="nativeData">原始数据</a></figcaption><a id="nativeLink"><img id="native" alt="Flow 连续书页"></a></figure>
+<div id="grid"><figure><figcaption><strong id="left"></strong><a id="nativeData">原始数据</a></figcaption><a id="nativeLink"><img id="native" alt="ReaderCore 连续书页"></a></figure>
 <figure><figcaption><strong id="right"></strong><a id="webData">原始数据</a></figcaption><a id="webLink"><img id="web" alt="浏览器连续书页"></a></figure></div>
 <footer>点击书页查看原图　·　<a id="source">对照 XHTML</a></footer></main>
 <script>
@@ -415,7 +415,7 @@ function show() {
     const counts=v.flow?.lines[id]?v.flow.lines[id]+' / '+v.browser?.lines[id]:'—'
     for(const value of [id,...Object.values(box).map(fmt),counts]) tr.insertCell().textContent=value
   }
-  el('left').textContent='Flow · '+v.mode
+  el('left').textContent='ReaderCore · '+v.mode
   el('right').textContent=el('engine').selectedOptions[0].text+' '+report.browsers[v.engine]
   for(const [id,key] of [['native',v.mode],['web',v.engine]]){
     el(id).src=el(id+'Link').href=prefix+key+'.png'

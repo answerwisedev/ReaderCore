@@ -52,7 +52,6 @@ static Scene layout(const char* file, const char* key, rc_quote_t& quote) {
                        "<p>Reading</p><p>Anchor</p>";
     for (int i = 0; i < 18; ++i) html += "<p>Reading</p>";
     auto opt = rc_layout_options_default(240, 180);
-    opt.engine = RC_ENGINE_RICH;
     rc_layout_session_t* raw{};
     check(rc_layout_create(html.data(), html.size(), nullptr, fonts.get(), &opt, &raw, error, sizeof(error)) == RC_OK, error);
     const std::unique_ptr<rc_layout_session_t, decltype(&rc_layout_destroy)> session(raw, rc_layout_destroy);

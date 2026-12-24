@@ -14,7 +14,7 @@ const els = {
   nextPage: document.getElementById("next-page"),
   chapterSelect: document.getElementById("chapter-select"),
   pageIndicator: document.getElementById("page-indicator"),
-  statEngine: document.getElementById("stat-engine"),
+  statDiagnostics: document.getElementById("stat-diagnostics"),
   statMode: document.getElementById("stat-mode"),
   statLayout: document.getElementById("stat-layout"),
   statPaint: document.getElementById("stat-paint"),
@@ -28,7 +28,6 @@ const els = {
   ctrlWriting: document.getElementById("ctrl-writing"),
   ctrlColumns: document.getElementById("ctrl-columns"),
   ctrlParagraph: document.getElementById("ctrl-paragraph"),
-  ctrlEngine: document.getElementById("ctrl-engine"),
   ctrlTheme: document.getElementById("ctrl-theme"),
   ctrlPublisherFont: document.getElementById("ctrl-publisher-font"),
   ctrlFontSize: document.getElementById("ctrl-fontsize"),
@@ -129,7 +128,6 @@ function getLayoutRequest() {
     writingMode: els.ctrlWriting.value,
     paragraph: els.ctrlParagraph.value,
     columns: Number(els.ctrlColumns.value),
-    engine: els.ctrlEngine.value,
     theme: els.ctrlTheme.value,
     activeQuoteHex: state.activeQuoteHex || "",
   };
@@ -301,12 +299,7 @@ async function relayoutCurrentChapter({ preservePage = false } = {}) {
       state.pageIndex = Math.min(state.pageIndex, state.pageCount - 1);
     }
 
-    const engineLabel =
-      info.engine === "rich" && info.fallbackReason
-        ? `rich (${info.fallbackReason.slice(0, 22)})`
-        : info.engine;
-    els.statEngine.textContent = engineLabel;
-    els.statEngine.title = info.fallbackReason ? `Fallback reason: ${info.fallbackReason}` : "Direct incremental Flow";
+    els.statDiagnostics.textContent = String(info.diagnosticCount);
     els.statMode.textContent = info.writingMode;
     els.statLayout.textContent = `${Number(info.layoutMs).toFixed(1)} ms`;
     els.statCmds.textContent = String(info.commandCount);
@@ -351,7 +344,6 @@ async function loadBookBytes(filename, uint8Array, sampleConfig = null) {
       els.ctrlViewport.value = `${sampleConfig.width}x${sampleConfig.height}`;
       els.ctrlWriting.value = sampleConfig.writingMode || "auto";
       els.ctrlColumns.value = String(sampleConfig.columns || 1);
-      els.ctrlEngine.value = "auto";
       els.ctrlTheme.value = "publisher";
       els.ctrlPublisherFont.checked = true;
       els.ctrlFontSize.disabled = true;
@@ -453,7 +445,6 @@ function bindEvents() {
     els.ctrlWriting,
     els.ctrlColumns,
     els.ctrlParagraph,
-    els.ctrlEngine,
     els.ctrlTheme,
   ]) {
     ctrl.addEventListener("change", () => relayoutCurrentChapter());
@@ -479,7 +470,6 @@ function bindEvents() {
     els.ctrlWriting.value = sample?.writingMode || "auto";
     els.ctrlColumns.value = String(sample?.columns || 1);
     els.ctrlParagraph.value = "optimized";
-    els.ctrlEngine.value = "auto";
     els.ctrlTheme.value = "publisher";
     els.ctrlPublisherFont.checked = true;
     els.ctrlFontSize.disabled = true;

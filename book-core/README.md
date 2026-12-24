@@ -34,7 +34,7 @@ See [The Night Post](../conformance/overlays/README.md) for playback and tests.
 
 ### Experimental layout paths
 
-See [finite pages](../conformance/experiments/flow.md) for vertical text,
+See [finite pages](../conformance/experiments/pages.md) for vertical text,
 ruby, horizontal illustrated pages, selection, cancellation and resuming
 from a local checkpoint. The [illustrated sample](../conformance/illustrated/README.md)
 shows line widths changing around images and captions at page boundaries.
@@ -45,17 +45,17 @@ space reserved by local citations, page-bottom continuations and return
 links. The [column gallery](../conformance/columns/README.md) compares
 sequential and balanced tracks within the same page. The [vertical samples](../conformance/vertical/README.md)
 cover inline horizontal text, punctuation, annotation and selection.
-The [MathML sample](../conformance/math/README.md) uses horizontal Flow
+The [MathML sample](../conformance/math/README.md) uses horizontal text
 to lay out inline and display equations. [`MathNavigator`](include/book/core/html_math.h)
 maps operands to UTF-8 source ranges and handles taps on formula boxes.
 
 Scene cache v36 adds optional reading order and retains formula trees,
 `TextAxis::MathStretch`, glyph scales, local note placement and column ownership.
 Rebuild older snapshots from the publication and recompile hosts against
-the new headers. The [reference painter](../examples/render/painter.cpp)
+the new headers. The [reference painter](../examples/render/painter.h)
 shows how to scale a fallback delimiter around its text origin.
 
-[Rich chapter pagination](../conformance/experiments/pagination.md) covers
+[Chapter pagination](../conformance/experiments/pagination.md) covers
 the independent slicing cursor, local note continuation and standalone
 illustrations. The two original EPUB fixtures are built offline.
 
@@ -267,7 +267,7 @@ shadows and exhaustive decorating-box propagation/order remain incomplete.
 `include/book/core/html_document.h` is the new raw-single-file boundary.
 `html::layout` takes original UTF-8 XHTML, its base path, viewport and
 platform callbacks for font metrics/resources. C++ performs HTML/CSS parsing
-and continuous layout using an isolated, pinned litehtml backend, then emits
+and continuous layout with styles from an isolated, pinned litehtml parser, then emits
 draw commands. No pagination or EPUB package management is involved.
 The host may pass the EPUB package's first `dc:language` as a fallback for
 line breaking, shaping and platform-font matching. A chapter root

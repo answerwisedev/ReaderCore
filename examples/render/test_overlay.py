@@ -140,8 +140,8 @@ def check(exe, folder):
     html.write_text("<p>Coast</p>", encoding="utf-8")
     run("--media-overlay", reject="--json", with_json=False)
     run("--media-overlay", source=html, reject="EPUB")
-    for engine in ((), ("--paragraph", "optimized")):
-        opts = (*engine, "--width", "320", "--height", "240")
+    for strategy in ((), ("--paragraph", "optimized")):
+        opts = (*strategy, "--width", "320", "--height", "240")
         plain = run(*opts, "--reading-order")
         original = output.read_bytes()
         require("mediaOverlay" not in plain, plain.keys())
@@ -153,8 +153,7 @@ def check(exe, folder):
         cold = run(*opts, "--cache-replay", "--resume")
         require(cold["cacheBytes"] and cold["resumes"] > 1 and cold["mediaOverlay"] == first["mediaOverlay"],
                 "SMIL targets changed after replay")
-        if engine:
-            require(cold["flowResumes"] > 0, "Missing cold Flow restore")
+        require(cold["pageResumes"] > 0, "Missing cold restore")
         check_page(run(*opts, "--page", "2"), True, {"pause", "whole"})
         both = run(*opts, "--spread", "rtl")
         check_page(both, True, {"start", "again", "whole", "pause"}, right=640)

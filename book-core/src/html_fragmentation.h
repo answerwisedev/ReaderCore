@@ -6,7 +6,7 @@
 namespace bookcore::html::detail {
 
 // Keep logical sides unresolved until a host selects the binding and
-// opening side of the book. Both layout engines use the same conversion.
+// opening side of the book.
 constexpr FragmentationPageSide page_side(litehtml::css_fragmentation_break value) {
     switch (value) {
         case litehtml::fragmentation_break_force_left: return FragmentationPageSide::Left;

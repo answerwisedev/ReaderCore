@@ -300,6 +300,23 @@ void fixed_layout_metadata_is_lazy_and_overrides_are_per_itemref() {
     assert(custom.spine.front().rendition.spread == RenditionSpread::Auto);
 }
 
+// Some exporters list a chapter twice. The book still opens, once per chapter.
+void repeated_manifest_items() {
+    MemoryResources resources;
+    resources.files["META-INF/container.xml"] =
+        "<container><rootfiles><rootfile full-path='p.opf'/></rootfiles></container>";
+    resources.files["p.opf"] = R"XML(
+      <package><metadata/><manifest>
+        <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        <item id="a" href="b.xhtml" media-type="application/xhtml+xml"/>
+        <item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>
+      </manifest><spine><itemref idref="a"/><itemref idref="c"/></spine></package>)XML";
+    const auto book = bookcore::epub::open_publication(resources);
+    assert(book.manifest.size() == 3 && book.manifest[1].href == "b.xhtml");
+    assert(book.spine.size() == 2 && book.spine[0].href == "a.xhtml" && book.spine[1].href == "c.xhtml");
+}
+
 void fixed_viewports_follow_document_order_and_are_bounded() {
     using namespace bookcore::epub;
     constexpr auto html = "application/xhtml+xml";
@@ -643,6 +660,7 @@ int main() {
     navigation_targets_decode_once_and_isolate_bad_links();
     navigation_labels_budgets_and_occurrences();
     fixed_layout_metadata_is_lazy_and_overrides_are_per_itemref();
+    repeated_manifest_items();
     fixed_viewports_follow_document_order_and_are_bounded();
     package_open_can_defer_navigation_without_touching_spine_content();
     manifest_urls_use_the_ocf_virtual_root_without_filesystem_escape();

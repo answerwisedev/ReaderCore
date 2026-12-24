@@ -33,6 +33,6 @@ on verso. A host opening an individual chapter in the middle of a book should
 pass the next physical side from the preceding chapter. The CLI defaults
 to recto and does not paginate earlier spine items.
 
-See [Flow layout](../experiments/flow.md) for the source and physical page
+See [page layout](../experiments/pages.md) for the source and physical page
 contract. The native tests also cover conflicting breaks, row groups, bookmarks,
 continuous mode, pending notes, resource changes and checkpoint rejection.

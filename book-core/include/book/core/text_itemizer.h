@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -89,5 +90,14 @@ private:
     explicit TextItemizer(std::shared_ptr<Impl> impl);
     std::shared_ptr<Impl> impl_;
 };
+
+// Some books hide their text behind a font whose letters are drawn as other
+// characters (FontFace::has_substituted_cjk). This is the text for analysis
+// only, with the class of what the reader sees and every byte offset kept.
+// Null when it is the source. Without selections the first font that covers
+// a cluster has it.
+[[nodiscard]] std::optional<std::string> encoded_text(
+    std::string_view source, std::span<const FontFace> fonts,
+    std::span<const FontSelectionRun> selections = {}, const std::string& language = {});
 
 } // namespace bookcore::text

@@ -220,7 +220,7 @@ void TextPlatform::font_face(const html::FontFace& face) {
 
 html::Font TextPlatform::font(const std::vector<std::string>& families, float size,
     int weight, bool italic, int, float spacing, const std::vector<html::FontFeature>& features) {
-    html::FlowFonts style;
+    html::FontCascade style;
     const auto add = [&](const Face& face, const html::FontFace* rule = nullptr) {
         if (style.faces.size() >= 64) throw std::length_error("Too many faces in font cascade");
         style.faces.push_back(rule ? face.shaper.with_unicode_ranges(rule->unicode_ranges) : face.shaper);

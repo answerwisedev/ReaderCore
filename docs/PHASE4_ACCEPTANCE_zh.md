@@ -13,10 +13,10 @@
 
 | 专项 | 如何复核 | 观察结果 |
 |---|---|---|
-| 多语言 | [断词单测](../book-core/tests/hyphenation_test.cpp)、[字形与原文](../conformance/multilingual/check.py)、[双向文字](../conformance/typography/check_bidi.py)、[跨方向对照](../conformance/experiments/rich_vs_flow.py) | 核对语言继承、地区标签回退、例外词、组合音标、显式软连字符、字体命中，核对阿拉伯文连写、数字顺序和原文字节。26 份样本在作者方向、优化断行、强制左右竖排下均没有缺字或警告。旧 Rich 路径对日文样本的竖排声明仍有明确降级提示。 |
+| 多语言 | [断词单测](../book-core/tests/hyphenation_test.cpp)、[字形与原文](../conformance/multilingual/check.py)、[双向文字](../conformance/typography/check_bidi.py)、[跨方向对照](../conformance/experiments/modes.py) | 核对语言继承、地区标签回退、例外词、组合音标、显式软连字符、字体命中，核对阿拉伯文连写、数字顺序和原文字节。26 份样本在作者方向、优化断行、强制左右竖排下均没有缺字或警告。旧 Rich 路径对日文样本的竖排声明仍有明确降级提示。 |
 | 段落 | [候选与断行](../book-core/tests/html_paragraph_test.cpp)、[文字质量](../conformance/typography/README.md)、[断词分布](../conformance/typography/streaks.py) | 完整单词保留塑形，选中断词点时重新塑形片段。4096 个断点、65536 次候选转移有明确上限，超限退至逐行算法并记录原因。孤行控制、禁则、标点挤压和段末行在测试中分别检查。 |
 | 分页 | [浮动与图注](PHASE4_VERTICAL_zh.md)、[表格](../conformance/tables/reflow.py)、[脚注](../conformance/footnotes/sweep.py)、[分栏](../conformance/columns/reflow.py)、[左右页](../conformance/sides/check.py) | 图表和脚注按来源续排。断点重建、取消重试、错误片号、正文避让及跨栏选区均有回归。平衡分栏以原文进度和确认页为约束。 |
-| 竖排与数学 | [竖排](../conformance/vertical/check.py)、[竖排换版](../conformance/vertical/reflow.py)、[公式](../conformance/math/check.py)、[语义导航](../book-core/tests/html_flow_math_test.cpp) | 三个方向的 MathML 朗读替代文本、原文范围及顺序一致。每个公式只在所在页提供高亮，矩形落在该公式范围内。字体 MATH 度量、上下标、分式、根式和矩阵另有独立断言。 |
+| 竖排与数学 | [竖排](../conformance/vertical/check.py)、[竖排换版](../conformance/vertical/reflow.py)、[公式](../conformance/math/check.py)、[语义导航](../book-core/tests/html_page_math_test.cpp) | 三个方向的 MathML 朗读替代文本、原文范围及顺序一致。每个公式只在所在页提供高亮，矩形落在该公式范围内。字体 MATH 度量、上下标、分式、根式和矩阵另有独立断言。 |
 | 出版物 | [固定版式](../conformance/fixed/check.py)、[导航](../conformance/navigation/check.py)、[朗读](../conformance/reading/check.py)、[音文同步](../conformance/overlays/check.py) | 逐项验证固定页几何与点击、语义树和跨页寻址、朗读与原文选区、SMIL 时间定位。浏览器用模拟语音检查朗读状态，用真实音轨静音播放检查音文同步。 |
 
 跨方向对照在 macOS 上用固定字体执行。检查正文时按节点与 UTF-8 起点重建顺序，排除生成文字并剔除可折叠空白，比较 SHA-256 和图片数。空白、选区、重复表头及图文几何另有专项测试。不同设备无需对齐像素。
@@ -94,4 +94,4 @@ python3 conformance/math/check.py "$exe" --out "$out/math"
 python3 conformance/math/limits.py "$exe" --out "$out/math-limits"
 ```
 
-保留 Rich 回退。Flow 的支持边界见[排版说明](../conformance/experiments/flow.md)。多块侧栏不能再嵌套浮动、表格或正交书写。真机语音、各端资源预算、外部阅读器大样本对照、远程 CI、SDK 定版和商店发布均未在这次本机验收中验证。
+保留 Rich 回退。Flow 的支持边界见[排版说明](../conformance/experiments/pages.md)。多块侧栏不能再嵌套浮动、表格或正交书写。真机语音、各端资源预算、外部阅读器大样本对照、远程 CI、SDK 定版和商店发布均未在这次本机验收中验证。

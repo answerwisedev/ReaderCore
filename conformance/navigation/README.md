@@ -23,7 +23,7 @@ python3 conformance/navigation/check.py "$exe" --out "$out"
 Open the generated `index.html` directly. Choose the chapter title, its
 subsection or print page 7, then change width or type size. The two columns
 show the physical page containing the same source word in continuous
-layout with page slicing and in finite-page Flow. Page numbers are local
+layout with page slicing and in finite pages. Page numbers are local
 to the chapter. They can differ between engines and viewports.
 
 [check.py](check.py) verifies all three targets against the first text
@@ -90,8 +90,7 @@ The box belongs to the document. Use the current page fragments or
 `FixedPlacement::project` to display it. Resolve the target again after
 reflow. In body text, an inline span marked with `epub:type="pagebreak"`
 or `role="doc-pagebreak"` follows the next painted source run. A marker
-with no following text can lack a Flow anchor. The rich renderer can
-retain the element's original placement. Avoid assuming that an ID has
+with no following text can lack an anchor. Avoid assuming that an ID has
 a position inside a hidden subtree, independent SVG, note or table.
 
 This sample covers EPUB navigation and position recovery. It does not

@@ -114,7 +114,7 @@ def run(exe, work, samples):
         template = Path(__file__).with_name("float_gallery.html").read_text(encoding="utf-8")
         (samples / "index.html").write_text(template.replace("/*SAMPLES*/", json.dumps(gallery)), encoding="utf-8")
     return dict(cases=len(runs), pages=sum(r["pages"] for r in runs), textBeforeFigure=moved,
-                flowResumes=sum(r["flowResumes"] for r in runs), rendererSHA256=sha256(exe.read_bytes()).hexdigest(),
+                pageResumes=sum(r["pageResumes"] for r in runs), rendererSHA256=sha256(exe.read_bytes()).hexdigest(),
                 runs=runs)
 
 

@@ -45,7 +45,7 @@ Box intrinsic_size(const Scene& scene, const Command& image, Platform& platform)
 std::optional<Scene> fit_standalone_plate(const Scene& scene, float height, Platform& platform) {
 	if (!std::isfinite(height) || height <= 0 || !std::isfinite(scene.width) || scene.width <= 0)
 		throw std::invalid_argument("Invalid plate viewport");
-	if (!scene.table_fragmentation_contexts.empty() || !scene.horizontal_scroll_regions.empty() ||
+	if (!scene.horizontal_scroll_regions.empty() ||
 		!scene.media_regions.empty()) return std::nullopt;
 	for (const auto& point : scene.fragmentation_breaks)
 		if (point.rule == FragmentationRule::Force) return std::nullopt;

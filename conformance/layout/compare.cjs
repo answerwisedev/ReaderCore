@@ -241,7 +241,7 @@ function compare(core, browser) {
   }
   for (const dim of ['width','height','sceneWidth','sceneHeight']) observe(dim,core[dim],browser[dim],'box')
   if (paragraph) {
-    const requested = {layoutEngine:'flow',paragraphStrategy:paragraph,writingMode:'horizontal-tb',page:0}
+    const requested = {paragraphStrategy:paragraph,writingMode:'horizontal-tb',page:0}
     for (const [key,expected] of Object.entries(requested)) {
       if (core[key] !== expected) failures.push({engine:'core',key,expected,actual:core[key] ?? null})
     }
@@ -339,7 +339,6 @@ function selftest(wide, narrow) {
       console.log(engine, 'rejected', key)
     }
     if (paragraph) {
-      reject('layoutEngine', scene=>{ scene.layoutEngine='litehtml' })
       reject('paragraphStrategy', scene=>{ scene.paragraphStrategy=paragraph==='greedy'?'optimized':'greedy' })
     }
     reject('missingGlyphs', scene=>{ scene.missingGlyphs++ })
@@ -368,10 +367,9 @@ async function main() {
     fontFile:path.basename(values.font), fontSHA256:createHash('sha256').update(font).digest('hex'),
     versions:{}, comparisons:[]}
   if (paragraph) {
-    report.layoutEngine = 'flow'
     report.paragraphStrategy = paragraph
-    report.versions.core = 'Flow · ' + paragraph
-    console.log('ReaderCore Flow',paragraph,'continuous layout, profile',profile)
+    report.versions.core = 'ReaderCore · ' + paragraph
+    console.log('ReaderCore',paragraph,'continuous layout, profile',profile)
   }
   const native = new Map()
   for (const name of selected) {

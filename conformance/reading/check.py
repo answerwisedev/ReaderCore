@@ -156,14 +156,13 @@ def check_geometry(scene, seen):
 PROBES = {"[1]", "Someone", "Vers", "far", "¿Quién", "She", "One"}
 
 
-def profile(exe, book, root, work, out, engine, width, font, reference):
+def profile(exe, book, root, work, out, strategy, width, font, reference):
     height = 500
-    stem = f"{engine}-{width}-{font}"
+    stem = f"{strategy}-{width}-{font}"
     png, report = work / "page.png", work / "scene.json"
     args = [exe, book, "--mode", "reader", "--width", width, "--height", height, "--font-size", font,
             "--json", report, "--output", png]
-    if engine == "flow":
-        args += ["--writing-mode", "horizontal-tb"]
+    args += ["--writing-mode", "horizontal-tb", "--paragraph", strategy]
 
     def render(*options):
         for file in (png, report):
@@ -171,7 +170,7 @@ def profile(exe, book, root, work, out, engine, width, font, reference):
         result = subprocess.run(list(map(str, [*args, *options])), capture_output=True, text=True, timeout=30)
         require(result.returncode == 0, (stem, options, result.returncode, result.stderr))
         scene = json.loads(report.read_bytes())
-        require(scene["layoutEngine"] == engine and scene["chapter"] == "EPUB/bell.xhtml" and
+        require(scene["paragraphStrategy"] == strategy and scene["chapter"] == "EPUB/bell.xhtml" and
                 not scene["warnings"] and not scene["missingGlyphs"], (stem, scene["warnings"]))
         require(("readingOrder" in scene) == ("--reading-order" in options), "reading order must be opt-in")
         return scene, png.read_bytes()
@@ -183,7 +182,7 @@ def profile(exe, book, root, work, out, engine, width, font, reference):
     require({r["face"] for t in plain["text"] for r in t["runs"]} == {"book:EPUB/" + FONT.name},
             "unexpected font fallback")
     require(any(t["text"] == "Someone" and t["size"] == font for t in plain["text"]), "reader size ignored")
-    row = dict(engine=engine, width=width, height=height, fontSize=font, pageCount=len(plain["pages"]), pages=[])
+    row = dict(strategy=strategy, width=width, height=height, fontSize=font, pageCount=len(plain["pages"]), pages=[])
 
     def validate(scene, notes, ruby):
         order = scene["readingOrder"]
@@ -235,8 +234,8 @@ def check(exe, work, out):
         out.mkdir(parents=True, exist_ok=True)
         (out / NAME).write_bytes(data)
     reference = {}
-    profiles = [profile(exe, book, root, work, out, engine, width, font, reference)
-                for engine in ("litehtml", "flow") for width in (360, 640) for font in (18, 26)]
+    profiles = [profile(exe, book, root, work, out, strategy, width, font, reference)
+                for strategy in ("greedy", "optimized") for width in (360, 640) for font in (18, 26)]
     require(len({p["pageCount"] for p in profiles}) > 1, "expected the layout to change")
     require(digest(exe.read_bytes()) == binary, "renderer changed during tests")
     summary = dict(rendererSHA256=binary, bookSHA256=digest(data), book=NAME, profiles=profiles)

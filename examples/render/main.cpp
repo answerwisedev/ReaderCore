@@ -5,6 +5,7 @@
 #include "text_platform.h"
 #include "book/core/html_plate.h"
 #include "book/core/html_interaction.h"
+#include "book/core/html_layout.h"
 #include "book/core/html_scene_cache.h"
 
 #include <algorithm>
@@ -44,8 +45,8 @@ constexpr auto usage =
     "--media-overlay requires an EPUB and --json. It includes --reading-order and SMIL cue targets.\n"
     "Page numbers include blank pages and are local to the selected spine item.\n"
     "Progression defaults to the EPUB spine direction or ltr, first side to recto.\n"
-    "Column options select Flow. A zero count or width means auto.\n"
-    "--continuous draws the first viewport without Flow columns.\n";
+    "A zero count or width means auto.\n"
+    "--continuous draws the first viewport without columns.\n";
 
 void validate_paths(const Options& opt) {
     std::vector<fs::path> paths = opt.fonts;
@@ -189,14 +190,12 @@ Options parse(int argc, char** argv) {
     if (opt.first_page) {
         if (page_given || opt.continuous || opt.resume || !opt.preview.empty() || !opt.spread.empty() ||
             opt.navigation || opt.media_overlay || !opt.query.empty() || !opt.load_quote.empty())
-            throw std::invalid_argument("--first-page requires a single Flow page without full chapter operations");
-        if (opt.writing.empty()) opt.writing = "auto";
+            throw std::invalid_argument("--first-page requires a single page without full chapter operations");
     }
     if (opt.continuous && page_given) throw std::invalid_argument("Choose --page or --continuous");
     if (!opt.paragraph.empty() && opt.paragraph != "greedy" && opt.paragraph != "optimized")
         throw std::invalid_argument("Unknown paragraph strategy");
-    if (opt.writing.empty() && (!opt.paragraph.empty() || opt.columns)) opt.writing = "auto";
-    if (opt.fit_plate && (!opt.preview.empty() || !opt.writing.empty() || opt.continuous))
+    if (opt.fit_plate && (!opt.preview.empty() || opt.continuous))
         throw std::invalid_argument("--fit-plate needs a complete paginated illustration chapter");
     if (!opt.spread.empty() && (opt.continuous || (opt.spread != "ltr" && opt.spread != "rtl")))
         throw std::invalid_argument("A spread needs paged mode and ltr or rtl");
@@ -224,7 +223,7 @@ PageComposition viewport(int width, int height) {
     page.width = static_cast<float>(width);
     page.height = static_cast<float>(height);
     page.content_clip = {0, 0, page.width, page.height};
-    page.fragments.push_back({PageFragmentKind::Body, 0, 0, page.content_clip, page.content_clip});
+    page.fragments.push_back({PageFragmentKind::Body, page.content_clip, page.content_clip});
     return page;
 }
 
@@ -238,18 +237,10 @@ const char* stage_name(LayoutStage stage) {
     case LayoutStage::AuthorStylesApplied: return "AuthorStylesApplied";
     case LayoutStage::ReaderStylesApplied: return "ReaderStylesApplied";
     case LayoutStage::ComputedValuesResolved: return "ComputedValuesResolved";
-    case LayoutStage::FirstLettersPrepared: return "FirstLettersPrepared";
     case LayoutStage::StylesComputed: return "StylesComputed";
-    case LayoutStage::RenderTreeCreated: return "RenderTreeCreated";
     case LayoutStage::DocumentCreated: return "DocumentCreated";
-    case LayoutStage::PreviewDeferredFirstLine: return "PreviewDeferredFirstLine";
-    case LayoutStage::PreviewDeferredPositioned: return "PreviewDeferredPositioned";
-    case LayoutStage::PreviewDeferredColumns: return "PreviewDeferredColumns";
-    case LayoutStage::PreviewDeferredNegativeMargins: return "PreviewDeferredNegativeMargins";
-    case LayoutStage::PreviewDeferredRootBackground: return "PreviewDeferredRootBackground";
     case LayoutStage::PreviewLayoutFrontier: return "PreviewLayoutFrontier";
     case LayoutStage::LayoutComplete: return "LayoutComplete";
-    case LayoutStage::InteractionsComplete: return "InteractionsComplete";
     case LayoutStage::PreviewPaintComplete: return "PreviewPaintComplete";
     case LayoutStage::FullPaintComplete: return "FullPaintComplete";
     }
@@ -376,8 +367,8 @@ int render(const Options& opt) {
         preview->paint(prefix, page, {});
         report.milliseconds["previewPaint"] = elapsed(start);
     };
-    if (!opt.writing.empty()) {
-        FlowOptions options;
+    {
+        PageOptions options;
         options.continuous = opt.continuous;
         options.columns = opt.columns;
         if (opt.paragraph == "optimized") options.paragraph = ParagraphStrategy::Optimized;
@@ -389,107 +380,116 @@ int render(const Options& opt) {
         if (opt.writing == "horizontal-tb") options.writing_mode = WritingMode::HorizontalTb;
         else if (opt.writing == "vertical-rl") options.writing_mode = WritingMode::VerticalRl;
         else if (opt.writing == "vertical-lr") options.writing_mode = WritingMode::VerticalLr;
-        else if (opt.writing != "auto") throw std::invalid_argument("Unknown writing mode");
+        else if (!opt.writing.empty() && opt.writing != "auto") throw std::invalid_argument("Unknown writing mode");
         options.stage_ready = [&](LayoutStage stage) {
             report.milestones.emplace_back(stage_name(stage), elapsed(start));
         };
-        FlowCursor flow(source, report.chapter, opt.width, opt.height, platform,
-                        [&](auto id) { return platform.flow_fonts(id); }, options, css, resources.language());
-        report.engine = "flow";
-        report.columns = flow.columns();
-        report.writing_mode = flow.writing_mode() == WritingMode::VerticalRl ? "vertical-rl" :
-                              flow.writing_mode() == WritingMode::VerticalLr ? "vertical-lr" : "horizontal-tb";
+        const auto describe = [&](WritingMode mode, const auto& columns) {
+            report.columns = columns;
+            report.writing_mode = mode == WritingMode::VerticalRl ? "vertical-rl" :
+                                  mode == WritingMode::VerticalLr ? "vertical-lr" : "horizontal-tb";
+        };
+        const auto first_screen = [&](const Scene& prefix, WritingMode mode) {
+            auto view = viewport(opt.width, opt.height);
+            if (mode == WritingMode::VerticalRl) view.fragments.front().source.x = prefix.width - opt.width;
+            return view;
+        };
+        const bool scrolls = opt.continuous && !opt.resume;
+        if ((opt.preview.empty() || scrolls) && !opt.resume && !opt.first_page) {
+            // The reader's own path, with its recovery for content that no
+            // page can hold. The cursor below is for page-by-page probes.
+            LayoutOptions chapter{options, css, resources.language(), {}, 0};
+            if (!opt.preview.empty())
+                chapter.preview = [&](const Scene& prefix) {
+                    // The surface grows to the left in vertical-rl.
+                    const bool rtl = prefix.width > opt.width && opt.writing != "vertical-lr";
+                    paint_preview(prefix, first_screen(prefix, rtl ? WritingMode::VerticalRl
+                                                                   : WritingMode::HorizontalTb), true);
+                };
+            auto result = layout_chapter(source, report.chapter, opt.width, opt.height, platform,
+                                         [&](auto id) { return platform.font_cascade(id); }, std::move(chapter));
+            describe(result.diagnostics.writing_mode, result.diagnostics.columns);
+            scene = std::move(result.scene);
+            if (!opt.preview.empty() && !preview)  // it fits the first screen
+                paint_preview(scene, first_screen(scene, result.diagnostics.writing_mode), false);
+        } else {
+        PageCursor cursor(source, report.chapter, opt.width, opt.height, platform,
+                        [&](auto id) { return platform.font_cascade(id); }, options, css, resources.language());
+        describe(cursor.writing_mode(), cursor.columns());
         if (!opt.preview.empty() || opt.resume || opt.first_page) {
-            report.milliseconds["flowReady"] = elapsed(start);
-            flow.next();
+            report.milliseconds["pagesReady"] = elapsed(start);
+            cursor.next();
             report.milliseconds["firstSlot"] = elapsed(start);
-            report.layout_complete = flow.done();
+            report.layout_complete = cursor.done();
         }
         if (!opt.preview.empty()) {
             if (opt.continuous) {
-                auto first = viewport(opt.width, opt.height);
-                if (flow.writing_mode() == WritingMode::VerticalRl)
-                    first.fragments.front().source.x = flow.scene().width - opt.width;
-                paint_preview(flow.scene(), first, !flow.done());
+                paint_preview(cursor.scene(), first_screen(cursor.scene(), cursor.writing_mode()), !cursor.done());
             } else {
-                // A committed Flow slot can be preceded by a physical blank.
+                // A committed page can be preceded by a physical blank.
                 // Use the same paginator and composition as the finished book.
-                const auto first = PaginationCursor(flow.scene(), config).next();
+                const auto first = PaginationCursor(cursor.scene(), config).next();
                 if (!first) throw std::runtime_error("Missing first physical page");
-                paint_preview(flow.scene(), compose_page(flow.scene(), *first, config), !flow.done());
+                paint_preview(cursor.scene(), compose_page(cursor.scene(), *first, config), !cursor.done());
             }
         }
         // This probe never reuses data across invocations. Its revision denotes
         // the current immutable CLI resource snapshot only.
         constexpr std::string_view revision = "same-run-resources";
         std::vector<std::uint8_t> checkpoint;
-        if (opt.resume && !flow.done()) checkpoint = flow.checkpoint(revision);
-        scene = opt.first_page ? std::move(flow).take_prefix() : flow.finish();
+        if (opt.resume && !cursor.done()) checkpoint = cursor.checkpoint(revision);
+        scene = opt.first_page ? std::move(cursor).take_prefix() : cursor.finish();
         if (!checkpoint.empty()) {
             options.stage_ready = {};
             options.paragraph_ready = {};
             TextPlatform fresh(resources, opt.fonts, opt.reading_order);
-            FlowCursor resumed(source, report.chapter, opt.width, opt.height, fresh,
-                [&](auto id) { return fresh.flow_fonts(id); }, options, css, resources.language());
+            PageCursor resumed(source, report.chapter, opt.width, opt.height, fresh,
+                [&](auto id) { return fresh.font_cascade(id); }, options, css, resources.language());
             const auto reject = [](auto& cursor, const auto& bytes, auto key) {
                 try { cursor.restore(bytes, key); }
                 catch (const std::invalid_argument&) { return; }
-                throw std::runtime_error("Invalid flow checkpoint accepted");
+                throw std::runtime_error("Invalid layout checkpoint accepted");
             };
             reject(resumed, checkpoint, "different-font-revision");
             checkpoint.back() ^= 1;
             reject(resumed, checkpoint, revision);
             checkpoint.back() ^= 1;
             TextPlatform changed(resources, opt.fonts, opt.reading_order);
-            FlowCursor resized(source, report.chapter, opt.width + 1, opt.height, changed,
-                [&](auto id) { return changed.flow_fonts(id); }, options, css, resources.language());
+            PageCursor resized(source, report.chapter, opt.width + 1, opt.height, changed,
+                [&](auto id) { return changed.font_cascade(id); }, options, css, resources.language());
             reject(resized, checkpoint, revision);
-            report.flow_checkpoint_bytes = checkpoint.size();
+            report.checkpoint_bytes = checkpoint.size();
             // Cross every real layout boundary in a chain of cold cursors.
             // Compare the final result with the uninterrupted cursor above.
             // Only this explicit conformance probe serializes every prefix.
-            auto advance = [&](FlowCursor& cursor) {
+            auto advance = [&](PageCursor& cursor) {
                 cursor.restore(checkpoint, revision);
-                if (cursor.pages_emitted() != ++report.flow_resumes || !cursor.next())
-                    throw std::runtime_error("Restoring flow lost page progress");
+                if (cursor.pages_emitted() != ++report.page_resumes || !cursor.next())
+                    throw std::runtime_error("Restoring lost page progress");
                 if (cursor.done()) {
                     if (serialize_scene(cursor.finish()) != serialize_scene(scene))
-                        throw std::runtime_error("Restoring flow changed the finished scene");
+                        throw std::runtime_error("Restoring changed the finished scene");
                     checkpoint.clear();
                     return;
                 }
-                if (report.flow_resumes >= 1023)
+                if (report.page_resumes >= 1023)
                     throw std::length_error("Resume probe limited to 1024 pages");
                 checkpoint = cursor.checkpoint(revision);
             };
             advance(resumed);
             while (!checkpoint.empty()) {
                 TextPlatform next_host(resources, opt.fonts, opt.reading_order);
-                FlowCursor next(source, report.chapter, opt.width, opt.height, next_host,
-                    [&](auto id) { return next_host.flow_fonts(id); }, options, css, resources.language());
+                PageCursor next(source, report.chapter, opt.width, opt.height, next_host,
+                    [&](auto id) { return next_host.font_cascade(id); }, options, css, resources.language());
                 advance(next);
             }
         }
-    } else if (opt.preview.empty()) {
-        scene = layout(source, report.chapter, opt.width, opt.height, platform, css, resources.language());
-    } else {
-        bool complete = false;
-        const bool defer = !opt.continuous && (opt.progression || opt.first_side ||
-            config.opening_side != FragmentationPageSide::Any);
-        scene = layout_staged(source, report.chapter, opt.width, opt.height, platform,
-            0, opt.height, [&](const Scene& first) {
-                if (!defer) paint_preview(first, viewport(opt.width, opt.height), !complete);
-            }, css, resources.language(), [&](LayoutStage stage) {
-                report.milestones.emplace_back(stage_name(stage), elapsed(start));
-                if (stage == LayoutStage::LayoutComplete) complete = true;
-            });
-        if (!preview && !defer) throw std::runtime_error("No staged preview");
+        }
     }
     if (opt.fit_plate) {
         auto plate = fit_standalone_plate(scene, opt.height, platform);
         if (!plate) throw std::invalid_argument("Not a standalone plate or insufficient space");
         scene = std::move(*plate);
-        report.engine = "plate";
     }
     report.milliseconds["layout"] = elapsed(phase);
     if (opt.replay) {
@@ -505,13 +505,6 @@ int render(const Options& opt) {
     phase = Clock::now();
     auto pages = paginate_continuous_scene(scene, config);
     if (opt.first_page && pages.size() > 1) pages.resize(1);
-    // Rich layout can publish its viewport before author boundaries exist.
-    // Replace it with a confirmed physical first page for sided chapters.
-    if (!opt.preview.empty() && opt.writing.empty() && !opt.continuous &&
-        (!preview || std::any_of(scene.fragmentation_breaks.begin(), scene.fragmentation_breaks.end(),
-            [](const auto& edge) { return edge.page_side != FragmentationPageSide::Any; }))) {
-        paint_preview(scene, compose_page(scene, pages.at(0), config), false);
-    }
     if (opt.resume) {
         // Reconstruct from fresh state at every boundary as a correctness
         // probe. Ordinary sequential rendering does not pay this cost.

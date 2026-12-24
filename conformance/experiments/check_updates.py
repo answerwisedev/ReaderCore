@@ -48,8 +48,8 @@ def observe(exe, path, save=False):
     viewport = png.read_bytes()
     require(viewport == preview.read_bytes(), "Preview differs from final continuous viewport")
     stamps = dict(scroll["milestonesMs"])
-    require(stamps["PreviewPaintComplete"] <= stamps["FullPaintComplete"], "Invalid preview order")
     if scroll["earlyPreview"]:
+        require(stamps["PreviewPaintComplete"] <= stamps["FullPaintComplete"], "Invalid preview order")
         require(scroll["timingsMs"]["previewPaint"] <= stamps["LayoutComplete"], "Late early preview")
     replay = frame("--continuous", "--cache-replay", "--resume")
     require(replay["cacheBytes"] > 0 and replay["resumes"] == len(scroll["pages"]), "Replay omitted")
@@ -58,12 +58,10 @@ def observe(exe, path, save=False):
 
     page = frame("--preview", preview)
     paged = png.read_bytes()
-    compare(scroll, page, "Composing the first page")
-    # Rich HTML publishes the continuous viewport before note reservation.
-    require(viewport == preview.read_bytes(), "Pagination changed the author-space preview")
+    require(paged == preview.read_bytes(), "The first page changed after its preview")
     flags = ("--highlight", QUOTE, "--save-quote", quote) if save else ("--load-quote", quote)
     selected = frame(*flags)
-    compare(scroll, selected, "Selecting text")
+    compare(page, selected, "Selecting text")
     require(selected["selection"]["text"] == QUOTE and selected["highlights"], "Lost saved quote")
     source = anchor(selected, "source")
     for box in selected["highlights"]:
@@ -73,16 +71,11 @@ def observe(exe, path, save=False):
 
 
 def notes(snapshot):
-    body, note = snapshot.page["fragments"]
-    require(body["kind"] == 0 and note["kind"] == 4, "Missing page-bottom footnote")
-    body = body["destination"]
-    dst, src = note["destination"], note["source"]
-    target = anchor(snapshot.page, "note")
-    require(abs(src["y"] - target["y"]) < .01 and abs(src["height"] - target["height"]) < .01,
-            "Unexpected footnote slice")
-    require(body["y"] + body["height"] < dst["y"] and
-            abs(dst["y"] + dst["height"] - snapshot.page["height"]) < .01, "Footnote overlaps body")
-    return body["height"], dst["height"]
+    note, height = anchor(snapshot.page, "note"), snapshot.page["height"]
+    first = [t for t in snapshot.page["text"] if t["y"] < height and t["text"].strip()]
+    body = max(t["y"] + t["height"] for t in first if t["y"] < note["y"])
+    require(body <= note["y"] + .01 and note["y"] + note["height"] <= height + .01, "Footnote overlaps body")
+    return note["y"], note["height"]
 
 
 def scenario(exe, tmp, reserved):

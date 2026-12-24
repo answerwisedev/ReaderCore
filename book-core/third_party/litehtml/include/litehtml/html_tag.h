@@ -1,23 +1,19 @@
 #ifndef LH_HTML_TAG_H
 #define LH_HTML_TAG_H
 
+#include <functional>
 #include "element.h"
 #include "style.h"
 #include "background.h"
 #include "css_selector.h"
 #include "stylesheet.h"
-#include "line_box.h"
-#include "table.h"
 
 namespace litehtml
 {
 
 	class html_tag : public element
 	{
-		friend class elements_iterator;
 		friend class el_table;
-		friend class table_grid;
-		friend class line_box;
 	public:
 		typedef shared_ptr<html_tag>	ptr;
 	protected:
@@ -60,31 +56,24 @@ namespace litehtml
 		bool				is_body() const override;
 		bool				is_break() const override;
 
-		bool				on_mouse_over() override;
-		bool				on_mouse_leave() override;
-		bool				on_lbutton_down() override;
-		bool				on_lbutton_up(bool is_click) override;
-		void				on_click() override;
 		bool				set_pseudo_class(string_id cls, bool add) override;
 		bool				set_class(const char* pclass, bool add) override;
 		bool				is_replaced() const override;
 		void				compute_styles(bool recursive = true) override;
-		void				draw(uint_ptr hdc, pixel_t x, pixel_t y, const position *clip, const std::shared_ptr<render_item> &ri) override;
-		void				draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position *clip,
-									const std::shared_ptr<render_item> &ri) override;
 
 		template<class Type>
 		const Type&			get_property(string_id name, bool inherited, const Type& default_value, uint_ptr css_properties_member_offset) const;
         // Read a cascaded keyword without inheriting from an unrelated
-        // computed-style field. Flow resolves inheritance during DOM traversal.
-        string flow_keyword(string_id name) const {
+        // computed-style field. The DOM reader resolves inheritance.
+        string keyword(string_id name) const {
             const auto& value = m_style.get_property(name);
             return value.is<string>() ? value.get<string>() : string{};
         }
+		void resolve_logical(css_direction direction, writing_mode mode) { m_style.resolve_logical(direction, mode); }
 		bool has_property(string_id name) const { return !m_style.get_property(name).is<invalid>(); }
-        // Let Flow reject unsupported presentation attributes without
+        // Lets a reader reject unsupported presentation attributes without
         // exposing mutation of the computed DOM to its math visitor.
-        const string_map& flow_attributes() const { return m_attrs; }
+        const string_map& attributes() const { return m_attrs; }
 		bool				get_custom_property(string_id name, css_token_vector& result) const;
 
 		elements_list&	children();
@@ -108,13 +97,14 @@ namespace litehtml
 		void				get_text(string& text) const override;
 		void				parse_attributes() override;
 
-		void				get_content_size(size& sz, pixel_t max_width) override;
 		void				add_style(const style& style) override;
 		void				add_first_letter_style(const style& value);
 		void				materialize_first_letters();
 		bool has_initial_pseudo_style() const { return m_has_first_letter_style || m_has_first_line_style; }
+		bool has_first_line_style() const { return m_has_first_line_style; }
 		void				add_first_line_style(const style& value);
-		bool				materialize_first_lines();
+		// Runs fn while this element and its content are styled as on its first line.
+		void				with_first_line_style(const std::function<void()>& fn);
 		bool				has_first_line_styles() const;
 
 		bool				is_nth_child(const element::ptr& el, int num, int off, bool of_type, const css_selector::vector& selector_list) const override;
@@ -125,8 +115,6 @@ namespace litehtml
 		string				dump_get_name() override;
 
 	protected:
-		void				draw_list_marker( uint_ptr hdc, const position &pos, const std::shared_ptr<render_item> &ri );
-		string				get_list_marker_text(int index);
 		element::ptr		get_element_before(const style& style, bool create);
 		element::ptr		get_element_after(const style& style, bool create);
 

@@ -1,4 +1,4 @@
-"""Offline probes for page-local Flow columns in the reference host."""
+"""Offline probes for page-local columns in the reference host."""
 
 import json
 from pathlib import Path
@@ -50,7 +50,7 @@ def check_fragments(scene, inset=0):
     columns = scene["columns"]
     occupied = []
     end = 0
-    for track in scene["flowFragments"]:
+    for track in scene["columnFragments"]:
         key = (track["page"], track["column"])
         require(key == slot(scene, track, inset) and (not occupied or occupied[-1] < key), track)
         require(end <= track["begin"] < track["end"], f"Overlapping command ranges {track}")
@@ -77,7 +77,7 @@ def positions(scene):
     nodes = dict(zip(sorted({t["node"] for t in scene["text"]}), ordered))
     for item in scene["text"]:
         require(slot(scene, item) == nodes[item["node"]], "Anchor detached from text")
-    for track in scene["flowFragments"]:
+    for track in scene["columnFragments"]:
         expected = 24 * ordered.count((track["page"], track["column"]))
         require(abs(track["used"] - expected) < EPS, f"Used extent should cover {expected} px of rows")
     return ordered
@@ -103,20 +103,20 @@ def test(exe, directory):
         scene = json.loads(report.read_bytes())
         if direct:
             return scene
-        require(scene["layoutEngine"] == "flow" and scene["cacheBytes"] and scene["previewCommands"],
-                "Missing Flow diagnostics")
+        require(scene["cacheBytes"] and scene["previewCommands"],
+                "Missing paragraph diagnostics")
         require(not scene["warnings"] and not scene["missingGlyphs"], scene["warnings"])
         pages = scene["pages"]
         require(all(not p["blank"] for p in pages), "Unexpected parity blank")
         require(scene["resumes"] == len(pages), "Physical page restoration skipped")
         if scene["page"]:
             require(all(not p["forced"] for p in pages), "Clipping on a paged column")
-            require(scene["flowResumes"] == len(pages) - 1, "Flow must resume once per non-final page")
+            require(scene["pageResumes"] == len(pages) - 1, "Layout must resume once per non-final page")
             check_fragments(scene)
         else:
             # Scrolling paints one viewport. Its diagnostic page map may use
-            # geometric cuts because Flow supplied no internal page boundaries.
-            require(not scene["flowFragments"] and scene["flowResumes"] == 0 and len(scene["fragments"]) == 1 and
+            # geometric cuts because layout supplied no internal page boundaries.
+            require(not scene["columnFragments"] and scene["pageResumes"] == 0 and len(scene["fragments"]) == 1 and
                     scene["fragments"][0]["source"]["height"] == size[1], "Incorrect scrolling viewport")
         if not scene["selection"]:
             require(output.read_bytes() == preview.read_bytes(), "Preview changed after final pagination")
@@ -135,7 +135,7 @@ def test(exe, directory):
     first = output.read_bytes()
     cold = render(rows(), "--paragraph", "greedy", direct=True)
     require(first == output.read_bytes() and all(cold[key] == auto[key] for key in
-            ("columns", "flowFragments", "anchors", "text", "pages", "fragments")), "Cache replay changed a column")
+            ("columns", "columnFragments", "anchors", "text", "pages", "fragments")), "Cache replay changed a column")
     width = render(rows(), "--writing-mode", "auto", css=CSS.replace("column-count:2", "column-width:200px"))
     require(width["columns"] == auto["columns"] and width["text"] == auto["text"], "CSS width resolution")
     tail = order[-1][0]

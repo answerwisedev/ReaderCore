@@ -416,34 +416,46 @@ Downstream CMake projects can then simply `include(path/to/dist-android/ReaderCo
 
 ---
 
-## 7. Unified Flow-First Layout API & Cross-Language C ABI
+## 7. Unified Layout Entry & Cross-Language C ABI
 
-### 7.1 Unified Flow/Rich Auto-Fallback Entry (C++)
+### 7.1 Chapter Layout (C++)
 
-Header: `book/core/html_layout.h`
+Header: `book/core/reader.h`
 
-Auto tries Flow first. Only an explicit capability failure during model construction can trigger a Rich retry. Vertical writing in the host settings or the document prevents that retry. Catch `FlowUnsupported` for unsupported layouts. Invalid arguments, limits and cancellation propagate directly. Inspect the resolved engine and fallback reason. `try_open_flow` only opens a cursor. On rejection, `rich_eligible` indicates whether a Rich retry is allowed. Later pages can still fail.
+There is one layout engine. `bookcore::reader::layout` handles horizontal and vertical text, formulas, columns, tables, floats and fixed layout. With `Options::continuous` it returns one uninterrupted surface for scrolling, otherwise every page fills the given height.
+
+- Content that cannot be laid out as styled keeps its text, links, images and anchors, and is reported in `Diagnostics::items`. It never makes a chapter fail to open.
+- Invalid arguments, limits and cancellation propagate to the caller.
+
+Supply fonts with `Options::font_supply`, which returns a `FontSupply`: available faces, `pending` ranges (still loading) and `missing` ranges (confirmed unavailable). While anything is pending, `Diagnostics::needs_fonts` is set and the result is provisional: do not publish it as confirmed, cache it or save continuation checkpoints, and lay out again once fonts arrive. The preview callback does not receive provisional scenes. The simpler `Options::fonts` callback returns the faces alone.
+
+`Diagnostics::items` holds structured `html::LayoutDiagnostic` entries (`layout_diagnostics.h`): a stable code, the handling, a subject (CSS property, element or `U+` ranges) and the UTF-8 source range when known. Match codes, never message text.
 
 ```cpp
-#include "book/core/html_layout.h"
+#include "book/core/reader.h"
 
-bookcore::html::AutoLayoutOptions opt;
-opt.engine = bookcore::html::LayoutEnginePreference::Auto;
-opt.flow.paragraph = bookcore::html::ParagraphStrategy::Optimized;
-
-auto res = bookcore::html::layout_auto(
-    chapter_xhtml, "OEBPS/ch01.xhtml", viewport_w, viewport_h, platform, font_resolver, opt);
-if (res.diagnostics.engine == bookcore::html::ResolvedLayoutEngine::Rich &&
-    !res.diagnostics.fallback_reason.empty()) {
-    // Log structured fallback reason for telemetry or targeted engine work.
+bookcore::reader::Options options;
+options.font_supply = [&](uint32_t font, const bookcore::html::Scene& text) {
+    bookcore::html::FontSupply supply;
+    supply.fonts = host_fonts(font, text);   // faces available now
+    supply.pending = host_loading_ranges();  // e.g. {{0x4E00, 0x9FFF}}
+    return supply;
+};
+auto page = bookcore::reader::layout(chapter_xhtml, "OEBPS/ch01.xhtml", width, height, platform, options);
+if (page.diagnostics.needs_fonts) {
+    // Display only; reload when page.diagnostics.pending_fonts are available.
 }
 ```
 
+Selection, search and annotation migration need DOM text, not layout: use `html::extract_text_nodes(source, path, platform)`, which parses and styles the chapter without box layout and returns the same `TextNode` list as `Scene::text_nodes`.
+
 ### 7.2 Minimal Versioned C ABI (Swift / Kotlin / ArkTS / Rust / WASM)
 
-Header: `book/core/reader_core_c.h` (`RC_ABI_VERSION == 1`)
+Header: `book/core/reader_core_c.h` (`RC_ABI_VERSION == 2`)
 
-On layout failure the output session is cleared. Unsupported layouts return `RC_ERR_UNSUPPORTED`, invalid arguments return `RC_ERR_INVALID_ARG`, exceeded budgets return `RC_ERR_LIMIT`, and failed resource lookups return `RC_ERR_NOT_FOUND`. Hosts decide how to present unsupported vertical content.
+On layout failure the output session is cleared. Invalid arguments return `RC_ERR_INVALID_ARG`, exceeded budgets return `RC_ERR_LIMIT`, and failed resource lookups return `RC_ERR_NOT_FOUND`. Content that cannot be laid out as styled is shown as plain content and listed in the diagnostics.
+
+ABI 2 (`RC_FEATURE_LAYOUT_DIAGNOSTICS`) adds `rc_layout_create_v2`, which takes an optional `rc_diagnostic_sink_t`. Its `report` callback receives every structured diagnostic synchronously before the call returns, with the UTF-8 source range of the element when known. Pointers in `rc_diagnostic_t` are valid only during the callback. Signatures, status codes and the no-session-on-failure rule of the earlier functions are unchanged.
 
 The C ABI exposes opaque handles, an in-memory FreeType/HarfBuzz font bundle (`rc_font_bundle_t`), and exception-safe `rc_status_t` error reporting for direct FFI bindings without implementing a C++ `Platform` subclass:
 

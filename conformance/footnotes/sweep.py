@@ -44,7 +44,7 @@ def sweep(exe, directory):
                     raise AssertionError(f"{key} {size} {mode} failed, {exc}") from exc
                 refs = [item["page"] for item in stats["links"] if item["footnote"]]
                 runs.append({"chapter": key, "size": size, "strategy": mode,
-                             "pages": stats["pages"], "flowResumes": stats["flowResumes"],
+                             "pages": stats["pages"], "pageResumes": stats["pageResumes"],
                              "citationPages": refs, "notePages": stats["notePages"]})
     require(sha256(exe.read_bytes()).hexdigest() == digest, "Renderer changed during sweep")
     return {
@@ -53,7 +53,7 @@ def sweep(exe, directory):
         "seed": SEED, "randomSizes": 24, "heightsAt480": HEIGHTS, "sizes": len(sizes),
         "spines": list(CHAPTERS), "chapterSelections": selections,
         "cases": len(runs), "pages": sum(r["pages"] for r in runs),
-        "flowResumes": sum(r["flowResumes"] for r in runs),
+        "pageResumes": sum(r["pageResumes"] for r in runs),
         "noteFragments": sum(len(pages) for r in runs for pages in r["notePages"].values()),
         "runs": runs,
     }
@@ -66,7 +66,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         report = sweep(args.exe.resolve(), Path(temp))
-    print({k: report[k] for k in ("sizes", "cases", "pages", "flowResumes", "noteFragments")})
+    print({k: report[k] for k in ("sizes", "cases", "pages", "pageResumes", "noteFragments")})
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

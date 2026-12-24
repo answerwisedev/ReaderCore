@@ -188,7 +188,6 @@ struct LayoutRequest {
     std::string writingMode = "auto";
     std::string paragraph = "optimized";
     int columns = 1;
-    std::string engine = "auto"; // auto | flow | rich
     std::string theme = "publisher"; // publisher | paper | sepia | dark
     std::string activeQuoteHex;
 };
@@ -386,32 +385,28 @@ public:
                    "th, td { border-color:#3a424e !important; } ";
         }
 
-        AutoLayoutOptions opts;
-        if (req.engine == "flow") opts.engine = LayoutEnginePreference::FlowOnly;
-        else if (req.engine == "rich") opts.engine = LayoutEnginePreference::RichOnly;
-        else opts.engine = LayoutEnginePreference::Auto;
-
+        LayoutOptions opts;
         opts.reader_styles = css;
         opts.document_language = resources_->language();
-        opts.flow.paragraph = (req.paragraph == "greedy") ? ParagraphStrategy::Greedy : ParagraphStrategy::Optimized;
+        opts.page.paragraph = (req.paragraph == "greedy") ? ParagraphStrategy::Greedy : ParagraphStrategy::Optimized;
 
-        if (req.writingMode == "horizontal-tb") opts.flow.writing_mode = WritingMode::HorizontalTb;
-        else if (req.writingMode == "vertical-rl") opts.flow.writing_mode = WritingMode::VerticalRl;
-        else if (req.writingMode == "vertical-lr") opts.flow.writing_mode = WritingMode::VerticalLr;
+        if (req.writingMode == "horizontal-tb") opts.page.writing_mode = WritingMode::HorizontalTb;
+        else if (req.writingMode == "vertical-rl") opts.page.writing_mode = WritingMode::VerticalRl;
+        else if (req.writingMode == "vertical-lr") opts.page.writing_mode = WritingMode::VerticalLr;
 
         if (req.columns >= 2) {
-            FlowColumns cols;
+            ColumnOptions cols;
             cols.count = static_cast<std::uint32_t>(std::min(req.columns, 3));
             cols.gap = 28.0f;
             cols.fill = ColumnFill::Balance;
-            opts.flow.columns = cols;
+            opts.page.columns = cols;
         }
 
-        const auto layout_res = layout_auto(
+        const auto layout_res = layout_chapter(
             source, chapter_path,
             static_cast<float>(width), static_cast<float>(height),
             *platform_,
-            [this](auto id) { return platform_->flow_fonts(id); },
+            [this](auto id) { return platform_->font_cascade(id); },
             opts);
 
         scene_ = layout_res.scene;
@@ -474,8 +469,7 @@ public:
         std::ostringstream js;
         js << std::fixed << std::setprecision(2);
         js << "{";
-        js << "\"engine\":" << q(diagnostics_.engine == ResolvedLayoutEngine::Flow ? "flow" : "rich") << ",";
-        js << "\"fallbackReason\":" << q(diagnostics_.fallback_reason) << ",";
+        js << "\"diagnosticCount\":" << diagnostics_.items.size() << ",";
         js << "\"writingMode\":" << q(writing_mode_name(diagnostics_.writing_mode)) << ",";
         js << "\"pageCount\":" << pages_.size() << ",";
         js << "\"commandCount\":" << scene_.commands.size() << ",";
@@ -813,7 +807,6 @@ EMSCRIPTEN_BINDINGS(reader_core_playground) {
         .field("writingMode", &LayoutRequest::writingMode)
         .field("paragraph", &LayoutRequest::paragraph)
         .field("columns", &LayoutRequest::columns)
-        .field("engine", &LayoutRequest::engine)
         .field("theme", &LayoutRequest::theme)
         .field("activeQuoteHex", &LayoutRequest::activeQuoteHex);
 

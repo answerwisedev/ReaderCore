@@ -32,8 +32,8 @@ struct TextClusterGeometry {
     // cluster.
     std::uint32_t scroll_region = 0;
     bool vertical = false;
-    // One-based index into this scene's flow_fragments. Zero for unpaged text.
-    std::uint32_t flow_fragment = 0;
+    // One-based index into this scene's column_fragments. Zero for unpaged text.
+    std::uint32_t column_fragment = 0;
     // A horizontal combination inside vertical prose owns an independent
     // caret axis. One-based local command index, zero for ordinary text.
     std::uint32_t combined_cell = 0;
@@ -104,7 +104,7 @@ struct TextHit {
     bool right_to_left = false;
     float distance = 0;
     std::uint32_t scroll_region = 0;
-    std::uint32_t flow_fragment = 0;
+    std::uint32_t column_fragment = 0;
 };
 
 struct TextGeometry {
@@ -112,8 +112,8 @@ struct TextGeometry {
     std::uint32_t scroll_region = 0;
 
     bool vertical = false;
-    // One-based index into this scene's flow_fragments. Zero for unpaged text.
-    std::uint32_t flow_fragment = 0;
+    // One-based index into this scene's column_fragments. Zero for unpaged text.
+    std::uint32_t column_fragment = 0;
     // Same local owner as TextClusterGeometry::combined_cell.
     std::uint32_t combined_cell = 0;
 

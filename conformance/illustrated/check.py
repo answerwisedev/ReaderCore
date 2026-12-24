@@ -1,4 +1,4 @@
-"""Verify the illustrated horizontal Flow scenes, source ranges and rendered pages offline."""
+"""Verify the illustrated horizontal scenes, source ranges and rendered pages offline."""
 
 import argparse
 from hashlib import sha256
@@ -30,10 +30,10 @@ def run(exe, book, key, mode, size, stem, *args):
     result = subprocess.run(command, text=True, capture_output=True, timeout=30)
     require(result.returncode == 0, f"{key}/{mode} {result.stderr}")
     scene = json.loads(report.read_bytes())
-    require(scene["layoutEngine"] == "flow" and scene["paragraphStrategy"] == mode, "Unexpected layout engine")
+    require(scene["paragraphStrategy"] == mode, "Unexpected layout engine")
     if "--resume" in args and "--continuous" not in args:
-        require(scene["flowResumes"] == len(scene["pages"]) - 1,
-                f"{key}/{mode} did not restore Flow at every non-final page boundary")
+        require(scene["pageResumes"] == len(scene["pages"]) - 1,
+                f"{key}/{mode} did not restore layout at every non-final page boundary")
     require(png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), "No PNG output")
     if book.suffix == ".epub":
         require(scene["chapter"] == "EPUB/" + key + ".xhtml", "Incorrect spine item")
@@ -216,7 +216,7 @@ def check_case(exe, book, key, mode, out, work, before):
     count = len(layout.pages)
     require(scene["resumes"] == count and scene["cacheBytes"] > 0, "Checkpoint or cache replay skipped")
     if count > 1:
-        require(scene.get("flowCheckpointBytes", 0) > 0 and scene["earlyPreview"], "Missing early Flow preview")
+        require(scene.get("checkpointBytes", 0) > 0 and scene["earlyPreview"], "Missing early preview")
     cold = run(exe, book, key, mode, size, work / "cold")
     equal_scene(scene, cold, "Preview or cache replay")
     require(preview.read_bytes() == page.with_suffix(".png").read_bytes() == (work / "cold.png").read_bytes(),
@@ -226,7 +226,7 @@ def check_case(exe, book, key, mode, out, work, before):
         current = scene if not index else run(exe, book, key, mode, size, target, "--page", str(index + 1))
         equal_scene(scene, current, f"Page {index + 1}")
         paint_page(layout, current, target.with_suffix(".png"), index)
-    details = {"pages": count, "flowResumes": scene["flowResumes"], "images": len(layout.images),
+    details = {"pages": count, "pageResumes": scene["pageResumes"], "images": len(layout.images),
                "imagePages": [layout.page(i) + 1 for i in layout.images],
                "anchors": {k: layout.page(a) + 1 for k, a in layout.anchors.items()}}
     if key == "logbook":

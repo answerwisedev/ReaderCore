@@ -1,6 +1,6 @@
 # The Bell in the Fog
 
-This two-chapter EPUB 3 exercises tables in horizontal Flow. The first
+This two-chapter EPUB 3 exercises tables in horizontal text. The first
 chapter is an original [tide ledger](watch.xhtml) with an illustrated
 [bell buoy](assets/buoy.svg), narrative before and after the table, two
 column spans and two measurements taken at the same time. A long entry
@@ -71,7 +71,7 @@ Inspect the images for the band colors, rules and continuation backgrounds.
 
 The renderer publishes an early first-page preview. The completed text,
 image, anchor and page geometry after cache replay must match a fresh run.
-Every `--resume` run must restore pagination on all pages and the Flow
+Every `--resume` run must restore pagination on all pages and the ReaderCore
 cursor at each non-final boundary. The full-table text quote is captured
 once per chapter. It must resolve to identical text and UTF-8 endpoints
 after a page turn, a viewport change, a strategy switch and opening the
@@ -80,7 +80,7 @@ can have no separator when the original markup contains none.
 
 These fixtures use left-to-right English, normal whitespace, a single
 header row and plain text cells. They do not exercise nested tables,
-links or footnotes inside cells, rich inline content, vertical writing
+links or footnotes inside cells, complex inline content, vertical writing
 or bidirectional tables.
 
 ## Additional generated cases
@@ -138,7 +138,7 @@ node conformance/tables/compare.cjs --exe build-reference/examples/reader-render
 ```
 
 Open `/tmp/ledger/browser/index.html`. Compare both chapters in continuous
-Flow at widths 360, 480 and 720 against Chromium and WebKit. The suite
+ReaderCore at widths 360, 480 and 720 against Chromium and WebKit. The suite
 checks the document's own source, reading order, bounds, columns, spans
 and interaction with surrounding content in each layout. The gallery
 includes line counts, coordinate differences and the proportion of

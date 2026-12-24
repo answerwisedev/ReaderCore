@@ -43,7 +43,7 @@ def check(exe, tmp):
         d = json.loads(report.read_bytes())
         require(not d['missingGlyphs'] and not d['warnings'], (mode, d['warnings']))
         if not scroll:
-            require(d['flowResumes'] == len(d['pages'])-1, 'cold restart')
+            require(d['pageResumes'] == len(d['pages'])-1, 'cold restart')
         a = {row['id']: row for row in d['anchors']}
         require(len(a) == len(d['anchors']), 'duplicate anchor')
         for image in d['images']:

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "book/core/html_flow.h"
+#include "book/core/html_pages.h"
 #include <memory>
 
 namespace bookcore::html {
@@ -15,7 +15,7 @@ public:
     NativeTextPlatform& operator=(const NativeTextPlatform&) = delete;
 
     void set_language(const std::string& language) override;
-    [[nodiscard]] FlowFonts flow_fonts(std::uint32_t id) const;
+    [[nodiscard]] FontCascade font_cascade(std::uint32_t id) const;
 
     float measure(const std::string& text, std::uint32_t id) override;
     float measure_directional(const std::string& text, std::uint32_t id, bool rtl) override;
@@ -51,7 +51,7 @@ public:
 protected:
     // Call from font(). Descriptors and faces must correspond one-to-one.
     // Source identifiers must remain stable for painting and cache replay.
-    Font register_style(FlowFonts fonts, float size, float letter_spacing,
+    Font register_style(FontCascade fonts, float size, float letter_spacing,
                         const std::vector<FontFeature>& features);
 
 private:

@@ -77,7 +77,7 @@ host records the orientation hint and leaves rotation to the application.
   `--cache-replay` serializes each scene and restores its fonts before
   painting. Both checks still perform the initial layout.
 * Fixed pages keep publisher styles even with `--mode reader`. The CLI
-  rejects custom CSS, Flow controls, continuous mode, page numbers beyond
+  rejects custom CSS, paragraph and column controls, continuous mode, page numbers beyond
   1, `--fit-plate`, `--spread`, `--progression` and `--first-side`.
 
 ## Host integration

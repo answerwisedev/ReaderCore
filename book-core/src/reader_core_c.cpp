@@ -5,6 +5,7 @@
 #include "book/core/html_interaction.h"
 #include "book/core/html_layout.h"
 #include "book/core/html_native_text.h"
+#include "html_dispatch.h"
 #include "html_scene_limits.h"
 #include "book/core/html_pagination.h"
 #include "book/core/html_scene_cache.h"
@@ -56,7 +57,7 @@ struct rc_font_bundle_t {
 };
 
 struct rc_layout_session_t {
-    bookcore::html::AutoLayoutResult result;
+    bookcore::html::LayoutResult result;
     std::size_t page_count = 0;
 };
 
@@ -91,7 +92,7 @@ struct BundlePlatform final : NativeTextPlatform {
         };
         std::stable_sort(order.begin(), order.end(),
                          [&](auto a, auto b) { return rank(a) < rank(b); });
-        FlowFonts fonts;
+        FontCascade fonts;
         for (const auto* face : order) {
             fonts.faces.push_back(face->shaper);
             fonts.descriptors.push_back(face->descriptor);
@@ -155,7 +156,7 @@ uint32_t rc_features(void) {
     mask |= RC_FEATURE_MOBI;
 #endif
 #if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
-    mask |= RC_FEATURE_FONT_STYLES | RC_FEATURE_SCENE_VALIDATION;
+    mask |= RC_FEATURE_FONT_STYLES | RC_FEATURE_SCENE_VALIDATION | RC_FEATURE_LAYOUT_DIAGNOSTICS;
 #endif
     return mask;
 }
@@ -209,7 +210,6 @@ rc_layout_options_t rc_layout_options_default(float width, float height) {
     opt.struct_size = sizeof(rc_layout_options_t);
     opt.width = width;
     opt.height = height;
-    opt.engine = RC_ENGINE_AUTO;
     opt.writing_mode = RC_WRITING_AUTO;
     opt.paragraph_strategy = RC_PARAGRAPH_GREEDY;
     opt.continuous = 0;
@@ -298,12 +298,53 @@ rc_status_t rc_layout_create_with_resources(const char* source_utf8, size_t sour
                              const rc_resources_t* resources,
                              rc_layout_session_t** out_session,
                              char* err, size_t err_cap) {
+    return rc_layout_create_v2(source_utf8, source_len, path, fonts, options, resources,
+                               nullptr, out_session, err, err_cap);
+}
+
+#if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+namespace {
+void deliver(const rc_diagnostic_sink_t* sink, const LayoutDiagnostic& item) {
+    if (!sink) return;
+    rc_diagnostic_t out{};
+    out.struct_size = sizeof(rc_diagnostic_t);
+    out.code = static_cast<std::uint32_t>(item.code);
+    out.handling = static_cast<std::uint32_t>(item.handling);
+    out.subject = item.subject.c_str();
+    out.message = item.message.c_str();
+    out.source_begin = item.source_begin;
+    out.source_end = item.source_end;
+    out.count = item.count;
+    sink->report(sink->context, &out);
+}
+void deliver_rejection(const rc_diagnostic_sink_t* sink, DiagnosticCode code, const char* message) {
+    LayoutDiagnostic item;
+    item.code = code;
+    item.handling = DiagnosticHandling::Rejected;
+    item.message = message;
+    deliver(sink, item);
+}
+} // namespace
+#endif
+
+rc_status_t rc_layout_create_v2(const char* source_utf8, size_t source_len,
+                                const char* path,
+                                const rc_font_bundle_t* fonts,
+                                const rc_layout_options_t* options,
+                                const rc_resources_t* resources,
+                                const rc_diagnostic_sink_t* diagnostics,
+                                rc_layout_session_t** out_session,
+                                char* err, size_t err_cap) {
     write_error(err, err_cap, "");
     if (out_session) *out_session = nullptr;
 #if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
+    if (diagnostics && (diagnostics->struct_size < sizeof(rc_diagnostic_sink_t) || !diagnostics->report)) {
+        write_error(err, err_cap, "Invalid diagnostic sink");
+        return RC_ERR_INVALID_ARG;
+    }
     if (!source_utf8 || !fonts || !options || !out_session ||
         (resources && (resources->struct_size < sizeof(rc_resources_t) || !resources->resolve)) ||
-        options->struct_size < sizeof(rc_layout_options_t) ||
+        options->struct_size != sizeof(rc_layout_options_t) ||
         !(options->width > 0 && std::isfinite(options->width)) ||
         !(options->height > 0 && std::isfinite(options->height)) ||
         fonts->faces.empty()) {
@@ -317,31 +358,26 @@ rc_status_t rc_layout_create_with_resources(const char* source_utf8, size_t sour
         if (options->reader_css && std::strlen(options->reader_css) > detail::reader_style_limit)
             throw std::length_error("Reader stylesheet exceeds 256 KiB");
         BundlePlatform platform(*fonts, resources);
-        FlowFontResolver resolve = [&platform](std::uint32_t id) {
-            return platform.flow_fonts(id);
+        FontResolver resolve = [&platform](std::uint32_t id) {
+            return platform.font_cascade(id);
         };
-        AutoLayoutOptions opt;
-        switch (options->engine) {
-        case RC_ENGINE_FLOW: opt.engine = LayoutEnginePreference::FlowOnly; break;
-        case RC_ENGINE_RICH: opt.engine = LayoutEnginePreference::RichOnly; break;
-        default: opt.engine = LayoutEnginePreference::Auto; break;
-        }
+        LayoutOptions opt;
         switch (options->writing_mode) {
-        case RC_WRITING_HORIZONTAL_TB: opt.flow.writing_mode = bookcore::WritingMode::HorizontalTb; break;
-        case RC_WRITING_VERTICAL_RL: opt.flow.writing_mode = bookcore::WritingMode::VerticalRl; break;
-        case RC_WRITING_VERTICAL_LR: opt.flow.writing_mode = bookcore::WritingMode::VerticalLr; break;
-        default: opt.flow.writing_mode.reset(); break;
+        case RC_WRITING_HORIZONTAL_TB: opt.page.writing_mode = bookcore::WritingMode::HorizontalTb; break;
+        case RC_WRITING_VERTICAL_RL: opt.page.writing_mode = bookcore::WritingMode::VerticalRl; break;
+        case RC_WRITING_VERTICAL_LR: opt.page.writing_mode = bookcore::WritingMode::VerticalLr; break;
+        default: opt.page.writing_mode.reset(); break;
         }
-        opt.flow.paragraph = options->paragraph_strategy == RC_PARAGRAPH_OPTIMIZED
+        opt.page.paragraph = options->paragraph_strategy == RC_PARAGRAPH_OPTIMIZED
             ? ParagraphStrategy::Optimized : ParagraphStrategy::Greedy;
-        opt.flow.continuous = options->continuous != 0;
+        opt.page.continuous = options->continuous != 0;
         if (options->reader_css) opt.reader_styles = options->reader_css;
         if (options->language) opt.document_language = options->language;
 
         const std::string src(source_utf8, source_len);
         const std::string doc_path = path ? std::string(path) : std::string("chapter.xhtml");
         auto session = std::make_unique<rc_layout_session_t>();
-        session->result = layout_auto(src, doc_path, options->width, options->height,
+        session->result = layout_chapter(src, doc_path, options->width, options->height,
                                       platform, std::move(resolve), std::move(opt));
         if (options->continuous) {
             session->page_count = 1;
@@ -351,52 +387,36 @@ rc_status_t rc_layout_create_with_resources(const char* source_utf8, size_t sour
             PaginationCursor pager(session->result.scene, cfg);
             while (pager.next()) ++session->page_count;
         }
+        for (const auto& item : session->result.diagnostics.items) deliver(diagnostics, item);
         *out_session = session.release();
         return RC_OK;
-    } catch (const FlowUnsupported& e) {
+    } catch (const UnsupportedLayout& e) {
         write_error(err, err_cap, e.what());
+        deliver_rejection(diagnostics, DiagnosticCode::FontSupplyFailed, e.what());
         return RC_ERR_UNSUPPORTED;
     } catch (const MissingResource& e) {
         write_error(err, err_cap, e.what());
+        deliver_rejection(diagnostics, DiagnosticCode::ResourceUnavailable, e.what());
         return RC_ERR_NOT_FOUND;
     } catch (const std::invalid_argument& e) {
         write_error(err, err_cap, e.what());
         return RC_ERR_INVALID_ARG;
     } catch (const std::length_error& e) {
         write_error(err, err_cap, e.what());
+        deliver_rejection(diagnostics, DiagnosticCode::LimitReached, e.what());
         return RC_ERR_LIMIT;
     } catch (const std::exception& e) {
         write_error(err, err_cap, e.what());
         return RC_ERR_INTERNAL;
     }
 #else
-    (void)resources; (void)source_utf8; (void)source_len; (void)path; (void)fonts; (void)options;
+    (void)resources; (void)diagnostics; (void)source_utf8; (void)source_len; (void)path; (void)fonts; (void)options;
     write_error(err, err_cap, "HTML/text engine disabled at build time");
     return RC_ERR_UNSUPPORTED;
 #endif
 }
 
 void rc_layout_destroy(rc_layout_session_t* session) { delete session; }
-
-rc_engine_t rc_layout_resolved_engine(const rc_layout_session_t* session) {
-#if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
-    if (!session) return RC_ENGINE_RICH;
-    return session->result.diagnostics.engine == ResolvedLayoutEngine::Flow
-        ? RC_ENGINE_FLOW : RC_ENGINE_RICH;
-#else
-    (void)session;
-    return RC_ENGINE_RICH;
-#endif
-}
-
-const char* rc_layout_fallback_reason(const rc_layout_session_t* session) {
-#if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI
-    return session ? session->result.diagnostics.fallback_reason.c_str() : "";
-#else
-    (void)session;
-    return "";
-#endif
-}
 
 rc_writing_mode_t rc_layout_writing_mode(const rc_layout_session_t* session) {
 #if BOOKCORE_BUILD_HTML && BOOKCORE_BUILD_TEXT && BOOKCORE_BUILD_BIDI

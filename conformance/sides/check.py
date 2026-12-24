@@ -64,7 +64,7 @@ def verify(scene, requests, direction, first, size):
         consumed += height
         require(page["bottom"] == consumed, "Incomplete source page")
     require(target == "any" and consumed == scene["sceneHeight"], "Incomplete source")
-    require(scene["flowResumes"] == len(slots) - 1, "A spacer entered the Flow checkpoints")
+    require(scene["pageResumes"] == len(slots) - 1, "A spacer entered the checkpoints")
     anchors = {a["id"]: a for a in scene["anchors"]}
     openings = []
     for key, side in requests:

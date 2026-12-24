@@ -93,16 +93,16 @@ class Layout:
         require(scene["glyphs"] and not scene["warnings"] and not scene["missingGlyphs"],
                 f"Missing glyphs or warnings {scene['warnings']}")
         require(scene["footnotesInFlow"] == (not self.continuous),
-                "Expected promoted footnotes only in paginated Flow")
+                "Expected promoted footnotes only in paged layout")
         if not self.continuous:
             top = 0
             for page in self.pages:
                 require(abs(page["top"] - top) < EPS and 0 < page["bottom"] - top <= scene["height"] + EPS,
                         "Invalid page source range")
                 require(not page["blank"] and not page["forced"], "Blank page or geometric cut")
-                # Flow already positions the note. A second layer of slicing
+                # ReaderCore already positions the note. A second layer of slicing
                 # must not push any part of it to the bottom again.
-                require(page["footnotes"] == 0, "Flow note was paginated twice")
+                require(page["footnotes"] == 0, "Note was paginated twice")
                 top = page["bottom"]
             require(abs(scene["sceneHeight"] - top) < EPS, "Truncated chapter")
             require(self.pages_of(self.visible) == list(range(1, len(self.pages) + 1)), "Empty page")
@@ -210,7 +210,7 @@ class Layout:
         notes = self.check_order(links)
         return {"width": self.scene["width"],
                 "height": self.scene["sceneHeight"] if self.continuous else self.scene["height"],
-                "pages": len(self.pages), "flowResumes": self.scene["flowResumes"], "links": links,
+                "pages": len(self.pages), "pageResumes": self.scene["pageResumes"], "links": links,
                 "anchors": anchors, "notePages": notes}
 
     def selection(self, selected):

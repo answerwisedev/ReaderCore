@@ -46,10 +46,10 @@ def inspect(scene, fixture):
     """Use UTF-8 source nodes to identify each real heading and opening line."""
     vertical = fixture.name == "vertical"
     expected = "vertical-rl" if vertical else "horizontal-tb"
-    require(scene["writingMode"] == expected and scene["layoutEngine"] == "flow", "Wrong writing mode")
+    require(scene["writingMode"] == expected, "Wrong writing mode")
     require(not scene["missingGlyphs"] and not scene["warnings"], f"Missing glyphs or warnings {scene['warnings']}")
     w, h, pages = scene["width"], scene["height"], scene["pages"]
-    require(scene["flowResumes"] == len(pages) - 1 and scene["resumes"] == len(pages),
+    require(scene["pageResumes"] == len(pages) - 1 and scene["resumes"] == len(pages),
             "Incomplete checkpoint replay")
     require(scene["cacheBytes"] and scene["previewCommands"] and
             (len(pages) == 1 or scene["earlyPreview"]), "Skipped cache or preview")
@@ -103,7 +103,7 @@ def inspect(scene, fixture):
                       "firstAnchor": [first["node"], first["begin"]],
                       "titleBox": bounds(label, pages[title_page - 1]),
                       "lineBox": bounds(line, pages[body_page - 1])})
-    stats = {"pages": len(pages), "flowResumes": scene["flowResumes"], "pairs": pairs,
+    stats = {"pages": len(pages), "pageResumes": scene["pageResumes"], "pairs": pairs,
              "detached": sum(p["headingPage"] != p["bodyPage"] for p in pairs)}
     if fixture.position:
         # Run the original suite's note, float, margin and back-link assertions.
@@ -174,7 +174,7 @@ def measure(exe, work, extended, directory=None, tag="current"):
                 runs.append(dict(case=label, **stats))
     require(sha256(exe.read_bytes()).hexdigest() == digest, "Renderer changed while measuring")
     return {"rendererSHA256": digest, "sources": hashes, "selections": selections, "cases": len(runs),
-            "pages": sum(row["pages"] for row in runs), "flowResumes": sum(row["flowResumes"] for row in runs),
+            "pages": sum(row["pages"] for row in runs), "pageResumes": sum(row["pageResumes"] for row in runs),
             "headings": sum(len(row["pairs"]) for row in runs), "detached": sum(row["detached"] for row in runs),
             "runs": runs}, samples
 
@@ -192,7 +192,7 @@ def main():
             if not exe:
                 continue
             report, sheets = measure(exe.resolve(), Path(temp), args.extended, args.out, tag)
-            print(tag, {k: report[k] for k in ("cases", "pages", "flowResumes", "headings", "detached")})
+            print(tag, {k: report[k] for k in ("cases", "pages", "pageResumes", "headings", "detached")})
             reports[tag] = report
             samples[tag] = sheets
     if args.before:

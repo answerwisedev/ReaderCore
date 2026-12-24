@@ -40,7 +40,7 @@ def package(root, name, builds, enabled, failure=None):
     manifest = json.loads((args.destination / 'build.json').read_text())
     require(manifest['features']['mobi'] is enabled, 'MOBI manifest')
     for file in ('THIRD_PARTY_NOTICES.md', 'include/book/core/html_native_text.h', 'include/book/core/reader_core_c.h',
-                 'include/book/core/html_flow.h', 'include/book/core/html_plate.h',
+                 'include/book/core/html_pages.h', 'include/book/core/html_plate.h',
                  'include/book/core/html_math.h', 'include/book/core/math_metrics.h',
                  'include/book/core/epub_fixed.h', 'include/book/core/html_reading.h',
                  'include/book/core/epub_media_overlay.h', 'include/book/core/epub_overlay_index.h',
@@ -128,7 +128,7 @@ target_link_libraries(font_consumer PRIVATE book_core)
 ''')
     (root / 'main.cpp').write_text('''#include "book/core/plain_text.h"
 #include "book/core/html_math.h"
-#include "book/core/html_flow.h"
+#include "book/core/html_pages.h"
 #include "book/core/html_native_text.h"
 #include "book/core/math_metrics.h"
 #include "book/core/epub_fixed.h"
@@ -156,7 +156,7 @@ int main() {
         std::string read_css(const std::string&) override { return {}; }
         Box image_size(const std::string&) override { return {}; }
     } host;
-    FlowPageStream stream(FlowCursor(
+    PageStream stream(PageCursor(
         "<style>body{margin:0}div{height:48px}</style><div id='a'></div><div id='b'></div>",
         "sample.xhtml", 120, 64, host, {}));
     if (!stream.next() || stream.page().anchors.at(0).id != "a" || !stream.next() ||

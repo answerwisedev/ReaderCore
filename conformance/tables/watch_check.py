@@ -45,7 +45,7 @@ def sweep(exe, directory):
                       "--json", "scene.json", "--output", "page.png", "--spine", "1", "--resume", "--cache-replay"],
         "seed": SEED, "randomSizes": 60, "edgeHeightsAt480": EDGES, "sizes": len(sizes),
         "cases": len(runs), "pages": sum(r["pages"] for r in runs),
-        "flowResumes": sum(r["flowResumes"] for r in runs),
+        "pageResumes": sum(r["pageResumes"] for r in runs),
         "repeatedHeaders": sum(len(r["headerPages"]) for r in runs),
         "runs": runs,
     }
@@ -58,7 +58,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         report = sweep(args.exe.resolve(), Path(temp))
-    print({k: report[k] for k in ("sizes", "cases", "pages", "flowResumes", "repeatedHeaders")})
+    print({k: report[k] for k in ("sizes", "cases", "pages", "pageResumes", "repeatedHeaders")})
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

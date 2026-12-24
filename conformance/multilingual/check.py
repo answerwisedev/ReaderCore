@@ -61,8 +61,16 @@ def verify(name, scene, query, block_id):
         return items
 
     def word(value, items=text):
-        match, = [t for t in items if t["text"] == value]
-        return match
+        # Characters without a space between them share one command.
+        match, = [t for t in items if value in t["text"]]
+        begin = match["begin"] + len(match["text"][:match["text"].index(value)].encode())
+        end = begin + len(value.encode())
+        runs = [dict(run, glyphs=[g for g in run["glyphs"] if begin <= g[1] and g[2] <= end]) for run in match["runs"]]
+        runs = [run for run in runs if run["glyphs"]]
+        glyphs = [g for run in runs for g in run["glyphs"]]
+        left = min(g[3] for g in glyphs)
+        right = max(g[3] + g[5] for g in glyphs)
+        return dict(match, text=value, runs=runs, x=match["x"] + left, width=right - left)
 
     selection = scene["selection"]
     node, begin = selection["start"]
@@ -111,13 +119,12 @@ def verify(name, scene, query, block_id):
         digits = block("digits")
         # Left-to-right numbers stay in logical order in an RTL paragraph, even over a line break.
         ordered = sorted(digits, key=lambda t: (t["baseline"], -t["x"]))
-        expected = ["يصل", "القطار", "123", "إلى", "الرصيف", "٤٥٦", "عند", "الساعة", "07:30."]
+        expected = ["يصل", "القطار", "123", "إلى", "الرصيف", "٤٥٦", "عند", "الساعة", "07:30", "."]
         require([t["text"] for t in ordered] == expected, "RTL word order")
-        for label in ("123", "٤٥٦", "07:30.", "RC-27"):
+        for label in ("123", "٤٥٦", "07:30", "RC-27"):
             item = word(label, block("isolate") if label == "RC-27" else digits)
-            # The period after the time belongs to a separate RTL run.
             glyphs = [g for run in item["runs"] if not run["rtl"] for g in run["glyphs"]]
-            require(len(glyphs) == len(label.rstrip(".")) and
+            require(len(glyphs) == len(label) and
                     all(a[1] < b[1] and a[3] < b[3] for a, b in zip(glyphs, glyphs[1:])),
                     f"reversed or incomplete LTR sequence {label}")
 
@@ -145,13 +152,15 @@ def verify(name, scene, query, block_id):
         nested = {}
         for item in block("nested"):
             node = item["node"]
+            if not node:  # a hyphen at a line end
+                continue
             nested[node] = nested.get(node, "") + source(item)
         ids = []
         for value in ("We", "café", "Danach"):
             match, = [node for node, raw in nested.items() if value in raw]
             ids.append(match)
         require(len(set(ids)) == 3, "lost nested-language DOM boundaries")
-        require("Schifffahrtsgesellschaft" in "".join(source(t) for t in block("hyphenation")),
+        require("Schifffahrtsgesellschaft" in "".join(source(t) for t in block("hyphenation") if t["node"]),
                 "German compound changed")
 
 

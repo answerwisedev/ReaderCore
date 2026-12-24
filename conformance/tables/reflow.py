@@ -76,7 +76,7 @@ def check(scene, source):
                 "Partial or extra generated header")
     ids = {e.get("id") for e in ET.fromstring(source).iter() if e.get("id")}
     require(Counter(c["id"] for c in scene["anchors"]) == Counter(ids), "Missing or repeated anchor")
-    return {"pages": len(pages), "flowResumes": scene["flowResumes"], "repeatedHeaders": len(copies) // 3}
+    return {"pages": len(pages), "pageResumes": scene["pageResumes"], "repeatedHeaders": len(copies) // 3}
 
 
 def main():
@@ -103,7 +103,7 @@ def main():
                             except Exception as exc:
                                 raise AssertionError(f"{name} {size} {mode}") from exc
                             runs.append(dict(case=name, size=size, strategy=mode, **result))
-    summary = {k: sum(r[k] for r in runs) for k in ("pages", "flowResumes", "repeatedHeaders")}
+    summary = {k: sum(r[k] for r in runs) for k in ("pages", "pageResumes", "repeatedHeaders")}
     summary.update(cases=len(runs), rendererSHA256=sha256(exe.read_bytes()).hexdigest())
     print(summary)
     if args.out:

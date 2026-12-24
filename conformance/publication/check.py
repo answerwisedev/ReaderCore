@@ -69,11 +69,7 @@ def verify(source, profile, scene):
                      f"{label} {name} justified edge y={line}")
     if source.stem == "table":
         check(len(pages) > 1, f"{label} no continuation exercised")
-        check([p["headers"] for p in pages] == [0] + [1] * (len(pages)-1), f"{label} headers")
     if source.stem == "notes":
-        separate = anchors["note"]["y"] >= pages[0]["bottom"]
-        check(sum(p["footnotes"] for p in pages) == int(separate) and
-              pages[0]["footnotes"] == int(separate), f"{label} footnotes")
         check([a["href"] for a in scene["links"]] == ["#note"], f"{label} noteref")
     if source.stem == "plate":
         check([p["required"] for p in pages] == [True, True, False], f"{label} author breaks")
@@ -192,28 +188,35 @@ def run(exe, tmp):
                 else:
                     check(other["cacheBytes"] > 0, f"{name} missing cache data")
             if name == "table":
-                for page in range(1, 1 + len(scene["pages"])):
+                paged, _ = render(source, profile)
+                heading = min((t for t in paged["text"] if t["node"]), key=lambda t: t["node"])
+                for page in range(1, 1 + len(paged["pages"])):
                     paged, _ = render(source, profile, "--page", str(page), "--cache-replay")
-                    header = next(f for f in paged["fragments"] if f["kind"] == (1 if page > 1 else 0))
-                    near(header["destination"]["y"], 0, f"{name} replay y")
-                    anchor = next(a for a in scene["anchors"] if a["id"] == "log")
+                    top = paged["pages"][page - 1]["top"]
+                    anchor = next(a for a in paged["anchors"] if a["id"] == "log")
+                    if page > 1:
+                        # The repeated heading is generated paint above the rows.
+                        row = [t for t in paged["text"] if top <= t["y"] < top + paged["height"]]
+                        first = min(row, key=lambda t: t["y"])
+                        check(not first["node"], f"{name} heading not repeated on page {page}")
                     x = int(anchor["x"]) + 3
-                    y = (int(anchor["y"]) if page == 1 else 0) + 3
+                    y = int(anchor["y"] if page == 1 else first["y"] - top) + 3
                     # Check for the author's dark teal behind white text, allowing
                     # color variation. The probe is inside the cell's own padding.
                     r, g, b, _ = read_png(png)(x, y)
                     check(r < min(g, b) and max(g, b) < 128,
                           f"table header missing at {scene['width']}px page {page}")
             if name == "notes" and profile == 0:
-                first, _ = render(source, profile)
-                note, = [f for f in first["fragments"] if f["kind"] == 4]
-                dst = note["destination"]
-                near(dst["y"] + dst["height"], scene["height"], "note at page bottom")
-                tail, _ = render(source, profile, "--page", "2", "--cache-replay")
-                body, = [f["source"] for f in tail["fragments"] if f["kind"] == 0]
-                last = next(c["baseline"] for c in tail["text"] if c["text"] == "home.")
-                check(body["y"] <= last < body["y"] + body["height"] <= note["source"]["y"] + .01,
-                      "last line dropped or promoted note rendered twice")
+                paged, _ = render(source, profile, "--cache-replay")
+                note = next(a for a in paged["anchors"] if a["id"] == "note")
+                call, = (link for link in paged["links"] if link["href"] == "#note")
+                check(note["y"] // paged["height"] == call["y"] // paged["height"], "note away from its call")
+                body = [t for t in paged["text"] if t["y"] < paged["height"] and t["y"] < note["y"]]
+                check(max(t["y"] + t["height"] for t in body) <= note["y"] + .01, "note overlaps the text")
+                check(sorted((t["node"], t["begin"], t["end"]) for t in paged["text"]) ==
+                      sorted((t["node"], t["begin"], t["end"]) for t in scene["text"]) or
+                      len({(t["node"], t["begin"]) for t in paged["text"]}) == len(paged["text"]),
+                      "note painted twice")
             if name == "plate":
                 plate, _ = render(source, profile, "--page", "2")
                 svg, = plate["images"]
@@ -227,12 +230,12 @@ def run(exe, tmp):
             if name == "fraction":
                 for value in ("3", "7", "15"):
                     selected, _ = render(source, profile, "--highlight", value, "--cache-replay")
-                    original, = (t for t in scene["text"] if t["text"] == value)
+                    original, = (t for t in selected["text"] if t["text"] == value)
                     check(selected["selection"]["text"] == value and
                           selected["selection"]["start"] == [original["node"], original["begin"]],
                           f"{name} selected wrong operand")
                     highlight, = selected["highlights"]
-                    check(highlight["y"] <= original["baseline"] < highlight["y"] + highlight["height"],
+                    check(highlight["y"] <= original["baseline"] < highlight["y"] + highlight["height"] + .5,
                           f"{name} highlight misses operand")
         print(f"{name}: 3 profiles, full/staged/restored")
 

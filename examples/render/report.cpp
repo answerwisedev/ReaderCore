@@ -1,5 +1,6 @@
 #include "fixed.h"
 #include "report.h"
+#include "../../book-core/tests/scene_words.h"
 #include "book/core/epub_overlay_index.h"
 #include "book/core/html_scene_cache.h"
 #include "book/core/html_math.h"
@@ -196,7 +197,7 @@ struct ReadingProjection {
             if constexpr (std::is_same_v<Placement, PageComposition>) {
                 for (const auto& f : placement.fragments) {
                     charge();
-                    if (f.source_scene || f.kind == PageFragmentKind::TableFragmentEdge) continue;
+                    if (f.source_scene) continue;
                     auto visible = intersect(b, f.source);
                     if (!(visible.width > 0 && visible.height > 0)) continue;
                     visible.x += f.destination.x - f.source.x;
@@ -354,10 +355,12 @@ void write_reading_order(std::ostream& report, const Options& opt, const Scene& 
 }
 } // namespace
 
-void Report::write(const Options& opt, const Scene& scene,
+void Report::write(const Options& opt, const Scene& painted,
                    const PaginationConfig& config,
                    const std::vector<PageSlice>& pages, const PageComposition& composition,
                    const std::set<std::string>& warnings, const bookcore::epub::Publication* navigation) const {
+    // The report lists words, however many of them one command paints.
+    const auto scene = test::by_words(painted);
     std::ofstream out(opt.json, std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out << std::setprecision(std::numeric_limits<float>::max_digits10) << std::boolalpha;
@@ -365,7 +368,6 @@ void Report::write(const Options& opt, const Scene& scene,
         << R"(,"sceneWidth":)" << scene.width << R"(,"sceneHeight":)" << scene.height
         << R"(,"page":)" << page << R"(,"spine":)" << spine << R"(,"chapter":)";
     string(out, chapter);
-    out << R"(,"layoutEngine":)"; string(out, engine);
     if (navigation) {
         const NavigationDocument doc(spine, chapter, scene);
         write_navigation(out, *navigation, {&doc, 1});
@@ -385,8 +387,13 @@ void Report::write(const Options& opt, const Scene& scene,
         string(out, fill_name(columns->fill));
         out << R"(,"reverse":)" << columns->reverse << '}';
     }
-    out << R"(,"flowFragments":)";
-    array(out, scene.flow_fragments, [&](const auto& track) {
+    // Where the surface may be cut: 0 allowed, 1 avoid, 2 forced, 3 never.
+    out << R"(,"stops":)";
+    array(out, scene.fragmentation_breaks, [&](const auto& stop) {
+        out << '[' << stop.y << ',' << int(stop.rule) << ']';
+    });
+    out << R"(,"columnFragments":)";
+    array(out, scene.column_fragments, [&](const auto& track) {
         out << R"({"page":)" << track.page << R"(,"column":)" << track.column
             << R"(,"begin":)" << track.command_begin << R"(,"end":)" << track.command_end << ',';
         box(out, track.bounds);
@@ -408,9 +415,9 @@ void Report::write(const Options& opt, const Scene& scene,
         });
     }
     if (opt.first_page) out << R"(,"firstPageOnly":true,"layoutComplete":)" << layout_complete;
-    if (engine == "flow") out << R"(,"flowResumes":)" << flow_resumes;
-    if (flow_checkpoint_bytes) out << R"(,"flowCheckpointBytes":)" << flow_checkpoint_bytes;
-    out << R"(,"previewCommands":)" << preview_commands << R"(,"resumes":)" << resumes;
+    out << R"(,"pageResumes":)" << page_resumes;
+    if (checkpoint_bytes) out << R"(,"checkpointBytes":)" << checkpoint_bytes;
+    out << R"(,"commands":)" << painted.commands.size() << R"(,"previewCommands":)" << preview_commands << R"(,"resumes":)" << resumes;
     out << R"(,"mode":)"; string(out, mode);
     out << R"(,"footnotesInFlow":)" << scene.footnotes_in_flow;
     out << R"(,"anchors":)";
@@ -419,6 +426,12 @@ void Report::write(const Options& opt, const Scene& scene,
         out << R"(,"footnote":)" << a.footnote << R"(,"footnoteText":)";
         string(out, a.footnote_text);
         out << ','; box(out, a.bounds); out << '}';
+    });
+    out << R"(,"scrollRegions":)";
+    array(out, scene.horizontal_scroll_regions, [&](const auto& region) {
+        out << R"({"id":)" << region.id << R"(,"parent":)" << region.parent << R"(,"x":)" << region.viewport.x
+            << R"(,"y":)" << region.viewport.y << R"(,"width":)" << region.viewport.width
+            << R"(,"height":)" << region.viewport.height << R"(,"contentWidth":)" << region.content_width << '}';
     });
     out << R"(,"links":)";
     array(out, scene.links, [&](const auto& link) {
@@ -513,8 +526,7 @@ void Report::write(const Options& opt, const Scene& scene,
         out << R"(,"nextPageSide":)"; string(out, side_name(p.next_page_side));
         out << R"(,"top":)" << p.source_top << R"(,"bottom":)" << p.source_bottom
             << R"(,"blank":)" << p.blank << R"(,"forced":)" << p.forced
-            << R"(,"required":)" << p.required << R"(,"footnotes":)" << p.footnotes.size()
-            << R"(,"headers":)" << p.repeated_table_headers.size() << '}';
+            << R"(,"required":)" << p.required << R"(,"footnotes":)" << p.footnotes.size() << '}';
         left = !left;
     });
     out << R"(,"fragments":)";

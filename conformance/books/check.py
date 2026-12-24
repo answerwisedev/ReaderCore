@@ -105,7 +105,7 @@ def check_render(exe, book):
                 logical = sorted(scene["text"], key=lambda t: (t["node"], t["begin"]))
                 if key == "de-language":
                     mapping = mapped(scene, (ROOT / (source + ".xhtml")).read_bytes())
-                    reading = "".join(original_text(mapping, t) for t in logical)
+                    reading = "".join(original_text(mapping, t) for t in logical if t["node"])
                 else:
                     reading = "".join(t["text"] for t in logical)
                 actual = "".join(reading.split())

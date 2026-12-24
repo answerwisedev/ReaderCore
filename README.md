@@ -8,12 +8,12 @@ Latest release: [v2.1.0](https://github.com/answerwisedev/ReaderCore/releases/ta
 
 English | [简体中文](./README_zh.md) · **[Live WASM Playground](https://answerwisedev.github.io/ReaderCore/)** · **[Usage Guide](./docs/USAGE.md)** · **[Runnable Example](./examples/quickstart_demo.cpp)** · **[Render a page](./examples/render/README.md)**
 
-[Experimental page layout](./conformance/experiments/flow.md) and [two reproducible EPUBs](./conformance/experiments/README.md) cover Japanese vertical text, cross-column selections, resumable pages, long footnotes and illustration fitting. The reference host opts in explicitly. The [illustrated EPUB and offline gallery](./conformance/illustrated/README.md) demonstrate floating pictures, wrapped captions and reflow at each page boundary. The [table sample](./conformance/tables/README.md) covers repeated headings, merged cells and selecting text across a split row. The [footnote EPUB](./conformance/footnotes/README.md) shows page-bottom notes, return links and the same text in continuous reading.
+[Experimental page layout](./conformance/experiments/pages.md) and [two reproducible EPUBs](./conformance/experiments/README.md) cover Japanese vertical text, cross-column selections, resumable pages, long footnotes and illustration fitting. The reference host opts in explicitly. The [illustrated EPUB and offline gallery](./conformance/illustrated/README.md) demonstrate floating pictures, wrapped captions and reflow at each page boundary. The [table sample](./conformance/tables/README.md) covers repeated headings, merged cells and selecting text across a split row. The [footnote EPUB](./conformance/footnotes/README.md) shows page-bottom notes, return links and the same text in continuous reading.
 
 The [heading tests](./conformance/headings/README.md) and [spread examples](./conformance/sides/README.md) check section openings, left and right pages and EPUB reading direction.
 The [column gallery](./conformance/columns/README.md) compares sequential and balanced columns with illustrated prose, footnotes, a continuing table and Japanese vertical text.
 The [vertical samples](./conformance/vertical/README.md) show inline dates, paired ruby and contextual punctuation in Chinese and Japanese, with an offline browser comparison.
-The [MathML notebook](./conformance/math/README.md) lets you follow a formula across font sizes, pages and columns in horizontal Flow.
+The [MathML notebook](./conformance/math/README.md) lets you follow a formula across font sizes, pages and columns.
 The [fixed-layout EPUB](./conformance/fixed/README.md) pairs a panoramic illustration across two pages. Switch to a single page and locate the same passage by its source position.
 The [navigation sample](./conformance/navigation/README.md) follows a print page label through changes in font size and viewport.
 The [reading order sample](./conformance/reading/README.md) follows text and image descriptions across pages, with optional footnotes and ruby.
@@ -111,7 +111,7 @@ flowchart TB
 - **Typography & Complex Scripts** (`book/core/text_engine.h`, `book/core/bidi_engine.h`, `book/core/text_itemizer.h`): `HarfBuzz` + `FreeType` shaping, `SheenBidi` (UAX #9) bidirectional analysis, `libunibreak` (UAX #14 / UAX #29, Unicode 17.0) line & grapheme breaking, horizontal Ruby annotations, CSS `text-decoration` originating boxes, and grapheme-level font fallback.
 - **Automatic hyphenation** uses [embedded Liang patterns](./book-core/data/hyphenation/README.md) for English (US), German (1996 spelling), French, Spanish, Italian and Portuguese (one table for Brazil and Portugal). With `hyphens: auto`, the nearest `lang` or `xml:lang` declaration selects the table by primary language, even inside a paragraph. If no declaration applies, the engine uses the publication language. It skips automatic hyphenation for unknown or unsupported languages. The default `hyphens: manual` honors soft hyphens (U+00AD).
 - **Inline & External SVG** (`book/core/svg.h`): `LunaSVG` + `PlutoVG` rasterization wired to the book's own `@font-face` and resource callbacks—no filesystem escape and no external browser engine.
-- **Presentation MathML** in opt-in horizontal Flow supports inline and display equations with scripts, fractions, roots and rectangular matrices. [Formula navigation](./book-core/include/book/core/html_math.h) connects operands to their source text. The default rich layout supports a smaller [inline fraction subset](./conformance/publication/README.md#inline-fractions).
+- **Presentation MathML** supports inline and display equations with scripts, fractions, roots and rectangular matrices. [Formula navigation](./book-core/include/book/core/html_math.h) connects operands to their source text.
 
 ### 3. Offline Dictionary Engine (`dictionary-core`)
 - Reads **MDX** (entries) and **MDD** (audio/images/CSS) containers via `dictionary::core::Mdict` (`dictionary/core/mdict.h`).
@@ -132,7 +132,7 @@ Measured on physical hardware across macOS arm64, iPhone 13 mini (Apple A15 Bion
 | 1,500-paragraph chapter (188 p): first stable page | 9.4 ms | 34.1 ms | 54.6 ms |
 | Reflow cancellation stop (P50 / P95) | 0.14 / 0.25 ms | 0.12 / 0.72 ms | 0.21 / 0.56 ms |
 | 80-cycle soak RSS / `phys_footprint` (3.4 MB book) | — | 36.08 -> 36.00 MiB | 44.20 -> 44.25 MiB |
-| Multi-threaded Flow + Painter + SVG stress | 758.5 ops/s (8T, 0 err) | 676.8 ops/s (6T, 0 err) | 215.8 ops/s (8T, 0 err) |
+| Multi-threaded layout + painter + SVG stress | 758.5 ops/s (8T, 0 err) | 676.8 ops/s (6T, 0 err) | 215.8 ops/s (8T, 0 err) |
 | 12-EPUB real corpus (801 chapters) | 0 errors, 79.5% Flow | 0 errors | 0 errors |
 
 Scene cache (v36) round-trip, byte-level checkpoint resume, and cross-reflow `TextQuoteSelector` relocation passed at 100% across the tested corpus.

@@ -95,7 +95,9 @@ def check_ruby(scene, html):
                 if vertical:
                     good = min(bottom, rb) > max(y, ry) and (rx >= right - EPS if over else rr <= x + EPS)
                 else:
-                    good = min(right, rr) > max(x, rx) and (rb <= y + EPS if over else ry >= bottom - EPS)
+                    # Rows stand apart by their fonts' ascent and descent, which
+                    # are a little less than the em boxes reported here.
+                    good = min(right, rr) > max(x, rx) and (rb <= y + 2 if over else ry >= bottom - 2)
                 require(good, f"Misplaced ruby {child.text}: {base} and {reading}")
             else:
                 visit(child)

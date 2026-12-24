@@ -40,7 +40,7 @@ def renderer(exe, work, source, width, height, *options):
         result = subprocess.run([*args, *flags], cwd=work, capture_output=True, text=True, timeout=30)
         require(result.returncode == 0, (args, flags, result.stderr))
         scene = json.loads(layout.read_bytes())
-        require(scene["layoutEngine"] == "flow" and scene["paragraphStrategy"] == "optimized" and
+        require(scene["paragraphStrategy"] == "optimized" and
                 not scene["warnings"] and not scene["missingGlyphs"] and not scene["images"],
                 (source.name, scene["warnings"], scene["missingGlyphs"]))
         require(scene["width"] == width and scene["height"] == height and scene["columns"]["count"] == 1,
@@ -54,8 +54,8 @@ def renderer(exe, work, source, width, height, *options):
             pages = len(scene["pages"])
             require(pages and all(not p["blank"] and not p["forced"] for p in scene["pages"]),
                     "Unexpected page break")
-            require(scene["resumes"] == pages and scene["flowResumes"] == pages - 1 and
-                    (pages == 1 or scene["earlyPreview"] and scene["flowCheckpointBytes"]), "Incomplete resume")
+            require(scene["resumes"] == pages and scene["pageResumes"] == pages - 1 and
+                    (pages == 1 or scene["earlyPreview"] and scene["checkpointBytes"]), "Incomplete resume")
             require(scene["cacheBytes"] and scene["previewCommands"] and
                     image.read_bytes() == preview.read_bytes(), "Incomplete replay or changed preview")
             scene["firstPageSHA256"] = fingerprint(image)
@@ -80,7 +80,7 @@ def field(exe, work, book, out, profile, quotes, natural=None):
     measure = scene["columns"]["width"]
     require(abs(measure - (width - 2 * size)) < EPS, f"{name} unexpected reader insets")
     result = dict(name=name, width=width, height=height, size=size, measure=measure,
-                  pages=len(scene["pages"]), flowResumes=scene["flowResumes"], cacheBytes=scene["cacheBytes"],
+                  pages=len(scene["pages"]), pageResumes=scene["pageResumes"], cacheBytes=scene["cacheBytes"],
                   formulas={}, reduced=[], images=[])
     # The wide control uses the same chapter, CSS, fonts and requested size.
     # These particular expressions are all shorter than a fresh column.
@@ -281,7 +281,7 @@ def stretch(exe, work, out, font, control=None):
     scale = scene["math"][-1]["scale"]
     signs = stretch_ink(image, math_tokens, rules, native, scale, scene["pages"][-1]["top"])
     return dict(name=name, font=font.name, fontSHA256=fingerprint(font), mathFont=native, signs=signs,
-                size=[592, height], pages=pages, flowResumes=scene["flowResumes"], scale=scale,
+                size=[592, height], pages=pages, pageResumes=scene["pageResumes"], scale=scale,
                 cacheBytes=scene["cacheBytes"], rules=len(rules), expressions=scene["math"],
                 image=save(image, out, name)), source
 
@@ -338,7 +338,7 @@ def check(exe, work, out):
     require(fingerprint(exe) == digest, "Renderer changed during the test")
     report = dict(rendererSHA256=digest, bookSHA256=fingerprint(book), stretchSHA256=fingerprint(STRETCH),
                   layouts=len(cases), pages=sum(c["pages"] for c in cases), selections=len(cases), quotes=quotes,
-                  flowResumes=sum(c["flowResumes"] for c in cases), reduced=sum(len(c["reduced"]) for c in cases),
+                  pageResumes=sum(c["pageResumes"] for c in cases), reduced=sum(len(c["reduced"]) for c in cases),
                   formulas=sum(len(c["formulas"]) for c in cases), cases=cases,
                   stretch=[case for case, _ in variants], heightLimited=[case for case, _ in short],
                   missingRadical=fallback)

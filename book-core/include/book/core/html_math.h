@@ -9,7 +9,7 @@ namespace bookcore::html {
 // announce author-supplied alt_text without inferring order from glyphs.
 enum class MathOperand : std::uint8_t {
     Expression, Item, Base, Subscript, Superscript, Numerator, Denominator,
-    Radicand, Degree, MatrixRow, MatrixCell
+    Radicand, Degree, MatrixRow, MatrixCell, Underscript, Overscript
 };
 
 std::string_view math_role_name(MathRole role);
@@ -22,6 +22,7 @@ struct MathVisit {
     Box bounds;
     // One-based indices within this expression. Zero denotes no such node.
     std::uint32_t parent = 0, first_child = 0, previous_sibling = 0, next_sibling = 0;
+    // An empty matrix cell has an empty source.
     // One-based coordinates on matrix row and cell visits.
     std::uint32_t row = 0, column = 0;
 };

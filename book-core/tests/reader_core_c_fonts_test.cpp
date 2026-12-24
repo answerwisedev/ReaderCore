@@ -50,13 +50,11 @@ int main(int argc, char** argv) {
         "<style>body,p{margin:0;font-family:Missing,'bODY sERIF',JP;font-size:20px}"
         ".b{font-weight:700}.i{font-style:italic}</style>"
         "<p>Regular</p><p class='b'>Bold</p><p class='i'>Italic</p><p>風</p>";
-    for (const auto engine : {RC_ENGINE_FLOW, RC_ENGINE_RICH}) {
+    {
         auto options = rc_layout_options_default(400, 500);
-        options.engine = engine;
         rc_layout_session_t* session = nullptr;
         assert(rc_layout_create(doc, std::strlen(doc), nullptr, bundle, &options,
                                 &session, error, sizeof(error)) == RC_OK);
-        assert(rc_layout_resolved_engine(session) == engine);
         uint8_t* data = nullptr;
         size_t size = 0;
         assert(rc_layout_serialize_scene(session, &data, &size, error, sizeof(error)) == RC_OK);

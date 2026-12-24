@@ -21,7 +21,7 @@ def inside(outer, inner):
 
 def validate(d, selection, scroll):
     require(not d['warnings'] and d['cacheBytes'] and d['footnotesInFlow'] != scroll, 'note mode')
-    require(d['flowResumes'] == (0 if scroll else len(d['pages'])-1), 'restart count')
+    require(d['pageResumes'] == (0 if scroll else len(d['pages'])-1), 'restart count')
     source = mapped(d, HTML)
     require(d['selection'] == selection and d['highlights'], 'changed quote')
     text = d['text']
@@ -47,7 +47,7 @@ def validate(d, selection, scroll):
         return
     rl = d['writingMode'] == 'vertical-rl'
     continued = 0
-    for f in d['flowFragments']:
+    for f in d['columnFragments']:
         rows = [t for t in text if f['begin'] <= t['command'] < f['end']]
         require(rows and f['vertical'] and all(inside(f, t) for t in rows), ('track overflow', f))
         body, notes = [], []
@@ -88,7 +88,7 @@ def check(exe, folder, extended):
                     validate(d, selection, scroll)
                     records.append(dict(mode=mode, size=[w,h], columns=1 if scroll else columns,
                                         layout=layout, strategy=strategy, pages=len(d['pages']),
-                                        resumes=d['flowResumes'], selection=d['selection']))
+                                        resumes=d['pageResumes'], selection=d['selection']))
     return records
 
 

@@ -10,7 +10,6 @@ namespace litehtml
 	public:
 		explicit el_anchor(const std::shared_ptr<litehtml::document>& doc);
 
-		void	on_click() override;
 		void	apply_stylesheet(const litehtml::css& stylesheet) override;
 	};
 }

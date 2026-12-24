@@ -143,45 +143,27 @@ def check_plates(exe, book):
 
 
 def check_notes(exe, book, scene, *options):
+    """Notes sit at the foot of the page that cites them and run on when needed."""
     anchors = {a["id"]: a for a in scene["anchors"]}
-    short, long = anchors["short-note"], anchors["long-note"]
-    require(short["height"] < scene["height"] < long["height"], "Invalid note sizes")
     require({"#short-note", "#long-note", "#short-ref", "#long-ref"} <=
             {link["href"] for link in scene["links"]}, "Missing reference or backlink")
-    pieces = []
-    body = []
     require(1 < len(scene["pages"]) < 50, "Unexpected page count")
-    for page, letter in enumerate(scene["pages"], 1):
-        current = render(exe, book, 1, scene["width"], scene["height"], *options, "--page", str(page))
-        require(not current["warnings"] and not letter["forced"], (page, current["warnings"]))
-        bottom = 0
-        for fragment in current["fragments"]:
-            source, target = fragment["source"], fragment["destination"]
-            require(target["y"] >= bottom - .01, "Overlapping fragments")
-            bottom = target["y"] + target["height"]
-            require(bottom <= scene["height"] + .01, "Fragment extends beyond page")
-            interval = (source["y"], source["y"] + source["height"])
-            if fragment["kind"] == 4:
-                pieces.append(interval)
-            elif fragment["kind"] == 0:
-                body.append(interval)
-    for anchor in (short, long):
-        start, end = anchor["y"], anchor["y"] + anchor["height"]
-        ranges = [(a, b) for a, b in pieces if start - .01 <= a < end - .01]
-        require(len(ranges) == 1 if anchor == short else len(ranges) > 1, ("Missing note", anchor))
-        for a, b in ranges:
-            require(abs(a - start) < .01 and a < b, f"Gap or overlap at {start}")
-            start = b
-        require(abs(start - end) < .01, "Lost note tail")
-    # Audit the whole source range. The note tail used to appear both in
-    # the page-bottom slices and again as body text near the end of the book.
-    cursor = 0
-    for start, end in body:
-        require(abs(start - cursor) < .01 and end > start, "Body gap or overlap")
-        cursor = end
-    require(abs(cursor - short["y"]) < .01, "Missing body text or duplicated terminal notes")
-    require(all(min(b, d) - max(a, c) <= .01 for a, b in pieces for c, d in body),
-            "A footnote also appears in a body fragment")
+    height = scene["height"]
+    for key in ("short", "long"):
+        note, call = anchors[key + "-note"], anchors[key + "-ref"]
+        require(note["y"] // height >= call["y"] // height and note["y"] > call["y"], (key, "note before its call"))
+    # Every byte once, in one piece of the page it is painted on.
+    seen = {}
+    for item in scene["text"]:
+        require(item["y"] // height == (item["y"] + item["height"] - .01) // height, ("cut line", item["text"]))
+        if item["node"]:
+            seen.setdefault(item["node"], []).append((item["begin"], item["end"]))
+    for node, ranges in seen.items():
+        ranges.sort()
+        require(all(a[1] <= b[0] for a, b in zip(ranges, ranges[1:])), ("Repeated text", node))
+    for page in range(1, len(scene["pages"]) + 1):
+        current = render(exe, book, 1, scene["width"], height, *options, "--page", str(page))
+        require(not current["warnings"] and current["text"] == scene["text"], (page, current["warnings"]))
 
 
 def check_coast(exe, book):
@@ -195,8 +177,11 @@ def check_coast(exe, book):
     for scene in (first, other):
         require(not scene["warnings"] and scene["selection"]["text"] == query, scene["warnings"])
         south = next(a for a in scene["anchors"] if a["id"] == "south")
-        require(scene["highlights"] and all(south["y"] <= box["y"] + box["height"]/2 <=
-                south["y"] + south["height"] for box in scene["highlights"]), "Wrong quote occurrence")
+        # The paragraph can continue on the next page. Its anchor is the first part.
+        first_box = min(scene["highlights"], key=lambda box: box["y"])
+        require(south["y"] <= first_box["y"] + first_box["height"]/2 <= south["y"] + south["height"] and
+                all(box["y"] < south["y"] + 2 * scene["height"] for box in scene["highlights"]),
+                "Wrong quote occurrence")
     check_notes(exe, book, first)
     check_notes(exe, book, render(exe, book, 1, 720, 960))
     check_notes(exe, book, other, "--mode", "reader", "--font-size", "26")

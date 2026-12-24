@@ -1,4 +1,4 @@
-"""Measure Arabic/Latin reading order, contextual forms and real highlights in Flow."""
+"""Measure Arabic/Latin reading order, contextual forms and real highlights in ReaderCore."""
 
 from collections import defaultdict
 from itertools import groupby
@@ -25,7 +25,7 @@ EPS = 1 / 64  # One HarfBuzz subpixel for comparisons within a single layout.
 def draw(exe, path, output, strategy, *flags, width=480, height=640):
     scene = render(exe, path, output, width, strategy, "--font", str(ARABIC), *flags, height=height)
     require(scene["writingMode"] == "horizontal-tb" and all(not p["forced"] for p in scene["pages"]),
-            "Expected horizontal Flow without emergency page cuts")
+            "Expected horizontal layout without emergency page cuts")
     return scene
 
 
@@ -43,9 +43,9 @@ def inspect(path, scene):
     anchors = {a["id"]: a for a in scene["anchors"]}
     require(len(scene["paragraphStats"]) == len(blocks), "Paragraph counters missing")
     for (key, items), stat in zip(blocks.items(), scene["paragraphStats"]):
-        # Different faces on one line can have distinct baselines. Here all
-        # spans have the same CSS size, so their line box tops agree.
-        rows = [list(row) for _, row in groupby(items, lambda item: item["y"])]
+        # Every face on one line shares its baseline. The tops of the em boxes
+        # differ when the primary fonts of two spans have other ascents.
+        rows = [list(row) for _, row in groupby(items, lambda item: round(item["baseline"], 2))]
         require(stat["lines"] == len(rows) and not stat["fallback"], f"Unexpected {key} layout {stat}")
         anchor = anchors[key]
         for row in rows:
@@ -168,8 +168,8 @@ def station(exe, tmp, strategy, quote):
     for height in (216, 180, 144):
         small = draw(exe, CHAPTER, tmp / "small", strategy, *options, *query, width=320, height=height)
         require(check_station(CHAPTER, small) == 31 > publisher_size, "Reader size did not reflow")
-        require(small["resumes"] == len(small["pages"]) > 1 and small.get("flowCheckpointBytes") and
-                small["cacheBytes"], "Missing Flow checkpoint or scene replay")
+        require(small["resumes"] == len(small["pages"]) > 1 and small.get("checkpointBytes") and
+                small["cacheBytes"], "Missing Checkpoint or scene replay")
         pages = check_highlights(exe, tmp, CHAPTER, strategy, small, options, query, 320, height)
         if len(pages) > 1:
             break
@@ -222,7 +222,7 @@ def controls(exe, tmp, strategy):
     for key, labels in (("isolated", ["،", "123", "RC-27", "رقم"]),
                         ("ltr", ["RC-27", "123", "الحجز", "رقم", "."])):
         items = [token(blocks[key], label) for label in labels]
-        require(all(a["y"] == b["y"] and a["x"] < b["x"] for a, b in zip(items, items[1:])),
+        require(all(abs(a["baseline"] - b["baseline"]) <= EPS and a["x"] < b["x"] for a, b in zip(items, items[1:])),
                 f"Wrong visual direction in #{key}: {[(t['text'], t['x']) for t in items]}")
 
     # Exercise line boundaries inside the isolate. Source and visual byte
@@ -248,4 +248,4 @@ if __name__ == "__main__":
         for strategy in ("greedy", "optimized"):
             station(exe, tmp, strategy, tmp / "station.quote")
             controls(exe, tmp, strategy)
-            print(f"Flow {strategy}: Arabic marks, joining, isolation, mixed digits and cross-page quote passed.")
+            print(f"{strategy}: Arabic marks, joining, isolation, mixed digits and cross-page quote passed.")

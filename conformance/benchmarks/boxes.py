@@ -59,7 +59,7 @@ def verify(exe, directory):
     d = page('margin:0 -12px','<img src="hermit.svg"/>'+'A day by the sea. '*74,
              extra='img{float:left;width:80px;height:80px;margin-right:8px}')
     require(d['images'][0]['x'] == 8 and d['text'][0]['x'] == 96 and
-            min(t['x'] for t in d['text']) == 8 and d['flowResumes'], 'bleed around image')
+            min(t['x'] for t in d['text']) == 8 and d['pageResumes'], 'bleed around image')
 
     # Page-local coordinates. Only the opening and closing fragments paint
     # the horizontal edges. Side rules continue through the middle sheet.
@@ -67,7 +67,7 @@ def verify(exe, directory):
     body = 'We found a shell. '*23
     data = page(css,body,height=210)
     count = len(data['pages'])
-    require(count >= 3 and data['flowResumes'] == count-1, 'cold restart coverage')
+    require(count >= 3 and data['pageResumes'] == count-1, 'cold restart coverage')
     for ordinal in [1,2,count]:
         d = page(css,body,height=210,ordinal=ordinal)
         pixel = read_png(png)

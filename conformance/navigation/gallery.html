@@ -46,8 +46,8 @@ footer{font-size:13px;color:#4c6367;margin:25px 0;padding-top:15px;border-top:1p
 </nav>
 <div id="summary">跟随原文 <mark lang="en" id="word"></mark>　改变字号或视口，查看同一处文字在本章中的页码。</div>
 <div id="pair" aria-live="polite" aria-atomic="true">
-<figure id="litehtml"><figcaption><span>连续排版 · litehtml</span><strong></strong></figcaption><img alt=""></figure>
-<figure id="flow"><figcaption><span>分页排版 · Flow</span><strong></strong></figcaption><img alt=""></figure>
+<figure id="greedy"><figcaption><span>逐行断行</span><strong></strong></figcaption><img alt=""></figure>
+<figure id="optimized"><figcaption><span>整段优化断行</span><strong></strong></figcaption><img alt=""></figure>
 </div>
 <footer><span>书页来自参考渲染器，黄色标记显示跳转后的原文。图像随窗口等比缩放。</span><div class="controls"><a href="spread.png">查看前文双页插画</a><a download href="report.json">下载报告</a></div></footer>
 </main>
@@ -64,11 +64,11 @@ function render(){
  get('pair').style.setProperty('--one',width+'px');
  for(const btn of get('places').children)btn.setAttribute('aria-pressed',btn.dataset.key===key);
  for(const target of get('pair').children){
-   const p=data.profiles.find(p=>p.engine===target.id&&p.width===width&&p.fontSize===font);
+   const p=data.profiles.find(p=>p.strategy===target.id&&p.width===width&&p.fontSize===font);
    const title='第 '+p.physicalPages[key]+' / '+p.pageCount+' 页';
    target.querySelector('strong').textContent=title;
    const img=target.querySelector('img');
-   img.src=p.destinations[key].path;img.alt=p.engine+'，'+title+'，高亮 '+words[key];
+   img.src=p.destinations[key].path;img.alt=p.strategy+'，'+title+'，高亮 '+words[key];
    img.width=width;img.height=p.height;
  }
 }

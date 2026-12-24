@@ -1,4 +1,4 @@
-"""Check responsive Flow columns in illustrated, tabular and vertical publications."""
+"""Check responsive columns in illustrated, tabular and vertical publications."""
 
 import argparse
 from collections import defaultdict
@@ -124,11 +124,11 @@ def inspect(scene, key, source, inset, fill):
     check_tracks(scene, count, GAP if count > 1 else 0, fill if count > 1 else "balance", inset=inset)
     check_fragments(scene, inset)
     pages = len(scene["pages"])
-    require(not scene["warnings"] and scene["cacheBytes"] and scene["flowResumes"] == pages - 1 and
+    require(not scene["warnings"] and scene["cacheBytes"] and scene["pageResumes"] == pages - 1 and
             scene["resumes"] == pages and all(not p["forced"] and not p["blank"] for p in scene["pages"]),
             "Invalid resume, cut or empty page")
     used = [[0.] * count for _ in range(pages)]
-    for f in scene["flowFragments"]:
+    for f in scene["columnFragments"]:
         require(f["vertical"] == vertical, "Fragment on wrong axis")
         used[f["page"]][f["column"]] = f["used"]
 
@@ -151,7 +151,7 @@ def inspect(scene, key, source, inset, fill):
     offsets = [dict() for _ in range(pages)]
     for item in originals:
         offsets[track(item) // count][item["node"]] = item["end"]
-    return dict(pages=pages, occupied=len(scene["flowFragments"]), columns=count, used=used, **extra), offsets
+    return dict(pages=pages, occupied=len(scene["columnFragments"]), columns=count, used=used, **extra), offsets
 
 
 def spread(row):
@@ -208,7 +208,7 @@ def sweep(exe, work, output):
     require(sha256(exe.read_bytes()).hexdigest() == digest, "Renderer changed during measurement")
     require(improved and earlier and any(r.get("wrappedLines") for r in rows), "Unexercised balancing or wrap")
     report = dict(rendererSHA256=digest, sources=sources, cases=len(rows), pages=sum(r["pages"] for r in rows),
-                  occupied=sum(r["occupied"] for r in rows), flowResumes=sum(r["pages"] - 1 for r in rows),
+                  occupied=sum(r["occupied"] for r in rows), pageResumes=sum(r["pages"] - 1 for r in rows),
                   repeatedHeaders=sum(r.get("repeatedHeaders", 0) for r in rows),
                   wrappedLines=sum(r.get("wrappedLines", 0) for r in rows),
                   improvedPages=improved, improvedBeforeEnd=earlier, runs=rows)

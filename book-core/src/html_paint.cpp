@@ -55,15 +55,16 @@ Path ring(Box b, Radii r, Insets widths, float start = 0, float end = 1) {
 std::uint32_t color(litehtml::web_color c) {
     return (std::uint32_t(c.alpha) << 24) | (std::uint32_t(c.red) << 16) | (std::uint32_t(c.green) << 8) | c.blue;
 }
-std::uint32_t shade(std::uint32_t c, bool light) {
-    auto channel = [light](unsigned value) { return light ? value + (255 - value) / 3 : value * 2 / 3; };
-    return (c & 0xff000000) | (channel((c >> 16) & 255) << 16) | (channel((c >> 8) & 255) << 8) | channel(c & 255);
-}
 Command shape(CommandKind kind, Box bounds, Path path, std::uint32_t color = 0) {
     Command out{}; out.kind = kind; out.box = bounds; out.path = std::move(path); out.color = color;
     return out;
 }
 }
+std::uint32_t shade(std::uint32_t c, bool light) {
+    auto channel = [light](unsigned value) { return light ? value + (255 - value) / 3 : value * 2 / 3; };
+    return (c & 0xff000000) | (channel((c >> 16) & 255) << 16) | (channel((c >> 8) & 255) << 8) | channel(c & 255);
+}
+
 Radii radii(const litehtml::border_radiuses& v) {
     return {v.top_left_x,v.top_left_y,v.top_right_x,v.top_right_y,v.bottom_right_x,v.bottom_right_y,v.bottom_left_x,v.bottom_left_y};
 }
@@ -81,6 +82,12 @@ Command background_clip(const litehtml::background_layer& layer) {
     const Insets in{inner.y-outer.y, outer.x+outer.width-inner.x-inner.width,
                     outer.y+outer.height-inner.y-inner.height, inner.x-outer.x};
     return clip(inner, inner_radii(r, in));
+}
+Command box_clip(const litehtml::borders& b, Box border_box, bool padding_box) {
+    const auto r = normalize(border_box, radii(b.radius));
+    if (!padding_box) return clip(border_box, r);
+    const Insets in{b.top.width, b.right.width, b.bottom.width, b.left.width};
+    return clip(inset(border_box, in), inner_radii(r, in));
 }
 void shadow(const litehtml::css_shadow& s, const litehtml::borders& b, Box bounds,
             std::uint32_t color, const Sink& emit) {
@@ -162,7 +169,8 @@ void borders(const litehtml::borders& b, Box bounds, const Sink& emit) {
             auto stroke = shape(CommandKind::StrokePath,bounds,rounded_rect(inset(bounds,half),inner_radii(r,half)),c);
             stroke.stroke_width = e.width;
             stroke.round_caps = e.style == border_style_dotted;
-            stroke.dashes = stroke.round_caps ? std::vector<float>{0,2*e.width} : std::vector<float>{3*e.width,3*e.width};
+            stroke.dashes = stroke.round_caps ? std::vector<float>{0,2*e.width} :
+                e.width >= 3 ? std::vector<float>{2*e.width,e.width} : std::vector<float>{3*e.width,2*e.width};
             emit(std::move(stroke)); restore();
             break;
         }
@@ -182,4 +190,103 @@ void borders(const litehtml::borders& b, Box bounds, const Sink& emit) {
         if (!whole) restore();
     }
 }
+
+void border_image(const litehtml::border_image& image, const std::string& path, Box intrinsic,
+                  std::array<float, 4> widths, Box border_box, const Sink& emit, const Warn& warn) {
+    float sw = intrinsic.width, sh = intrinsic.height;
+    if (!(sw > 0 && sh > 0) || !std::isfinite(sw) || !std::isfinite(sh)) {
+        warn("Border image has no usable intrinsic size"); return;
+    }
+    auto slice = [](const litehtml::css_length& value, float extent) {
+        return std::clamp(value.units() == litehtml::css_units_percentage ?
+            float(value.calc_percent(extent)) : value.val(), 0.f, extent);
+    };
+    float st=slice(image.slice[0],sh), sr=slice(image.slice[1],sw);
+    float sb=slice(image.slice[2],sh), sl=slice(image.slice[3],sw);
+    if (sl+sr > sw && sl+sr > 0) { const float k=sw/(sl+sr); sl*=k; sr*=k; }
+    if (st+sb > sh && st+sb > 0) { const float k=sh/(st+sb); st*=k; sb*=k; }
+
+    const float border_widths[4]={widths[0],widths[1],widths[2],widths[3]};
+    auto outset=[&](int side) {
+        const auto& value=image.outset[side];
+        return std::max(0.f,value.units()==litehtml::css_units_none ?
+            value.val()*border_widths[side] : value.val());
+    };
+    const float ot=outset(0), oright=outset(1), ob=outset(2), ol=outset(3);
+    const Box p={border_box.x-ol,border_box.y-ot,
+        border_box.width+ol+oright,border_box.height+ot+ob};
+    auto image_width=[&](int side, float extent, float natural) {
+        const auto& value=image.width[side];
+        if(value.is_predefined()) return natural;
+        if(value.units()==litehtml::css_units_none) return value.val()*border_widths[side];
+        if(value.units()==litehtml::css_units_percentage) return float(value.calc_percent(extent));
+        return value.val();
+    };
+    float dt=std::max(0.f,image_width(0,p.height,st));
+    float dr=std::max(0.f,image_width(1,p.width,sr));
+    float db=std::max(0.f,image_width(2,p.height,sb));
+    float dl=std::max(0.f,image_width(3,p.width,sl));
+    float overlap=1.f;
+    if(dl+dr>0) overlap=std::min(overlap,p.width/(dl+dr));
+    if(dt+db>0) overlap=std::min(overlap,p.height/(dt+db));
+    if(overlap<1.f) { dl*=overlap; dr*=overlap; dt*=overlap; db*=overlap; }
+    const float xs[4]={p.x,p.x+dl,p.x+p.width-dr,p.x+p.width};
+    const float ys[4]={p.y,p.y+dt,p.y+p.height-db,p.y+p.height};
+    const float sx[4]={0,sl,sw-sr,sw};
+    const float sy[4]={0,st,sh-sb,sh};
+    auto piece=[&](float x0,float y0,float x1,float y1,float u0,float v0,float u1,float v1) {
+        if (!(x1>x0 && y1>y0 && u1>u0 && v1>v0)) return;
+        Command command{}; command.kind=CommandKind::ImageSlice;
+        command.box={x0,y0,x1-x0,y1-y0}; command.text=path;
+        command.image_source={u0/sw,v0/sh,(u1-u0)/sw,(v1-v0)/sh};
+        emit(std::move(command));
+    };
+    // Corners never repeat.
+    piece(xs[0],ys[0],xs[1],ys[1],sx[0],sy[0],sx[1],sy[1]);
+    piece(xs[2],ys[0],xs[3],ys[1],sx[2],sy[0],sx[3],sy[1]);
+    piece(xs[2],ys[2],xs[3],ys[3],sx[2],sy[2],sx[3],sy[3]);
+    piece(xs[0],ys[2],xs[1],ys[3],sx[0],sy[2],sx[1],sy[3]);
+
+    auto strip=[&](bool horizontal, litehtml::border_image_repeat mode,
+                   float x0,float y0,float x1,float y1,float u0,float v0,float u1,float v1) {
+        const float length=horizontal ? x1-x0 : y1-y0;
+        const float cross=horizontal ? y1-y0 : x1-x0;
+        const float source_length=horizontal ? u1-u0 : v1-v0;
+        const float source_cross=horizontal ? v1-v0 : u1-u0;
+        if (!(length>0 && cross>0 && source_length>0 && source_cross>0)) return;
+        if (mode==litehtml::border_image_stretch) { piece(x0,y0,x1,y1,u0,v0,u1,v1); return; }
+        float natural=source_length*cross/source_cross;
+        if (!(natural>0) || !std::isfinite(natural)) { piece(x0,y0,x1,y1,u0,v0,u1,v1); return; }
+        int count=1; float tile=natural, gap=0, start=0;
+        if (mode==litehtml::border_image_round) {
+            count=std::max(1,int(std::round(length/natural))); tile=length/count;
+        } else if (mode==litehtml::border_image_space) {
+            count=std::max(1,int(std::floor(length/natural)));
+            if (count==1) start=(length-natural)/2;
+            else gap=(length-count*natural)/(count-1);
+        } else {
+            count=std::max(1,int(std::ceil(length/natural))+1);
+            start=(length-count*natural)/2;
+        }
+        if (count>4096) { warn("Border image tile budget exceeded"); return; }
+        for(int i=0;i<count;++i) {
+            const float a=start+i*(tile+gap), b=a+tile;
+            const float ca=std::max(0.f,a), cb=std::min(length,b);
+            if (!(cb>ca)) continue;
+            const float q0=(ca-a)/tile, q1=(cb-a)/tile;
+            if(horizontal) piece(x0+ca,y0,x0+cb,y1,u0+q0*(u1-u0),v0,u0+q1*(u1-u0),v1);
+            else piece(x0,y0+ca,x1,y0+cb,u0,v0+q0*(v1-v0),u1,v0+q1*(v1-v0));
+        }
+    };
+    strip(true,image.repeat_x,xs[1],ys[0],xs[2],ys[1],sx[1],sy[0],sx[2],sy[1]);
+    strip(true,image.repeat_x,xs[1],ys[2],xs[2],ys[3],sx[1],sy[2],sx[2],sy[3]);
+    strip(false,image.repeat_y,xs[0],ys[1],xs[1],ys[2],sx[0],sy[1],sx[1],sy[2]);
+    strip(false,image.repeat_y,xs[2],ys[1],xs[3],ys[2],sx[2],sy[1],sx[3],sy[2]);
+    if(image.fill) {
+        if(image.repeat_x!=litehtml::border_image_stretch || image.repeat_y!=litehtml::border_image_stretch)
+            warn("Repeated border-image center currently stretches");
+        piece(xs[1],ys[1],xs[2],ys[2],sx[1],sy[1],sx[2],sy[2]);
+    }
+}
+
 }

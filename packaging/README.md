@@ -44,6 +44,19 @@ These commands only stage files. The default name is `@answerkit/reader-core-<pl
 
 The importer compares the version and revision in both manifests. Set `READER_CORE_REQUIRED_REVISION` before including the importer to pin a commit. The `payloadSha256` field covers relative names and bytes under `include/` and `licenses/`, plus `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 
+## Trying unreleased sources in a client
+
+Build a package from the current checkout, committed or not, and point a client at it. No tag or upload is involved.
+
+```sh
+python3 packaging/build-local.py android
+python3 packaging/build-local.py apple --slice ios-simulator --slice macos
+python3 packaging/build-local.py harmony --slice harmony-arm64-v8a
+export READER_CORE_BINARY_ROOT="$PWD/build-local/android/package"
+```
+
+The client's `cmake/ReaderCore.cmake` accepts it only through `READER_CORE_BINARY_ROOT` and prints the local revision, a digest of the sources. `build.json` has `"local": true`. Without the variable, clients keep using their pinned release.
+
 ## Local package regression check
 
 On macOS or Linux, use the disabled build above and a separate default build. This test needs Python 3.9+, CMake 3.22.1+, C11 and C++20 compilers, `nm` and npm (optional).

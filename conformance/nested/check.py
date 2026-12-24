@@ -29,7 +29,7 @@ def verify(exe, folder):
                         '--output', png, '--json', report], check=True, timeout=45, stdout=subprocess.DEVNULL)
         d = json.loads(report.read_bytes())
         require(not d['warnings'] and not d['missingGlyphs'], d['warnings'])
-        require(d['flowResumes'] == len(d['pages'])-1, 'restart count')
+        require(d['pageResumes'] == len(d['pages'])-1, 'restart count')
         a = {r['id']: r for r in d['anchors']}
         require(len(a) == len(d['anchors']), 'repeated anchor')
         return d, a

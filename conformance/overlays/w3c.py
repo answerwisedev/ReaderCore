@@ -257,7 +257,7 @@ def inspect(exe, out, book, result):
                                  capture_output=True, text=True, timeout=30)
             require(not run.returncode, run.stderr or f"Renderer exited {run.returncode}")
             scene = json.loads(report.read_bytes())
-            sheet, = scene["pages"] if scene["layoutEngine"] == "fixed" else [scene]
+            sheet, = scene["pages"] if scene.get("layoutEngine") == "fixed" else [scene]
             require(sheet["chapter"] == "EPUB/" + item.get("href") and sheet["cacheBytes"], "Wrong chapter")
             require(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), "Missing PNG")
             info = compare(archive, sheet, href, image)

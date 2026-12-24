@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 /* Monotonic ABI version for cross-language bindings (Swift, Kotlin, ArkTS, WASM, Rust). */
-#define RC_ABI_VERSION 1u
+#define RC_ABI_VERSION 2u
 
 enum {
     RC_FEATURE_HTML = 1u << 0,
@@ -18,6 +18,7 @@ enum {
     RC_FEATURE_MOBI = 1u << 3,
     RC_FEATURE_FONT_STYLES = 1u << 4,
     RC_FEATURE_SCENE_VALIDATION = 1u << 5,
+    RC_FEATURE_LAYOUT_DIAGNOSTICS = 1u << 6, /* ABI 2: rc_layout_create_v2 */
 };
 
 typedef enum rc_status_t {
@@ -28,12 +29,6 @@ typedef enum rc_status_t {
     RC_ERR_NOT_FOUND = 4,
     RC_ERR_INTERNAL = 5,
 } rc_status_t;
-
-typedef enum rc_engine_t {
-    RC_ENGINE_AUTO = 0,
-    RC_ENGINE_FLOW = 1,
-    RC_ENGINE_RICH = 2,
-} rc_engine_t;
 
 typedef enum rc_writing_mode_t {
     RC_WRITING_AUTO = 0,
@@ -54,7 +49,6 @@ typedef struct rc_layout_options_t {
     uint32_t struct_size;
     float width;
     float height;
-    rc_engine_t engine;
     rc_writing_mode_t writing_mode;
     rc_paragraph_strategy_t paragraph_strategy;
     int continuous;
@@ -94,12 +88,15 @@ rc_status_t rc_font_bundle_add_face(rc_font_bundle_t* bundle,
                                     char* err, size_t err_cap);
 void rc_font_bundle_destroy(rc_font_bundle_t* bundle);
 
-/* Initialize rc_layout_options_t with ABI-safe defaults. */
+/* Initialize rc_layout_options_t with ABI-safe defaults. ABI 2 removed the
+   engine field: struct_size must match this header exactly, so options built
+   against ABI 1 are refused instead of misread. */
 rc_layout_options_t rc_layout_options_default(float width, float height);
 
 /* Self-contained markup only. No filesystem or network access. Use the
    resource-aware entry point for external styles or intrinsic image sizes.
-   Check the resolved engine and writing mode after automatic fallback. */
+   Content that cannot be laid out as styled is shown as plain text, links
+   and images, and reported to the diagnostic sink. */
 rc_status_t rc_layout_create(const char* source_utf8, size_t source_len,
                              const char* path,
                              const rc_font_bundle_t* fonts,
@@ -129,10 +126,62 @@ rc_status_t rc_layout_create_with_resources(const char* source_utf8, size_t sour
                                            const rc_resources_t* resources,
                                            rc_layout_session_t** out_session,
                                            char* err, size_t err_cap);
+
+/* ABI 2: structured diagnostics. Codes and handling values are stable; the
+   message is English detail for logs and must not be parsed. */
+typedef enum rc_diagnostic_code_t {
+    RC_DIAG_UNSUPPORTED = 1,          /* an element is shown as plain content */
+    RC_DIAG_FONTS_PENDING = 3,        /* required fonts are not available yet */
+    RC_DIAG_FONT_SUPPLY_FAILED = 4,   /* the font supply failed */
+    RC_DIAG_FONTS_MISSING = 5,        /* glyphs drawn as missing; count is set */
+    RC_DIAG_STYLE_IGNORED = 6,        /* a computed style was not applied */
+    RC_DIAG_STYLE_APPROXIMATED = 7,   /* a computed style was drawn approximately */
+    RC_DIAG_RESOURCE_UNAVAILABLE = 8, /* a referenced resource could not be used */
+    RC_DIAG_LIMIT_REACHED = 9,        /* a budget truncated output or stopped layout */
+} rc_diagnostic_code_t;
+
+typedef enum rc_diagnostic_handling_t {
+    RC_HANDLING_REJECTED = 1,
+    RC_HANDLING_PROVISIONAL = 3,
+    RC_HANDLING_SUBSTITUTED = 4,
+    RC_HANDLING_IGNORED = 5,
+    RC_HANDLING_APPROXIMATED = 6,
+} rc_diagnostic_handling_t;
+
+typedef struct rc_diagnostic_t {
+    uint32_t struct_size;
+    uint32_t code;          /* rc_diagnostic_code_t; ignore unknown values */
+    uint32_t handling;      /* rc_diagnostic_handling_t; ignore unknown values */
+    const char* subject;    /* CSS property, element, capability or ""; never NULL */
+    const char* message;    /* never NULL */
+    uint32_t source_begin;  /* UTF-8 byte range in the chapter source; */
+    uint32_t source_end;    /* both 0 when unknown */
+    uint32_t count;         /* code-specific count, otherwise 0 */
+} rc_diagnostic_t;
+
+/* Independent of the session: report runs synchronously, on the calling
+   thread, before rc_layout_create_v2 returns, for success and
+   rejections alike. Pointers are valid only during the call. report must not
+   throw or call back into the layout session API. */
+typedef struct rc_diagnostic_sink_t {
+    uint32_t struct_size;
+    void* context;
+    void (*report)(void* context, const rc_diagnostic_t* diagnostic);
+} rc_diagnostic_sink_t;
+
+/* rc_layout_create_with_resources plus a diagnostic sink (NULL for none).
+   Status codes and the no-session-on-failure rule are unchanged. */
+rc_status_t rc_layout_create_v2(const char* source_utf8, size_t source_len,
+                                const char* path,
+                                const rc_font_bundle_t* fonts,
+                                const rc_layout_options_t* options,
+                                const rc_resources_t* resources,
+                                const rc_diagnostic_sink_t* diagnostics,
+                                rc_layout_session_t** out_session,
+                                char* err, size_t err_cap);
+
 void rc_layout_destroy(rc_layout_session_t* session);
 
-rc_engine_t rc_layout_resolved_engine(const rc_layout_session_t* session);
-const char* rc_layout_fallback_reason(const rc_layout_session_t* session);
 rc_writing_mode_t rc_layout_writing_mode(const rc_layout_session_t* session);
 size_t rc_layout_page_count(const rc_layout_session_t* session);
 size_t rc_layout_command_count(const rc_layout_session_t* session);

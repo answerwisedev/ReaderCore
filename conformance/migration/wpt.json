@@ -1,0 +1,27 @@
+{
+  "revision": "8d459fbd175a3fa94799beedb11fbd0be02d52e2",
+  "cases": [
+    "css/css-break/break-between-avoid-000.html",
+    "css/css-break/forced-break-at-fragmentainer-start-000.html",
+    "css/css-writing-modes/inline-box-orthogonal-child-with-margins.html",
+    "css/css-writing-modes/orthogonal-cell-001.html",
+    "css/css-tables/border-collapse-empty-cell.html",
+    "css/css-position/position-relative-root-percentage-top.html",
+    "css/css-multicol/baseline-000.html"
+  ],
+  "sha256": {
+    "css/css-break/break-between-avoid-000.html": "c3aaa7684be7b4f150912f7b1a282628ac62f741fa60b8931a6569cf57f6f357",
+    "css/reference/ref-filled-green-100px-square-only.html": "16374b3cb3d9ecd468a0a6bd73977b8613a71623c556a556cb15b555dedfe95b",
+    "css/css-writing-modes/inline-box-orthogonal-child-with-margins.html": "35efed581d839d604535e5c3160fc7cfccf09ece4922224877198b52caec87e8",
+    "css/css-writing-modes/inline-box-orthogonal-child-with-margins-ref.html": "3b62906217e11f138702f2199db85ff947af543a0be18d04ccb7cbbb50fbc5d5",
+    "css/css-tables/border-collapse-empty-cell.html": "6e7d1a517104b02bbd6c796b3cf4da373cd767b25dd90235fa49b4d3e6bd7a11",
+    "css/css-tables/border-collapse-empty-cell-ref.html": "5172fb077f17b5563642f248d401a022bfa2ef026b072c9af0daab88c7cd60e7",
+    "css/css-position/position-relative-root-percentage-top.html": "a4626d2e10316f9945eb0509a3c8c2ea98748a9631fd40e42e2590b7552d57d7",
+    "css/css-position/position-relative-root-percentage-top-ref.html": "63345f445a0a30d262d3a84bf317a0a1ca03896a31b25b61de26c55f94f7b473",
+    "css/css-multicol/baseline-000.html": "42a7a852ad1fc7cc92391f9c39283341fbf4f5d229ce986b421a58985f8b7582",
+    "css/css-multicol/baseline-000-ref.html": "791e31d5fd22cb2343df3e70ef127ea87898ca9118fcd58818f34cf2cc618e41",
+    "css/css-break/forced-break-at-fragmentainer-start-000.html": "cbe9bb6999a59799d58857a9de4971ba98860767537e3cd87242c60cd6978084",
+    "css/css-writing-modes/orthogonal-cell-001.html": "88b1a91afa353dfc377e43eddbd778bbb5f30910a31fab5fce0920645a7f8877",
+    "css/css-writing-modes/orthogonal-cell-001-ref.html": "c685ff42e01dbc014fdf7c6a6c6bf953167281eb99ecbfda28c8d6d4112ba573"
+  }
+}

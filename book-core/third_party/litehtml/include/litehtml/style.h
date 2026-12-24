@@ -37,6 +37,9 @@ namespace litehtml
 		// Syntax still needed after var() substitution in a canonical cascade slot.
 		enum class pending_syntax : unsigned char { normal, column_shorthand, legacy_combine };
 		pending_syntax m_syntax = pending_syntax::normal;
+		// Position among the declarations of one style, for properties that
+		// name the same side in different ways.
+		unsigned m_order = 0;
 
 		property_value() {}
 		template<class T> property_value(const T& val, bool important, bool has_var = false)
@@ -66,6 +69,9 @@ namespace litehtml
 		typedef std::vector<style::ptr>		vector;
 	private:
 		props_map							m_properties;
+		unsigned							m_next_order = 0;
+		const unsigned*						m_fixed_order = nullptr;
+		bool								m_has_logical = false;
 		static std::map<string_id, string>	m_valid_values;
 	public:
 		void add(const css_token_vector& tokens, const string& baseurl = "", document_container* container = nullptr);
@@ -82,11 +88,17 @@ namespace litehtml
 		void clear()
 		{
 			m_properties.clear();
+			m_next_order = 0;
+			m_has_logical = false;
 		}
 
 		void subst_vars(const html_tag* el);
+		// Give the flow-relative properties (margin-inline-start, block-size...)
+		// their physical names, once direction and writing mode are known.
+		void resolve_logical(css_direction direction, writing_mode mode);
 
 	private:
+		bool add_logical_property(const string& name, const css_token_vector& tokens, const string& baseurl, bool important, document_container* container);
 		void inherit_property(string_id name, bool important);
 
 		void parse_background(const css_token_vector& tokens, const string& baseurl, bool important, document_container* container);

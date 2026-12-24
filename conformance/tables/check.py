@@ -1,4 +1,4 @@
-"""Exercise tabular Flow pagination, source mapping and copy across viewports."""
+"""Exercise table pagination, source mapping and copy across viewports."""
 
 import argparse
 from hashlib import sha256
@@ -27,12 +27,12 @@ def render(exe, path, key, size, mode, png, report, *args):
     require(result.returncode == 0, f"{key}/{mode} {size} {result.stderr}")
     require(png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), "PNG was not written")
     scene = json.loads(report.read_bytes())
-    require(scene["layoutEngine"] == "flow" and scene["paragraphStrategy"] == mode,
+    require(scene["paragraphStrategy"] == mode,
             "Wrong paragraph strategy")
     if "--resume" in args:
         n = len(scene["pages"])
-        require(scene["resumes"] == n and scene["flowResumes"] == n - 1,
-                f"Expected {n - 1} Flow checkpoint restores and {n} pagination restores")
+        require(scene["resumes"] == n and scene["pageResumes"] == n - 1,
+                f"Expected {n - 1} checkpoint restores and {n} pagination restores")
     if "--cache-replay" in args:
         require(scene["cacheBytes"] > 0, "Cache replay skipped")
     if path.suffix == ".epub":
@@ -65,7 +65,7 @@ def verify(exe, book, key, size, mode, directory, work, save_pages):
     scene = page(1, "--resume", "--preview", preview, "--cache-replay", output=directory / "layout.json")
     layout = Layout(key, scene)
     summary = layout.check()
-    require(scene["earlyPreview"] and scene["previewCommands"] and scene["flowCheckpointBytes"],
+    require(scene["earlyPreview"] and scene["previewCommands"] and scene["checkpointBytes"],
             "First page was not published early")
     require(preview.read_bytes() == (directory / "page-1.png").read_bytes(),
             "First preview changed after completing the same scene")

@@ -80,7 +80,7 @@ def verify(exe, path, mode, size, name):
                 require(layout.page(inserted) >= layout.page(area) and bottom(inserted) <= survey["y"] + EPS,
                         f"{name} or the following paragraph crossed the barrier")
     return {"case": name, "size": size, "mode": mode, "figurePage": layout.page(area) + 1,
-            "surveyPage": layout.page(survey) + 1, "pages": len(layout.pages), "flowResumes": scene["flowResumes"]}
+            "surveyPage": layout.page(survey) + 1, "pages": len(layout.pages), "pageResumes": scene["pageResumes"]}
 
 
 def main():
@@ -103,7 +103,7 @@ def main():
                     except Exception as exc:
                         raise AssertionError(f"{name} {size} {mode} failed, {exc}") from exc
     result = {"rendererSHA256": sha256(exe.read_bytes()).hexdigest(), "cases": len(runs),
-              "pages": sum(r["pages"] for r in runs), "flowResumes": sum(r["flowResumes"] for r in runs)}
+              "pages": sum(r["pages"] for r in runs), "pageResumes": sum(r["pageResumes"] for r in runs)}
     print(result)
     if args.out:
         args.out.parent.mkdir(exist_ok=True, parents=True)

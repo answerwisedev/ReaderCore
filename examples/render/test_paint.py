@@ -131,15 +131,14 @@ def check_hard_stops(exe, directory):
 
 
 def check_glyph_batches(exe, directory):
-    # Negative letter spacing deliberately overlaps adjacent outlines. Painting
-    # each independently would composite their antialiasing twice. The second
-    # line has separated glyphs and a mark. Keep a fractional clipped origin.
+    # Kerning overlaps adjacent outlines. Painting each independently would
+    # composite their antialiasing twice. The second line has a mark. Keep a
+    # fractional clipped origin.
     html = """<!DOCTYPE html><html lang="en"><head><style>
     body { margin:0; padding:0; }
-    div { font:60px/1.25 serif; margin-left:-3.3px; color:black; }
-    #joined { letter-spacing:-24px; }
+    div { font:60px/1.25 serif; position:relative; left:-3.3px; color:black; }
     </style></head><body>
-    <div id="joined">HHHHHHHHH</div><div>AVAWAYf&#x301;ffi</div>
+    <div id="joined">AVAWAYAVA</div><div>AVAWAYf&#x301;ffi</div>
     </body></html>"""
     width, height = 440, 160
     opaque, scene = render(exe, directory, html, width, height)
@@ -149,7 +148,7 @@ def check_glyph_batches(exe, directory):
                               html.replace("color:black", "color:rgba(0,0,0,.996)"), width, height)
     if scene["text"] != other["text"]:
         raise AssertionError("Glyph positions or source ranges changed with opacity")
-    if not any(t["text"] == "HHHHHHHHH" and t["originX"] < 0 and
+    if not any(t["text"] == "AVAWAYAVA" and t["originX"] < 0 and
                len(t["runs"]) == 1 and len(t["runs"][0]["glyphs"]) == 9
                for t in scene["text"]):
         raise AssertionError("Expected a single overlapping run with a clipped origin")

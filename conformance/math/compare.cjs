@@ -142,7 +142,6 @@ async function cliProbe(exe, tmp, output) {
     '--paragraph', 'greedy', '--output', path.join(output, image), '--json', json],
     {cwd:tmp, timeout:30000});
   const scene = JSON.parse(await fs.readFile(json, 'utf8'));
-  assert.equal(scene.layoutEngine, 'flow');
   assert.equal(scene.pages.length, 1);
   assert.equal(scene.missingGlyphs, 0);
   assert.deepEqual(scene.warnings, []);
@@ -175,7 +174,7 @@ async function cliProbe(exe, tmp, output) {
     assert.equal(m.mathFont, true);
     return {...m, nodes, baseline:root.baseline, lineBaseline:label.baseline, generated};
   });
-  return {image, version:'Flow · greedy', cacheVersion:scene.cacheVersion, math};
+  return {image, version:'ReaderCore · greedy', cacheVersion:scene.cacheVersion, math};
 }
 
 const right = r => r.x + r.width, bottom = r => r.y + r.height;
