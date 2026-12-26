@@ -10,7 +10,7 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 platform_slices = {
     'android': ('android-arm64-v8a', 'android-x86_64'),
-    'apple': ('ios-device', 'ios-simulator', 'macos'),
+    'apple': ('ios-device', 'ios-simulator', 'macos', 'maccatalyst'),
     'harmony': ('harmony-arm64-v8a', 'harmony-x86_64'),
 }
 archives = (

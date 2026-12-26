@@ -31,6 +31,12 @@ def toolchain(name):
         sdk = Path(os.environ.get('DEVECO_HOME', '/Applications/DevEco-Studio.app/Contents')) / 'sdk/default'
         return [f'-DCMAKE_TOOLCHAIN_FILE={sdk}/openharmony/native/build/cmake/ohos.toolchain.cmake',
                 '-DOHOS_ARCH=' + name.removeprefix('harmony-')]
+    if name == 'maccatalyst':
+        sdk_path = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
+        flags = f'-target arm64-apple-ios17.0-macabi -isysroot {sdk_path} -isystem {sdk_path}/System/iOSSupport/usr/include'
+        return ['-DCMAKE_SYSTEM_NAME=Darwin', f'-DCMAKE_OSX_SYSROOT={sdk_path}',
+                '-DCMAKE_OSX_ARCHITECTURES=arm64',
+                f'-DCMAKE_C_FLAGS={flags}', f'-DCMAKE_CXX_FLAGS={flags}']
     if name.startswith('ios-'):
         sdk = 'iphonesimulator' if name == 'ios-simulator' else 'iphoneos'
         return ['-DCMAKE_SYSTEM_NAME=iOS', f'-DCMAKE_OSX_SYSROOT={sdk}',
