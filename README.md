@@ -51,6 +51,7 @@ Want to see `ReaderCore` running in production? Try **LeafRead**, our cross-plat
 
 - **Website**: [reader.answer.ac.cn](https://reader.answer.ac.cn)
 - **Android**: [LeafRead on Google Play](https://play.google.com/store/apps/details?id=ac.answer.reader) (`ac.answer.reader`)
+- **iOS / iPadOS**: [LeafRead on the App Store](https://apps.apple.com/app/id6827559995)
 - **Platforms**: Android · iOS · HarmonyOS · Web (WASM)
 
 > **Open-Core Model**: `ReaderCore` is open-sourced under **AGPL-3.0 + Commercial Dual Licensing**. The LeafRead client apps and cloud sync backend remain closed-source commercial products.

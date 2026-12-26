@@ -51,6 +51,7 @@
 
 - **官网**：[reader.answer.ac.cn](https://reader.answer.ac.cn)
 - **Android**：[在 Google Play 下载 LeafRead](https://play.google.com/store/apps/details?id=ac.answer.reader)（`ac.answer.reader`）
+- **iOS / iPadOS**：[在 App Store 下载答案阅读](https://apps.apple.com/cn/app/id6827559995)
 - **覆盖平台**：Android · iOS · HarmonyOS · Web（WASM）
 
 > **Open-Core 策略说明**：`ReaderCore` 核心引擎以 **AGPL-3.0 + 商业双许可** 开源；LeafRead 各端客户端应用与云同步后端保持闭源商业发行。
