@@ -50,7 +50,7 @@ Play [The Night Post](./conformance/overlays/README.md) to follow a narrated EPU
 Want to see `ReaderCore` running in production? Try **LeafRead**, our cross-platform e-book reader built directly on `BookCore`, `DictionaryCore`, and `ReaderDomain`:
 
 - **Website**: [reader.answer.ac.cn](https://reader.answer.ac.cn)
-- **Android**: LeafRead on Google Play (`ac.answer.reader`)
+- **Android**: [LeafRead on Google Play](https://play.google.com/store/apps/details?id=ac.answer.reader) (`ac.answer.reader`)
 - **Platforms**: Android · iOS · HarmonyOS · Web (WASM)
 
 > **Open-Core Model**: `ReaderCore` is open-sourced under **AGPL-3.0 + Commercial Dual Licensing**. The LeafRead client apps and cloud sync backend remain closed-source commercial products.

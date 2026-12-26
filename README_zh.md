@@ -50,7 +50,7 @@
 想直接体验 `ReaderCore` 在真实生产环境中的排版与渲染效果？欢迎体验基于 `BookCore`、`DictionaryCore` 与 `ReaderDomain` 构建的跨端阅读器 **LeafRead（答案阅读）**：
 
 - **官网**：[reader.answer.ac.cn](https://reader.answer.ac.cn)
-- **Android**：Google Play 搜索 **LeafRead**（`ac.answer.reader`）
+- **Android**：[在 Google Play 下载 LeafRead](https://play.google.com/store/apps/details?id=ac.answer.reader)（`ac.answer.reader`）
 - **覆盖平台**：Android · iOS · HarmonyOS · Web（WASM）
 
 > **Open-Core 策略说明**：`ReaderCore` 核心引擎以 **AGPL-3.0 + 商业双许可** 开源；LeafRead 各端客户端应用与云同步后端保持闭源商业发行。
