@@ -178,7 +178,7 @@ bool has_first_line(const Block& b) {
 
 struct ParagraphBuffer {
     std::vector<CaptionPart> caption_parts;
-    std::vector<typeset::MeasuredFloatBox> float_parts;
+    std::vector<typeset::BlockStack> float_parts;
     float measure = 0;
     std::vector<float> measures;
     std::size_t confirmed_lines = 0;  // before the first of `measures`
@@ -3927,17 +3927,16 @@ struct PageCursor::Impl : ParagraphBuffer {
             const auto& f = *b.figure;
             const auto start = shaped;
             const auto index = first;
-            float_parts = typeset::measure_float_children(
-                b, width, limit, f.width < 0, platform,
-                [&](const Block& kid, float avail) -> typeset::FloatChildLayout {
-                    if (kid.table) return float_table(kid, avail, f.width >= 0);
+            float_parts = typeset::measure_float_children(b, width, limit, f.width < 0,
+                stack_host([&](const Block& kid, float avail, float x) -> typeset::ChildLayout {
+                    if (kid.table) return float_table(kid, avail, x, f.width >= 0);
                     if (kid.figure || options.continuous) prepare(kid, avail);
                     else prepare_within(kid, avail, detail::inner_extent(limit, kid.pad_top + kid.pad_bottom +
                              std::max(0.f, float(kid.before)) + std::max(0.f, float(kid.after))));
                     double widest = 0;
                     for (const auto& line : lines) widest = std::max(widest, line_width(line, kid.justify));
-                    return {local_lines(kid, avail), static_cast<float>(widest)};
-                });
+                    return {local_lines(kid, avail, x), static_cast<float>(widest)};
+                }, f.width >= 0));
             paragraph_start = start;
             first = index;
         }
@@ -3967,7 +3966,7 @@ struct PageCursor::Impl : ParagraphBuffer {
         const auto total_margin_v = metrics.margins;
         auto total_img_h = metrics.height;
         measures.clear();
-        const typeset::MeasuredFloatBox* multi_box = nullptr;
+        const typeset::BlockStack* multi_box = nullptr;
         float caption = 0;
         const CaptionPart* part = nullptr;
         const auto caption_width = inner_extent(width, f.caption_start + f.caption_end);
@@ -4536,11 +4535,9 @@ struct PageCursor::Impl : ParagraphBuffer {
         return result;
     }
 
-    // M2a: the shared local subtree layout for a cell's child blocks.
-    // Children stack in the block direction; adjacent margins collapse and
-    // the cell contains its first and last margins (a new formatting
-    // context). Every line stays a separate fragmentation unit, so a cell
-    // keeps its own progress when its row continues on the next page.
+    // The content of a cell or an atomic box. Every line stays a separate
+    // fragmentation unit, so a cell keeps its own progress when its row
+    // continues on the next page.
     std::vector<typeset::LocalLine> cell_lines(const Block& c, float width) {
         if (c.columns >= 1) return column_lines(c, width);
         return stacked_lines(c, width);
@@ -4563,7 +4560,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             // Separate lines still split across pages; the margins collapse
             // out as in the balanced case.
             if (auto& head = lines.front(); !c.column_keep_top && head.lead > 0) {
-                advance_local(head, -head.lead);
+                typeset::advance_line(head, axes, -head.lead);
                 head.height = std::max(0.f, head.height - head.lead);
                 head.lead = 0;
             }
@@ -4694,161 +4691,27 @@ struct PageCursor::Impl : ParagraphBuffer {
             prepare_cell(c, width);
             return local_lines(c, width);
         }
-        std::vector<typeset::LocalLine> out;
-        typeset::Margin gap;
-        bool started = false;
-        const Block* owner = nullptr;
-        // Declared heights: where the boxes still open began.
-        std::unordered_map<std::uint32_t, float> starts;
-        float bottom = 0;
-        const auto place = [&](const Block& child, std::vector<typeset::LocalLine>&& lines, const typeset::Margin& before) {
-            if (lines.empty()) return;
-            // Before the first line there is nothing to move over.
-            float shift = joined(gap, before);
-            if (!started) shift = std::max(0.f, shift);
-            if (shift < 0) {
-                shift = std::max(shift, -bottom);
-                bottom += shift;
-                auto over = -shift;
-                for (auto line = out.rbegin(); line != out.rend() && over > 0; ++line) {
-                    const auto part = std::min(over, line->height);
-                    line->height -= part;
-                    over -= part;
-                }
-                shift = 0;
-            }
-            for (const auto& edge : child.anchor_ids) starts[edge.id] = bottom + shift + edge.lead;
-            float height = shift;
-            for (const auto& line : lines) height += line.height;
-            std::vector<std::pair<int, float>> grown;
-            for (const auto& edge : child.closing_ids) {
-                const auto start = starts.find(edge.id);
-                if (start == starts.end()) continue;
-                const float content = bottom + height - edge.lead - start->second;
-                if (edge.ceiling >= 0 && content - edge.ceiling > .5f)
-                    warn("Approximated layout: a box grows with content taller than its height");
-                if (edge.height <= 0 || edge.height - content < .5f) continue;
-                grown.emplace_back(edge.level, edge.height - content);
-                height += grown.back().second;
-                lines.back().height += grown.back().second;
-            }
-            lines.front().height += shift;
-            lines.front().lead += shift;
-            advance_local(lines.front(), shift);
-            if (owner) cell_frames(*owner, lines, shift, width, grown);
-            for (auto& line : lines) out.push_back(std::move(line));
-            bottom += height;
-            started = true;
-        };
-        for (const auto& original : c.child_blocks) {
-            platform.check_cancelled();
-            std::optional<Block> fitted_child;
-            if (original.caption_of) {
-                const auto of = std::ranges::find(c.child_blocks, original.caption_of.get(),
-                                                  [](const Block& x) { return x.table.get(); });
-                const auto [fitted, shift] = place_nested(*original.caption_of,
-                    of == c.child_blocks.end() ? width : of->content.width(width));
-                const typeset::TablePager pager(fitted, std::numeric_limits<float>::infinity(), nested_typesetter());
-                fitted_child = original;
-                fit_caption(*fitted_child, *original.caption_of, pager.x() + original.caption_of->x - original.caption_of->shift + shift, pager.width(),
-                            width - original.caption_of->planned);
-            }
-            if (const auto extra = width - original.planned_track; !fitted_child && original.planned_track > 0 &&
-                std::abs(extra) > .01f && (original.content.slack() > 0 ||
-                    std::ranges::any_of(original.enclosures, [](const auto& f) { return f.margins.slack() > 0; }))) {
-                fitted_child = original;  // boxes of a fixed width keep it
-                fitted_child->content = fitted_child->content.in_track(extra);
-                fitted_child->margins = fitted_child->margins.in_track(extra);
-                for (auto& frame : fitted_child->enclosures) frame.margins = frame.margins.in_track(extra);
-            }
-            const auto& child = fitted_child ? *fitted_child : original;
-            owner = child.enclosures.empty() ? nullptr : &child;
-            // Without any room the contents run over the edge of the cell.
-            const auto track = std::max(1.f, child.content.width(width));
-            if (child.table) {
-                auto lines = nested_table_lines(child, track, child.content.start);
-                lines.front().height += child.pad_top;
-                advance_local(lines.front(), child.pad_top);
-                lines.back().height += child.pad_bottom;
-                place(child, std::move(lines), child.before);
-            } else {
-                if (child.pieces.empty()) {
-                    if (child.empty_height > 0) {
-                        std::vector<typeset::LocalLine> blank(1);
-                        blank.front().height = child.empty_height + child.pad_top + child.pad_bottom;
-                        place(child, std::move(blank), child.before);
-                        gap = child.after;
-                    } else {
-                        gap.join(child.before);
-                        gap.join(child.after);
-                    }
-                    continue;
-                }
-                prepare_cell(child, track);
-                auto lines = local_lines(child, track, child.content.start);
-                if (original.caption_of) for (auto& line : lines) line.baseline = -1;
-                if (!lines.empty()) {
-                    lines.front().height += child.pad_top;
-                    advance_local(lines.front(), child.pad_top);
-                    lines.back().height += child.pad_bottom;
-                    if (!child.id.empty())
-                        for (auto& line : lines)
-                            line.anchors.emplace_back(child.id, axes.relative(child.margins.start, 0,
-                                child.margins.width(width), line.height));
-                }
-                place(child, std::move(lines), child.before);
-            }
-            gap = child.after;
-        }
-        if (started && gap != 0.f) {
-            out.back().height = std::max(0.f, out.back().height + gap);
-            if (trailing) *trailing = std::max(0.f, float(gap));
-        }
-        return out;
+        const auto host = stack_host([this](const Block& child, float track, float x) -> typeset::ChildLayout {
+            if (child.table) return {nested_table_lines(child, track, x)};
+            prepare_cell(child, track);
+            return {local_lines(child, track, x)};
+        });
+        auto stack = typeset::stack_children(c, width, width, std::numeric_limits<float>::infinity(), host);
+        if (trailing) *trailing = std::max(0.f, stack.trailing);
+        return typeset::stack_lines(std::move(stack), axes, host.note);
     }
 
-    // Decorated containers inside a cell (M3 A). Each line of an enclosed
-    // block paints its strip of every enclosure, outermost first, beneath
-    // its content, so a row cut between lines keeps the decoration on both
-    // sides. A fragment spans its block, including the gap from the
-    // preceding sibling unless it opens the container.
-    void cell_frames(const Block& child, std::vector<typeset::LocalLine>& lines, float shift, float width,
-                     std::span<const std::pair<int, float>> grown) {
-        const typeset::BoxMap map = [this](float u, float v, float a, float t) { return axes.relative(u, v, a, t); };
-        for (std::size_t i = 0; i < lines.size(); ++i) {
-            auto& line = lines[i];
-            const bool head = i == 0, tail = i + 1 == lines.size();
-            std::vector<Command> strip;
-            float from = head ? shift : 0.f, to = line.height;
-            for (auto n = child.enclosures.size(); n-- > 0;) {
-                const auto& f = child.enclosures[n];
-                // The space a box adds to reach its height is outside the boxes in it.
-                float bottom = to;
-                if (tail) for (const auto& [level, extra] : grown) if (static_cast<int>(n) < level) bottom -= extra;
-                const float top = head && f.first ? from : 0.f;
-                const Box area{f.margins.start, top, width - f.margins.start - f.margins.end, bottom - top};
-                typeset::paint_box(f, {f.top, f.right, f.bottom, f.left}, map, area,
-                                {true, true, head && f.first, tail && f.last}, axes.block_size(), strip,
-                                [this](const std::string& note) { warn(note); });
-                if (head && f.first && !f.id.empty() && area.width > 0 && area.height > 0)
-                    line.anchors.emplace_back(f.id, map(area.x, area.y, area.width, area.height));
-                if (head) from += f.opening;
-                if (tail) to -= f.closing;
-            }
-            if (strip.size() + line.commands.size() > detail::scene_command_limit)
-                throw std::length_error("Scene command limit reached");
-            line.commands.insert(line.commands.begin(), std::make_move_iterator(strip.begin()),
-                                 std::make_move_iterator(strip.end()));
-        }
-    }
-
-    // Move a local line's content by v in the block direction.
-    void advance_local(typeset::LocalLine& line, float v) const {
-        if (v == 0) return;
-        const auto delta = axes.relative(0, v, 0, 0);
-        if (line.baseline >= 0) line.baseline += v;
-        for (auto& command : line.commands) typeset::translate_command(command, delta.x, delta.y);
-        line.each([&](Box& box) { box.x += delta.x; box.y += delta.y; });
+    // The stack of a cell or a float. `aligned` says whether a table may
+    // stand off the start of its track.
+    typeset::StackHost stack_host(decltype(typeset::StackHost::layout) layout, bool aligned = true) {
+        return {platform, std::move(layout), [this, aligned](Block& caption, const Block* holder, float width) {
+            const auto planned = caption.caption_of;
+            const auto [table, shift] = place_nested(*planned,
+                holder ? typeset::usable_width(holder->content.width(width)) : width, aligned);
+            const typeset::TablePager pager(table, std::numeric_limits<float>::infinity(), nested_typesetter());
+            fit_caption(caption, *planned, pager.x() + planned->x - planned->shift + shift, pager.width(),
+                        width - planned->planned);
+        }, [this](const std::string& note) { warn(note); }};
     }
 
     typeset::CellWidths cell_intrinsic(const Block& c) {
@@ -4977,10 +4840,10 @@ struct PageCursor::Impl : ParagraphBuffer {
 
     // A table inside a float (M3 B, M0 case 10): laid out like a nested
     // table, its shrunk box sizes a float of automatic width.
-    typeset::FloatChildLayout float_table(const Block& b, float width, bool aligned) {
+    typeset::ChildLayout float_table(const Block& b, float width, float x, bool aligned) {
         const auto [table, shift] = place_nested(*b.table, width, aligned);
         const typeset::TablePager pager(table, std::numeric_limits<float>::infinity(), nested_typesetter());
-        return {nested_table_lines(b, width, 0, aligned),
+        return {nested_table_lines(b, width, x, aligned),
                 table.margin_start + shift + pager.x() + pager.width() + table.margin_end};
     }
 

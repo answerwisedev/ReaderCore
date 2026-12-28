@@ -698,6 +698,7 @@ void skip_reading_text(const Element& e, InlineRuns& runs, int depth) {
 
 namespace {
 
+float definite_length(const litehtml::css_length& l, const MediaContext& media);
 Block figure_block(const Element&, const Style&, const MediaContext&);
 void inline_border_image(Style&, const Element&, const Style& inherited, const MediaContext&);
 void link_frame(Style&, const Element&, const Style& inherited, const MediaContext&);
@@ -1812,6 +1813,9 @@ Block figure_block(const Element& element, const Style& parent, const MediaConte
             sub_media.allow_noteref = false;
             sub_media.main_story = false;
             sub_media.floated = true;
+            sub_media.definite = definite_length(css.get_height(), media);
+            if (border_box && sub_media.definite >= 0)
+                sub_media.definite = std::max(0.f, sub_media.definite - f.padding.vertical());
             build_float_children(element, style, sub_media, b.child_blocks);
             if (b.child_blocks.size() > 128)
                 throw UnsupportedLayout("Floating container exceeds block limit");
@@ -1837,9 +1841,13 @@ Block figure_block(const Element& element, const Style& parent, const MediaConte
                     sub.content = sub.margins;
                     sub.content.start += inner.padding.left;
                     sub.content.end += inner.padding.right;
-                    sub.empty_height = inner.height;
                     sub.pad_top = inner.padding.top;
                     sub.pad_bottom = inner.padding.bottom;
+                    if (inner.height > 0) {
+                        const auto id = ++media.runs.positioned_anchors;
+                        sub.anchor_ids.push_back({id});
+                        sub.closing_ids.push_back({id, 0, inner.height + inner.padding.vertical(), -1, typeset::own_level});
+                    }
                     sub.before = inner.margin.top;
                     sub.after = inner.margin.bottom;
                     sub.figure.reset();
@@ -2582,7 +2590,7 @@ float definite_length(const litehtml::css_length& l, const MediaContext& media) 
 // The border-box height CSS gives a block of text or a container: the
 // least one, and the one its content does not stretch, or -1.
 BoxHeight box_height(const Element& e, const Block& b, const MediaContext& media) {
-    if (media.axes.vertical() || !(media.main_story || media.cell)) return {};
+    if (media.axes.vertical() || !(media.main_story || media.cell || media.floated)) return {};
     const auto& css = e->css();
     const float frame = css.get_box_sizing() == litehtml::box_sizing_border_box ? 0.f : b.pad_top + b.pad_bottom;
     const auto length = [&](const litehtml::css_length& l) {

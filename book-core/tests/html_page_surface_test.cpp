@@ -464,6 +464,64 @@ void float_box_looks(const FontResolver& fonts) {
     assert(near(fill(scene, red).width, 60) && near(fill(scene, red).height, 30) && near(fill(scene, yellow).width, 60));
 }
 
+// Blocks stand as far apart in a cell, an atomic box and a float as on the page.
+void one_stack_everywhere(const FontResolver& fonts) {
+    const Surface layout{fonts, ""};
+    const auto within = [](std::string around, const std::string& content) { return around.replace(around.find('$'), 1, content); };
+    const std::string page = "<div>$</div>";
+    const std::vector<std::string> containers{"<table><tr><td>$</td></tr></table>", "<div style='display:inline-block'>$</div>",
+        "<div style='display:flex'><div>$</div></div>", "<div style='float:left;width:150px'>$</div>",
+        "<div style='float:right'>$</div>", "<div style='float:left'><table><tr><td>$</td></tr></table></div>"};
+    const auto distance = [](const Scene& scene) { return text(scene, "B").box.y - text(scene, "A").box.y; };
+    const std::vector<std::pair<std::string, float>> cases{
+        {"<p style='margin-bottom:10px'>A</p><p style='margin-top:30px'>B</p>", 50},
+        {"<p>A</p><p style='margin-top:-8px'>B</p>", 12},
+        {"<p style='margin-bottom:-8px'>A</p><p style='margin-top:20px'>B</p>", 32},
+        // Margins adjoin through an empty block, unless it has any height.
+        {"<p style='margin-bottom:10px'>A</p><p id='e' style='margin:30px 0'></p><p style='margin-top:20px'>B</p>", 50},
+        {"<p>A</p><p id='e' style='padding:5px'></p><p>B</p>", 30},
+        {"<p>A</p><p style='height:15px'></p><p>B</p>", 35},
+        // Declared heights, also of a box around others.
+        {"<p style='height:50px'>A</p><p>B</p>", 50},
+        {"<p style='height:50%'>A</p><p>B</p>", 20},
+        {"<div style='min-height:70px'><p>A</p></div><p>B</p>", 70},
+        {"<div style='height:70px;padding:5px'><div style='min-height:30px'><p>A</p></div></div><p>B</p>", 75},
+        {"<div style='min-height:70px'><p>A</p><p id='e'></p></div><p>B</p>", 70},
+        {"<div style='height:40px'><p>A</p><p>x</p><p>x</p></div><p style='margin-top:-10px'>B</p>", 50},
+    };
+    for (const auto& [content, expected] : cases) {
+        for (const auto& container : containers) {
+            const auto scene = layout(within(container, content));
+            assert(near(distance(scene), expected));
+            if (content.find("'e'") != content.npos) {
+                const auto& empty = anchor(scene, "e");
+                assert(empty.y >= text(scene, "A").box.y && empty.y <= text(scene, "B").box.y);
+            }
+        }
+        assert(near(distance(layout(within(page, content))), expected));
+    }
+    // The boxes that grow are painted at that height, and those inside are not.
+    for (const auto& container : containers) {
+        const auto scene = layout(within(container, "<div style='height:70px;background:#ff0'><p style='background:#f00'>A</p></div><p>B</p>"));
+        assert(near(fill(scene, yellow).height, 70) && near(fill(scene, red).height, 20));
+    }
+    // A caption keeps to its table, and does not make a float wider.
+    for (const auto& container : containers) {
+        const auto scene = layout(within(container, "<table style='width:60px;background:#f00'><caption>A<br/>B</caption><tr><td>x</td></tr></table>"));
+        assert(text(scene, "B").box.x < fill(scene, red).x + 60);
+    }
+}
+
+// A declared height taller than the page ends with it, and what follows goes on.
+void tall_float(const FontResolver& fonts) {
+    Host host;
+    const std::string source = "<style>*{margin:0;padding:0}body{font:16px/20px serif}</style><body><div style='float:left;width:90px'>"
+                               "<div style='min-height:500px;background:#ff0'><p>A</p></div><p>B</p></div></body>";
+    const auto scene = PageCursor(source, "tall.xhtml", 200, 64, host, fonts).finish();
+    assert(text(scene, "A").box.y < 64 && text(scene, "B").box.y >= 64 && text(scene, "B").box.y < 128);
+    assert(fill(scene, yellow).height <= 64.02f && scene.warnings.empty());
+}
+
 // A link that is itself a box links what is in it.
 void links_on_boxes(const FontResolver& fonts) {
     const Surface layout{fonts, "img{width:20px;height:10px}"};
@@ -646,6 +704,8 @@ int main(int argc, char** argv) {
     links_on_boxes(fonts);
     link_boxes(fonts);
     float_box_looks(fonts);
+    one_stack_everywhere(fonts);
+    tall_float(fonts);
     inline_frames(fonts);
     space_at_the_end(fonts);
     word_spacing_on_no_break_space(fonts);

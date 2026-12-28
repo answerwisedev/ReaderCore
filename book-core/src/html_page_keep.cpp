@@ -44,7 +44,7 @@ void KeepEdges::resolve(std::vector<Block>& blocks) {
     std::size_t count = 0;
     for (auto& b : blocks) {
         if (b.footnote_id.empty() && b.pieces.empty() && b.child_blocks.empty() && !b.figure && !b.table &&
-            !b.positioned && b.anchor_ids.empty() &&
+            !b.positioned && b.anchor_ids.empty() && b.closing_ids.empty() &&
             !b.empty_height && !b.pad_top && !b.pad_bottom && b.clear == FloatSide::None) {
             pending = true;
             for (auto& frame : b.enclosures)

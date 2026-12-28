@@ -1,6 +1,5 @@
 #include "html_page_boxes.h"
 
-#include "html_page_float_box.h"
 #include "html_page_media.h"
 #include "html_paint.h"
 #include "html_scene_limits.h"

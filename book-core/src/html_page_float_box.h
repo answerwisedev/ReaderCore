@@ -1,8 +1,7 @@
 #pragma once
 
 #include "book/core/html_document.h"
-#include "html_page_boxes.h"
-#include "html_page_model.h"
+#include "html_page_stack.h"
 #include <functional>
 #include <string>
 #include <vector>
@@ -25,39 +24,13 @@ std::vector<FloatPart> split_float_lines(
     bool picture, bool leading, float image_margins, double image_height,
     bool continuous, Platform& platform, float first_room = 0);
 
-struct FloatChildLayout {
-    std::vector<LocalLine> lines;
-    float widest = 0;
-};
-
-struct MeasuredFloatChild {
-    const Block* block = nullptr;
-    bool opening = true, closing = true;
-    float top = 0;
-    float box_height = 0;
-    float prev_gap = 0;
-    float lead = 0, trail = 0;  // from a figure to the edges of the boxes around it
-    std::vector<LocalLine> lines;
-    std::vector<Box> images;
-    float fig_x = 0, fig_w = 0, fig_h = 0;
-    float caption_y = 0, caption_w = 0, caption_h = 0;
-    float picture_y = 0;
-};
-
-struct MeasuredFloatBox {
-    float width = 0;
-    float extra = 0;  // how much wider than its blocks were planned for
-    float height = 0;
-    std::vector<MeasuredFloatChild> children;
-};
-
-std::vector<MeasuredFloatBox> measure_float_children(
-    const Block& container, float available_width, float max_height, bool auto_width,
-    Platform& platform,
-    const std::function<FloatChildLayout(const Block&, float)>& layout_paragraph);
+// The stack in pieces of at most max_height, with their pictures scaled to
+// the room that the text leaves. An automatic width shrinks to one line.
+std::vector<BlockStack> measure_float_children(const Block& container, float available_width, float max_height,
+                                               bool auto_width, const StackHost& host);
 
 void paint_float_children(
-    const MeasuredFloatBox& measured, const Axes& axes, float x, float y, float slot,
+    const BlockStack& stack, const Axes& axes, float x, float y, float slot,
     Scene& scene,
     const std::function<void(const std::string&, const Box&)>& anchor,
     const std::function<void(const Block&, const Box&)>& opening_targets,

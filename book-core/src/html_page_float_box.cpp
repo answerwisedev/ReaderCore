@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace bookcore::html::typeset {
 
@@ -92,148 +93,17 @@ std::vector<FloatPart> split_float_lines(
 
 namespace {
 
-// The margins of a child and what stands between a figure and the outer
-// edges of the boxes around it. Padding keeps the figure's margin inside.
-struct ChildEdges {
-    Margin before, after;
-    float lead = 0, trail = 0;
-};
-ChildEdges child_edges(const Block& b) {
-    if (!b.figure || b.figure->text_only) return {b.before, b.after};
-    const auto& m = b.figure->margin;
-    ChildEdges edges{joined(b.before, Margin(m.top)), joined(b.after, Margin(m.bottom))};
-    if (b.pad_top > 0) edges.before = b.before, edges.lead = b.pad_top + std::max(0.f, m.top);
-    if (b.pad_bottom > 0) edges.after = b.after, edges.trail = b.pad_bottom + std::max(0.f, m.bottom);
-    return edges;
-}
-
-MeasuredFloatBox layout_children_pass(
-    const Block& container, float width, float extra, float max_height, Platform& platform,
-    const std::function<FloatChildLayout(const Block&, float)>& layout_paragraph,
-    float& out_widest, bool& out_all_single_line) {
-    using detail::inner_extent;
-    MeasuredFloatBox result;
-    result.width = width;
-    result.extra = extra;
-    result.children.reserve(container.child_blocks.size());
-    out_widest = 0;
-    out_all_single_line = true;
-
-    float v = 0;
-    Margin prev_after;
-    bool has_prev = false;
-
-    for (const auto& child : container.child_blocks) {
-        platform.check_cancelled();
-        MeasuredFloatChild item;
-        item.block = &child;
-        const auto content = child.content.in_track(extra);
-        // Text in a box of a given width does not make the float wider.
-        const auto widen = [&](float inner) {
-            out_widest = std::max(out_widest, child.asked_width > 0 ? child.asked_width : inner + content.start + content.end);
-        };
-
-        if (child.figure && !child.figure->text_only) {
-            const auto& cf = *child.figure;
-            const auto edges = child_edges(child);
-            const float gap = std::max(0.f, float(joined(prev_after, edges.before)));
-            item.prev_gap = has_prev ? gap : 0.f;
-            item.lead = edges.lead;
-            item.trail = edges.trail;
-            v += gap + edges.lead;
-            item.top = v;
-
-            const float track = content.width(width);
-            const float avail = inner_extent(inner_extent(track, cf.margin.horizontal()),
-                                             cf.padding.horizontal());
-            const float limit = inner_extent(inner_extent(max_height, cf.margin.vertical()),
-                                             cf.padding.vertical());
-            if (!(avail > 0 && limit > 0))
-                throw Unplaceable("Invalid nested figure dimensions inside float");
-
-            const float max_w = cf.width > 0 ? std::min(cf.width, avail) : avail;
-            float max_img_w = 0, total_margin_v = 0;
-            item.images.reserve(cf.images.size());
-            for (const auto& img : cf.images) {
-                item.images.push_back(img.size(platform, max_w, std::numeric_limits<float>::infinity()));
-                max_img_w = std::max(max_img_w, item.images.back().width + img.margin.horizontal());
-                total_margin_v += img.margin.vertical();
-            }
-            const float inner_w = cf.width > 0 ? max_w : std::min(avail, max_img_w);
-            const float cap_w = usable_width(inner_extent(inner_w, cf.caption_start + cf.caption_end));
-            float cap_h = 0;
-            if (!child.pieces.empty()) {
-                auto laid = layout_paragraph(child, cap_w);
-                if (laid.lines.size() > 1 && !(child.asked_width > 0)) out_all_single_line = false;
-                for (const auto& l : laid.lines) cap_h += l.height;
-                item.lines = std::move(laid.lines);
-            }
-            const float label = cap_h + cf.caption_gap + cf.caption_after;
-            // Reserve non-scaling geometry first. All pictures share
-            // the remaining space after the last sibling is measured.
-            const float pic_h = total_margin_v;
-            item.fig_w = inner_w + cf.padding.horizontal();
-            item.fig_h = pic_h + label + cf.padding.vertical();
-            item.fig_x = content.start + cf.margin.left;
-            if (cf.auto_start)
-                item.fig_x += (avail - inner_w) / (cf.auto_end ? 2.f : 1.f);
-            item.caption_w = cap_w;
-            item.caption_h = cap_h;
-            if (cf.caption_before) {
-                item.caption_y = cf.padding.top + cf.caption_gap;
-                item.picture_y = cf.padding.top + label;
-            } else {
-                item.picture_y = cf.padding.top;
-                item.caption_y = cf.padding.top + pic_h + cf.caption_gap;
-            }
-            item.box_height = item.fig_h;
-            widen(item.fig_w + cf.margin.horizontal());
-            v += item.fig_h + edges.trail;
-            prev_after = edges.after;
-            has_prev = true;
-            result.children.push_back(std::move(item));
-            continue;
-        }
-
-        const float gap = std::max(0.f, float(joined(prev_after, child.before)));
-        item.prev_gap = has_prev ? gap : 0.f;
-        v += gap;
-        item.top = v;
-
-        const float content_w = usable_width(content.width(width));
-        float text_h = 0;
-        // A table is laid out by the same callback, as one unsplittable line.
-        if (!child.pieces.empty() || child.table) {
-            auto laid = layout_paragraph(child, content_w);
-            if (laid.lines.size() > 1 && !(child.asked_width > 0)) out_all_single_line = false;
-            for (const auto& l : laid.lines) text_h += l.height;
-            widen(laid.widest);
-            item.lines = std::move(laid.lines);
-        } else if (child.asked_width > 0) {
-            widen(0);
-        }
-        item.box_height = child.pad_top + std::max(text_h, child.empty_height) + child.pad_bottom;
-        v += item.box_height;
-        prev_after = child.after;
-        has_prev = true;
-        result.children.push_back(std::move(item));
-    }
-    if (has_prev) v += std::max(0.f, float(prev_after));
-    result.height = v;
-    return result;
-}
-
-void fit_images(MeasuredFloatBox& measured, float max_height) {
+void fit_images(BlockStack& stack, float max_height) {
     double natural = 0;
-    for (const auto& item : measured.children)
+    for (const auto& item : stack.children)
         for (const auto& image : item.images) natural += image.height;
     if (natural > 0) {
         // A scrolling surface has no height to fit: pictures keep their size
         // but still take their place above or below the caption.
         const double scale = !std::isfinite(max_height) ? 1. :
-            std::min(1., double(usable_width(detail::inner_extent(max_height, measured.height))) / natural);
+            std::min(1., double(usable_width(detail::inner_extent(max_height, stack.height))) / natural);
         double offset = 0;
-        for (auto& item : measured.children) {
+        for (auto& item : stack.children) {
             item.top += static_cast<float>(offset);
             if (item.images.empty()) continue;
             const double added = detail::scale_images(item.images, scale);
@@ -242,48 +112,47 @@ void fit_images(MeasuredFloatBox& measured, float max_height) {
             if (!item.block->figure->caption_before) item.caption_y += static_cast<float>(added);
             offset += added;
         }
-        measured.height += static_cast<float>(offset);
+        stack.height += static_cast<float>(offset);
     }
 }
 
 // Keep the original common image scale when the non-scaling content fits.
 // Otherwise partition in reading order before sizing each track's pictures.
-std::vector<MeasuredFloatBox> paginate_float(MeasuredFloatBox box, float limit, Platform& platform) {
-    std::vector<MeasuredFloatBox> pages;
-    const bool pictures = std::any_of(box.children.begin(), box.children.end(),
-        [](const auto& child) { return !child.images.empty(); });
-    if (box.height < limit || (box.height == limit && !pictures)) {
-        fit_images(box, limit);
-        pages.push_back(std::move(box));
+std::vector<BlockStack> paginate(BlockStack whole, float limit, Platform& platform) {
+    std::vector<BlockStack> pages;
+    const bool pictures = std::ranges::any_of(whole.children, [](const auto& child) { return !child.images.empty(); });
+    if (whole.height < limit || (whole.height == limit && !pictures)) {
+        fit_images(whole, limit);
+        pages.push_back(std::move(whole));
         return pages;
     }
 
-    MeasuredFloatBox current;
-    current.width = box.width;
-    current.extra = box.extra;
-    Margin after;
+    BlockStack page;
+    page.width = whole.width;
+    StackCursor at;
     double natural = 0;
-    auto finish = [&] {
-        if (current.children.empty()) return;
-        current.height += std::max(0.f, float(after));
-        fit_images(current, limit);
-        pages.push_back(std::move(current));
-        current = {};
-        current.width = box.width;
-        current.extra = box.extra;
-        after = {};
+    const auto finish = [&] {
+        if (page.children.empty()) return;
+        page.trailing = at.trailing();
+        page.height = at.bottom() + page.trailing;
+        fit_images(page, limit);
+        pages.push_back(std::exchange(page, {}));
+        page.width = whole.width;
+        at = {};
         natural = 0;
     };
 
-    for (auto& item : box.children) {
+    for (auto& item : whole.children) {
         platform.check_cancelled();
         const auto& b = *item.block;
         const auto* fig = b.figure.get();
-        const auto [before, bottom, lead, trail] = child_edges(b);
-        const float edges = lead + trail;
+        const auto [before, after, lead, trail] = child_edges(b);
+        const float edges = lead + trail, last = std::max(0.f, float(after));
         const float frame = fig ? fig->padding.vertical() + fig->caption_gap + fig->caption_after
                                 : b.pad_top + b.pad_bottom;
-        const float room = detail::inner_extent(limit, std::max(0.f, float(before)) + std::max(0.f, float(bottom)) + frame + edges);
+        const float blank = !fig && item.lines.empty() ? b.empty_height : 0.f;
+        const float room = detail::inner_extent(limit, std::max(0.f, float(before)) + last + frame + edges);
+        const bool breaks_before = b.force_before || b.column_before;
         float margins = 0;
         double height = 0;
         if (fig) for (const auto& image : fig->images) margins += image.margin.vertical();
@@ -291,20 +160,21 @@ std::vector<MeasuredFloatBox> paginate_float(MeasuredFloatBox box, float limit, 
         std::vector<FloatLine> rows;
         rows.reserve(item.lines.size());
         for (const auto& line : item.lines) rows.push_back({rows.size(), line.height});
-        const float first_room = current.children.empty() || b.force_before || b.column_before ?
-            0.f : detail::inner_extent(limit, current.height + std::max(0.f, float(joined(after, before))) + frame + edges +
-                                              std::max(0.f, float(bottom)) + static_cast<float>(natural));
+        const float first_room = page.children.empty() || breaks_before ? 0.f :
+            detail::inner_extent(limit, at.bottom() + std::max(0.f, at.gap(before)) + frame + edges + last +
+                                        static_cast<float>(natural));
         auto parts = split_float_lines(rows, room, b.orphans, b.widows, fig != nullptr,
             fig && fig->caption_before, margins, height, false, platform, first_room);
         if (parts.empty()) parts.push_back({0, 0, 0, 0, fig != nullptr});
         for (const auto& part : parts) {
-            MeasuredFloatChild child;
+            StackedChild child;
             child.block = &b;
+            child.fitted = item.fitted;
             child.opening = part.begin == 0;
             child.closing = part.end == rows.size();
             for (auto i = part.begin; i < part.end; ++i)
                 child.lines.push_back(std::move(item.lines[i]));
-            child.box_height = frame + std::max(part.height, fig ? 0.f : b.empty_height);
+            child.box_height = frame + part.height + blank;
             if (fig) {
                 child.fig_x = item.fig_x;
                 child.fig_w = item.fig_w;
@@ -320,19 +190,30 @@ std::vector<MeasuredFloatBox> paginate_float(MeasuredFloatBox box, float limit, 
                 child.picture_y = fig->padding.top + (fig->caption_before ?
                     part.height + fig->caption_gap + fig->caption_after : 0.f);
             }
-            const double pictures_here = part.picture ? height : 0;
-            const float gap = std::max(0.f, float(joined(after, before)));
-            if (!child.opening || b.force_before || b.column_before ||
-                current.height + gap + child.box_height + edges + std::max(0.f, float(bottom)) + natural + pictures_here > limit)
-                finish();
-            child.prev_gap = current.children.empty() ? 0.f : gap;
             child.lead = lead;
             child.trail = trail;
-            child.top = current.height + (current.children.empty() ? std::max(0.f, float(before)) : gap) + lead;
-            current.height = child.top + child.box_height + trail;
+            const double pictures_here = part.picture ? height : 0;
+            const auto needed = [&] {
+                return at.bottom() + at.gap(before) + child.box_height + edges + last + natural + pictures_here;
+            };
+            if (!child.opening || breaks_before || needed() > limit) finish();
+            if (!fig && child.lines.empty() && item.grown.empty() && !(child.box_height > 0)) {
+                child.top = at.bottom();
+                at.pass(before, after);
+            } else {
+                // A box taller than the page ends with it.
+                if (child.closing)
+                    for (float spare = std::max(0.f, static_cast<float>(limit - needed())); auto growth : item.grown) {
+                        growth.size = std::min(growth.size, spare);
+                        spare -= growth.size;
+                        if (growth.size > 0) child.grown.push_back(growth);
+                    }
+                child.gap = at.gap(before);
+                child.top = at.bottom() + child.gap + lead;
+                at.place(child.gap + lead + child.box_height + trail + child.growth(), after);
+            }
             natural += pictures_here;
-            after = bottom;
-            current.children.push_back(std::move(child));
+            page.children.push_back(std::move(child));
             if (b.force_after || b.column_after) finish();
         }
     }
@@ -342,27 +223,18 @@ std::vector<MeasuredFloatBox> paginate_float(MeasuredFloatBox box, float limit, 
 
 } // namespace
 
-std::vector<MeasuredFloatBox> measure_float_children(
-    const Block& container, float available_width, float max_height, bool auto_width,
-    Platform& platform,
-    const std::function<FloatChildLayout(const Block&, float)>& layout_paragraph) {
-    float widest = 0;
-    bool all_single_line = true;
-    auto measured = layout_children_pass(container, available_width, 0, max_height, platform,
-                                         layout_paragraph, widest, all_single_line);
-    if (auto_width && all_single_line && widest > 0 && widest < available_width) {
-        // Re-layout at the exact shrink-to-fit width so center/right aligned children
-        // and child box backgrounds match the tightened float box cleanly.
-        bool dummy_single = true;
-        float dummy_widest = 0;
-        measured = layout_children_pass(container, widest, widest - available_width, max_height, platform,
-                                        layout_paragraph, dummy_widest, dummy_single);
-    }
-    return paginate_float(std::move(measured), max_height, platform);
+std::vector<BlockStack> measure_float_children(const Block& container, float available_width, float max_height,
+                                               bool auto_width, const StackHost& host) {
+    auto stack = stack_children(container, available_width, available_width, max_height, host);
+    // Lay out again at the exact shrink-to-fit width so center/right aligned children
+    // and child box backgrounds match the tightened float box cleanly.
+    if (auto_width && stack.one_line && stack.widest > 0 && stack.widest < available_width)
+        stack = stack_children(container, stack.widest, available_width, max_height, host);
+    return paginate(std::move(stack), max_height, host.platform);
 }
 
 void paint_float_children(
-    const MeasuredFloatBox& measured, const Axes& axes, float x, float y, float slot, Scene& scene,
+    const BlockStack& stack, const Axes& axes, float x, float y, float slot, Scene& scene,
     const std::function<void(const std::string&, const Box&)>& anchor,
     const std::function<void(const Block&, const Box&)>& opening_targets,
     const PublishTargets& publish,
@@ -370,33 +242,35 @@ void paint_float_children(
     const BoxMap map = [&](float u, float v, float a, float t) { return axes.map(u, v, a, t, slot); };
     const auto begin = scene.commands.size();
     std::vector<BoxFragment> fragments;
-    for (std::size_t index = 0; index < measured.children.size(); ++index) {
-        const auto& item = measured.children[index];
+    for (std::size_t index = 0; index < stack.children.size(); ++index) {
+        const auto& item = stack.children[index];
         const auto& child = *item.block;
         const auto* figure = child.figure && !child.figure->text_only ? child.figure.get() : nullptr;
         const float child_top = y + item.top;
         const auto ink = scene.commands.size(), own = fragments.size();
+
+        // What is between two children belongs to the boxes around both.
+        const float reach = index ? std::max(0.f, item.gap) : 0.f;
 
         // This child's stretch of the boxes around it, outermost first.
         float from = child_top - item.lead, to = child_top + item.box_height + item.trail;
         std::uint64_t parent = 0;
         for (auto n = child.enclosures.size(); n-- > 0;) {
             const auto& frame = child.enclosures[n];
-            const auto margins = frame.margins.in_track(measured.extra);
-            const bool opens = item.opening && frame.first, closes = item.closing && frame.last;
+                        const bool opens = item.opening && frame.first, closes = item.closing && frame.last;
             fragments.push_back({frame.box, parent, static_cast<int>(n), &frame,
                                  {frame.top, frame.right, frame.bottom, frame.left},
-                                 x + margins.start, margins.width(measured.width),
-                                 opens ? from : from - item.prev_gap, to, opens, closes, ink, ink, 0, 0,
+                                 x + frame.margins.start, frame.margins.width(stack.width),
+                                 opens ? from : from - reach, to + item.growth(static_cast<int>(n)), opens, closes, ink, ink, 0, 0,
                                  frame.id.empty() ? nullptr : &frame.id});
             parent = frame.box;
             if (opens) from += frame.opening;
             if (closes) to -= frame.closing;
         }
-        const auto margins = child.margins.in_track(measured.extra);
-        const float bx = x + (figure ? item.fig_x : margins.start);
-        const float bw = figure ? item.fig_w : margins.width(measured.width);
-        const float top = figure ? child_top : from, bottom = figure ? child_top + item.box_height : to;
+        const float bx = x + (figure ? item.fig_x : child.margins.start);
+        const float bw = figure ? item.fig_w : child.margins.width(stack.width);
+        const float top = figure ? child_top : from;
+        const float bottom = (figure ? child_top + item.box_height : to) + item.growth(own_level);
         const auto bounds = map(bx, top, bw, std::max(0.f, bottom - top));
         if (item.opening) {
             opening_targets(child, bounds);
@@ -453,7 +327,7 @@ void paint_float_children(
             }
             if (!cf.caption_before) paint_caption();
         } else {
-            paint_lines(x + child.content.in_track(measured.extra).start, child_top + child.pad_top);
+            paint_lines(x, child_top + child.pad_top);
         }
         for (auto i = own; i < fragments.size(); ++i) fragments[i].end = scene.commands.size();
     }
