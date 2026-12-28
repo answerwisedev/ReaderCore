@@ -308,10 +308,65 @@ void flat_lines(const FontResolver& fonts) {
     }
 }
 
-// Page margins without room for text are dropped on both sides.
+bool said(const Scene& scene, const std::string& words) {
+    return std::ranges::any_of(scene.warnings, [&](const auto& w) { return w.find(words) != std::string::npos; });
+}
+
+// Side margins of the page that leave no room for text take half of it, each
+// side its share. Those above and below are dropped.
 void impossible_margins(const FontResolver& fonts) {
-    const auto scene = Surface{fonts, "body{padding:4000px}"}("<p>A</p>");
-    assert(text(scene, "A").box.x == 0);
+    auto scene = Surface{fonts, "body{padding:4000px}"}("<p>A</p>");
+    assert(near(text(scene, "A").box.x, 50));
+    scene = Surface{fonts, "body{margin:0 15em 0 5em}"}("<p>A</p>");
+    assert(near(text(scene, "A").box.x, 25) && said(scene, "side margins narrowed"));
+    // Margins that leave enough are the reader's or the author's own.
+    scene = Surface{fonts, "body{margin:0 48px}"}("<p>A</p>");
+    assert(near(text(scene, "A").box.x, 48) && scene.warnings.empty());
+}
+
+// Indents made for a wide page leave text half of a narrow one.
+void narrow_indents(const FontResolver& fonts) {
+    auto scene = Surface{fonts, "#q{margin:0 40px}p{padding-left:180px}"}("<div id='q'><p>A</p></div><div>B</div>");
+    assert(text(scene, "A").box.x > 60 && text(scene, "A").box.x < 100 && near(text(scene, "B").box.x, 0));
+    assert(said(scene, "side margins narrowed") && !said(scene, "plain content"));
+
+    // What was indented more than its neighbours still is.
+    scene = Surface{fonts, "p{margin:0}"}("<p style='margin-left:100px'>A</p><p style='margin-left:130px'>B</p>"
+                                          "<p style='margin-left:190px'>C</p><p style='margin-left:900px'>D</p>");
+    assert(near(text(scene, "A").box.x, 100) && text(scene, "B").box.x > 105 && text(scene, "B").box.x < 130 &&
+           text(scene, "C").box.x > text(scene, "B").box.x + 5 && text(scene, "D").box.x > text(scene, "C").box.x + 5 &&
+           text(scene, "D").box.x < 150);
+
+    // Boxes in boxes keep being indented, however many there are.
+    std::string open, close;
+    for (int i = 0; i < 12; ++i) {
+        open += "<div style='padding-left:40px'><p>" + std::string(1, char('A' + i)) + "</p>";
+        close += "</div>";
+    }
+    scene = Surface{fonts, ""}(open + close);
+    for (int i = 0; i < 5; ++i)
+        assert(text(scene, std::string(1, char('A' + i))).box.x < text(scene, std::string(1, char('B' + i))).box.x);
+    assert(near(text(scene, "B").box.x, 80) && text(scene, "L").box.x < 180 && !said(scene, "plain content"));
+
+    // Room for the text is measured inside the borders, which stay.
+    scene = Surface{fonts, "p{margin:0 100px;border:solid 10px red}"}("<p>A</p>");
+    assert(text(scene, "A").box.x > 50 && text(scene, "A").box.x < 75);
+
+    // Indents in a box that is narrow on purpose are judged by its width.
+    for (const std::string box : {"float:left;width:80px", "width:80px"}) {
+        scene = Surface{fonts, "ul{padding-left:36px}"}("<div style='" + box + "'><ul><li>A</li></ul></div><p>B</p>");
+        assert(near(text(scene, "A").box.x, 36) && scene.warnings.empty());
+    }
+
+    // Inline margins that leave no room for a letter beside them.
+    scene = Surface{fonts, "span{margin-left:195px}b{padding-left:30px}"}("<p><span>A</span></p><p><b>B</b></p>");
+    assert(near(text(scene, "A").box.x, 100) && near(text(scene, "B").box.x, 30) && !said(scene, "plain content"));
+    scene = Surface{fonts, "span{margin-left:80px}"}("<p><span><span>A</span></span></p>");
+    assert(near(text(scene, "A").box.x, 100));
+
+    // A box as narrow as it was asked to be is not widened.
+    scene = Surface{fonts, "p{width:30px;margin-left:120px}"}("<p>A</p>");
+    assert(near(text(scene, "A").box.x, 120) && scene.warnings.empty());
 }
 
 // Letters changed by a style join in a right-to-left context as well.
@@ -782,6 +837,7 @@ int main(int argc, char** argv) {
     full_width_band(fonts);
     padded_address(fonts);
     impossible_margins(fonts);
+    narrow_indents(fonts);
     transformed_context(fonts);
     column_tops(fonts);
     right_to_left_boxes(fonts);

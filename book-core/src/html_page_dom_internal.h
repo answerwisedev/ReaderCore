@@ -285,6 +285,9 @@ struct MediaContext {
     bool floated = false;
     // What the boxes around take of the page's track on either side.
     float lead = 0, trail = 0;
+    // The width of the innermost box around that was given one, if not the
+    // page's. Whether indents leave enough of it is judged by that.
+    std::optional<float> measure{};
     // The link around everything being read, if any.
     const LinkInfo* link = nullptr;
     // The scroll box whose content is being read.

@@ -181,21 +181,21 @@ def check_hyphens(exe, book, strategy):
 
 
 def check_emergency(exe, directory, strategy):
-    # One unbreakable syllable exceeds the 25 px measure. Lines can break
+    # One unbreakable syllable exceeds the 52 px measure. Lines can break
     # between graphemes only. The combining diaeresis stays with its base.
     path = directory / "emergency.xhtml"
     unit = "a\u0308"
     html = source("hyphens").split("<body>")[0] + (
         f'<body><p id="compound" lang="de-DE" xml:lang="de-DE">{unit * 8}</p></body></html>')
     path.write_text(html, encoding="utf-8")
-    scene = render(exe, path, directory / "emergency-page", 73, strategy, "--cache-replay")
+    scene = render(exe, path, directory / "emergency-page", 100, strategy, "--cache-replay")
     _, cuts = inspect(scene, html)
     rows = list(lines(scene))
     require(len(rows) > 1 and not cuts, "Expected a break without a generated mark")
     for row in rows:
         text = "".join(c["text"] for c in row)
         require(text == unit * (len(text) // len(unit)), "Emergency break split a combining sequence")
-        require(max(c["x"] + c["width"] for c in row) <= 73 - MARGIN, "Emergency break overflow")
+        require(max(c["x"] + c["width"] for c in row) <= 100 - MARGIN, "Emergency break overflow")
 
 
 def check(exe, directory, out):

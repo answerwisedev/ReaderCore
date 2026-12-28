@@ -702,6 +702,7 @@ float definite_length(const litehtml::css_length& l, const MediaContext& media);
 Block figure_block(const Element&, const Style&, const MediaContext&);
 void inline_border_image(Style&, const Element&, const Style& inherited, const MediaContext&);
 void link_frame(Style&, const Element&, const Style& inherited, const MediaContext&);
+void ease_inline_edges(Style&, const Style& inherited, const Block&, const MediaContext&);
 // Fills an atomic box's content in its own media context.
 Block positioned_block(const Element&, const Style&, const MediaContext&, Block* paragraph = nullptr,
                        const BoxContent& = {});
@@ -974,6 +975,7 @@ void collect(const Element& element, const Style& inherited, WritingMode mode, c
                 auto style = style_of(child, inherited, true);
                 if (style.fade != inherited.fade) media.runs.faded_boxes.insert(child.get());
                 inline_border_image(style, child, inherited, media);
+                ease_inline_edges(style, inherited, block, media);
                 // A ::first-line wrapper may hold a floated letter.
                 collect(child, style, mode, media, block, lifted, group, annotation, depth + 1, link, combine);
                 continue;
@@ -1037,6 +1039,7 @@ void collect(const Element& element, const Style& inherited, WritingMode mode, c
         }
         if (name != "img" && name != "svg") inline_border_image(style, child, inherited, media);
         if (name == "a" && !link) link_frame(style, child, inherited, media);
+        ease_inline_edges(style, inherited, block, media);
         // Inline images also flow in figure captions and floated text
         // (M3 A); their lines use the same painter as body paragraphs.
         if ((name == "img" || name == "svg") && !group) {
@@ -1353,6 +1356,34 @@ void inline_border_image(Style& style, const Element& element, const Style& inhe
     own.id = target_id(*element);
     frame_effects(own, element, inherited);
     style.frame = std::make_shared<const InlineFrame>(std::move(own));
+}
+
+constexpr const char* narrowed_margins = "Approximated layout: side margins narrowed to leave room for the text";
+
+void warn_once(InlineRuns& runs, const char* message) {
+    auto& all = runs.background_warnings;
+    if (all.size() < 16 && std::ranges::find(all, message) == all.end()) all.push_back(message);
+}
+
+// Inline margins and padding wider than half of the line, with those around
+// them, would keep even one letter from fitting: the rest of them is left out.
+void ease_inline_edges(Style& style, const Style& inherited, const Block& block, const MediaContext& media) {
+    if (!style.frame || style.frame == inherited.frame || media.runs.exact || media.cell || media.axes.vertical()) return;
+    const auto edges = [](const InlineFrame& f) {
+        return std::max(0.f, f.margin_left) + std::max(0.f, f.margin_right) + f.padding.horizontal();
+    };
+    const float own = edges(*style.frame);
+    if (!(own > 0)) return;
+    float room = block.content.width(media.width) / 2;
+    for (const auto* f = style.frame->outer.get(); f; f = f->outer.get()) room -= edges(*f);
+    if (!(own > room)) return;
+    const float keep = std::max(0.f, room) / own;
+    auto eased = *style.frame;
+    for (auto* margin : {&eased.margin_left, &eased.margin_right}) if (*margin > 0) *margin *= keep;
+    eased.padding.left *= keep;
+    eased.padding.right *= keep;
+    style.frame = std::make_shared<const InlineFrame>(std::move(eased));
+    warn_once(media.runs, narrowed_margins);
 }
 
 // A non-replaced inline-block with its own size, padding, border or
@@ -1809,6 +1840,7 @@ Block figure_block(const Element& element, const Style& parent, const MediaConte
         if (has_nested) {
             auto sub_media = media;
             sub_media.width = basis;
+            sub_media.measure = basis;
             sub_media.multicolumn = false;
             sub_media.allow_noteref = false;
             sub_media.main_story = false;
@@ -1888,6 +1920,41 @@ void collect_inline(const Element& element, const Style& inherited, WritingMode 
 } // namespace dom
 
 namespace {
+
+// Indents made for a wide page can take all of a phone's. Those of the page
+// leave the text half of the width, or this many ems. Those inside it begin
+// to give way at half of what is left, or this many ems, and never go on
+// below the last.
+constexpr float least_page_measure = 15, easy_measure = 10, least_measure = 3;
+
+// Text narrower than `easy` gets a part of the missing room back, at least up
+// to half of it. What was indented more than something else still is. Margins
+// and padding give way by the same share; borders and edges outside the track
+// stay. The box is not made wider than `asked`.
+void leave_room(Block& b, float track, float measure, float em, float asked, InlineRuns& runs) {
+    const float easy = std::min({track, measure / 2, easy_measure * em});
+    const float left = track - b.content.start - b.content.end, lack = easy - left;
+    if (!(lack > 0)) return;
+    const float room = std::max(easy - easy / 2 * lack / (lack + easy), std::min(track, least_measure * em));
+    const float missing = std::min(asked, room) - left;
+    if (!(missing > .01f)) return;
+    const float pad_start = b.content.start - b.margins.start - b.inline_start_rule.size;
+    const float pad_end = b.content.end - b.margins.end - b.inline_end_rule.size;
+    const float give = std::max(0.f, b.margins.start) + std::max(0.f, b.margins.end) + pad_start + pad_end;
+    if (!(give > 0)) return;
+    const float keep = std::max(0.f, 1 - missing / give);
+    const auto shrink = [&](float& margin, float& content, float pad, float rule) {
+        if (margin > 0) margin *= keep;
+        content = margin + rule + pad * keep;
+    };
+    shrink(b.margins.start, b.content.start, pad_start, b.inline_start_rule.size);
+    shrink(b.margins.end, b.content.end, pad_end, b.inline_end_rule.size);
+    for (auto* inset : {&b.margins, &b.content}) {
+        inset->slack_start *= keep;
+        inset->slack_end *= keep;
+    }
+    warn_once(runs, narrowed_margins);
+}
 
 // Resolve the CSS normal-flow equation in the inline axis. Physical start
 // here means left or top. Overconstraint follows the containing direction,
@@ -1974,6 +2041,11 @@ void inline_box(Block& b, const Element& child, const MediaContext& media) {
     if (!size.is_predefined()) cut_start = cut_end = 0;
     b.content.start += std::max(b.inline_start_rule.size, inner_start - cut_start);
     b.content.end += std::max(b.inline_end_rule.size, inner_end - cut_end);
+    // The canvas of a fixed page, and the width asked for, stay as they are.
+    if (media.runs.exact || media.cell) return;
+    const bool sized = !size.is_predefined() && target > edges;
+    leave_room(b, track, media.measure.value_or(axes.inline_size()), float(css.get_font_size()),
+               sized ? target - edges : std::numeric_limits<float>::infinity(), media.runs);
 }
 
 // Everything else a box in the main story paints, in horizontal text.
@@ -2774,6 +2846,7 @@ Block positioned_block(const Element& e, const Style& parent, const MediaContext
     auto sub = media;
     sub.overlay = false;
     sub.width = basis;
+    sub.measure = basis;
     if (container->overlays && container->height >= 0)
         sub.height = container->height + resolved_insets(block->css().get_padding(), container->width).vertical();
     // Elements whose content is not their children's text (M3 D).
@@ -3218,6 +3291,8 @@ void StoryBuilder::append(const Element& container, const Style& parent,
         const auto start = blocks.size();
         auto paragraph_media = media;
         paragraph_media.width = b.content.width(media.width);
+        if (const auto& css = child->css(); !(axes.vertical() ? css.get_height() : css.get_width()).is_predefined())
+            paragraph_media.measure = paragraph_media.width;
         if (child->css().get_column_count() <= 1) {
             paragraph_media.lead += b.content.start;
             paragraph_media.trail += b.content.end;
@@ -3463,6 +3538,20 @@ Model read_once(const Element& root, Scene& scene, Platform& platform, const std
             axes.collapsing_start = std::max(0.f, margin.calc_percent(axes.width));
         if (!axes.vertical() && p.bottom.calc_percent(axes.width) == 0 && borders.bottom.width.val() == 0)
             axes.collapsing_end = std::max(0.f, m.bottom.calc_percent(axes.width));
+    }
+    if (!options.fixed_canvas) {
+        // The same for the margins of the page: they keep at most half of it
+        // unless the text has enough without that.
+        auto& start = axes.vertical() ? axes.top : axes.left;
+        auto& end = axes.vertical() ? axes.bottom : axes.right;
+        const float page = start + end + axes.inline_size();
+        const float least = std::min(page / 2, least_page_measure * float(body->css().get_font_size()));
+        if (axes.inline_size() < least) {
+            const float keep = (page - least) / (start + end);
+            start *= keep;
+            end *= keep;
+            scene.warnings.push_back(narrowed_margins);
+        }
     }
     if (!(axes.inline_size() > 0 && axes.block_size() > 0))
     {
