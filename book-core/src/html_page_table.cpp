@@ -21,6 +21,9 @@ float inset_x(const TableCell& c) {
 float above(const TableCell& c) { return c.padding.top + c.top.size; }
 float below(const TableCell& c) { return c.padding.bottom + c.bottom.size; }
 
+// What a table of this height has for its rows.
+float rows_room(const Table& t, float height) { return height - 2 * t.spacing_y - t.frame_top() - t.frame_bottom(); }
+
 // Columns are laid out from the left and mirrored for a right-to-left table.
 double first_column(const Table& t, float x) { return x + (t.rtl ? t.frame_right() : t.frame_left()) + t.spacing_x; }
 float last_column(const Table& t, float x, float width) { return x + width - (t.rtl ? t.frame_left() : t.frame_right()); }
@@ -31,7 +34,7 @@ struct Track {
 
 // Content widths are constrained by unbreakable runs. In a narrow viewport
 // reduce those runs down towards the cell insets and wrap at graphemes.
-std::vector<Track> measure_tracks(const Table& t, const TableTypesetter& type);
+std::vector<Track> measure_tracks(const Table& t, const TableTypesetter& type, float room);
 std::vector<float> distribute(const Table& t, std::vector<Track> tracks, double space, float x, float width);
 
 // Border-box sizes of one flex line (CSS flexbox 9.7): each item starts at
@@ -158,9 +161,9 @@ std::vector<float> share_edges(const Table& t, std::vector<float> edges) {
     return edges;
 }
 
-std::vector<float> columns(const Table& t, const TableTypesetter& type, float& x, float& width) {
+std::vector<float> columns(const Table& t, const TableTypesetter& type, float room, float& x, float& width) {
     if (!t.columns) throw Unplaceable("No space for table columns");
-    auto tracks = measure_tracks(t, type);
+    auto tracks = measure_tracks(t, type, room);
     // Columns are sized with half of each border between them, as the width
     // of a <col> is already.
     const auto share = [&](std::size_t i, double amount) {
@@ -180,7 +183,7 @@ std::vector<float> columns(const Table& t, const TableTypesetter& type, float& x
     double least = 0;
     if (t.caption) {
         const auto& c = *t.caption;
-        least = c.content.start + c.content.end + type.intrinsic(c).minimum;
+        least = c.content.start + c.content.end + type.intrinsic(c, std::numeric_limits<float>::infinity()).minimum;
         least = std::min(least, double(std::max(t.room, width)));
     }
     if (t.fixed) return share_edges(t, fixed_edges(t, tracks, spacing, least, x, width));
@@ -208,7 +211,7 @@ std::vector<float> columns(const Table& t, const TableTypesetter& type, float& x
     return share_edges(t, distribute(t, std::move(tracks), space, x, width));
 }
 
-std::vector<Track> measure_tracks(const Table& t, const TableTypesetter& type) {
+std::vector<Track> measure_tracks(const Table& t, const TableTypesetter& type, float room) {
     std::vector<Track> tracks(t.columns);
     for (std::size_t i = 0; i < t.widths.size(); ++i) tracks.at(i).requested = t.widths[i];
     for (std::size_t i = 0; i < t.shares.size(); ++i) tracks.at(i).share = t.shares[i];
@@ -222,7 +225,7 @@ std::vector<Track> measure_tracks(const Table& t, const TableTypesetter& type) {
         type.check();
         const bool first = &row == &t.rows.front();
         for (const auto& c : row.cells) {
-            const auto w = t.fixed ? CellWidths{} : type.intrinsic(c.content);
+            const auto w = t.fixed ? CellWidths{} : type.intrinsic(c.content, room - above(c) - below(c));
             const bool request = c.width >= 0 && (!t.fixed || first);
             if (t.fixed && c.colspan > 1) {
                 // A spanning first cell shares its width among its columns.
@@ -545,6 +548,7 @@ struct TablePager::Impl {
     const Table& table;
     TableTypesetter type;
     float height, inner, header = 0;
+    float room;  // for the rows, as a cell sees it
     float x = 0, width = 0;  // the resolved table box (M3 A)
     std::size_t column_work = 0;
     std::vector<float> edges;
@@ -575,11 +579,12 @@ struct TablePager::Impl {
         body = {};
     }
 
-    Impl(const Table& t, float limit, TableTypesetter callbacks)
-        : table(t), type(std::move(callbacks)), height(limit), inner(limit - 2 * t.spacing_y - t.frame_top() - t.frame_bottom()) {
+    Impl(const Table& t, float limit, TableTypesetter callbacks, float most)
+        : table(t), type(std::move(callbacks)), height(limit), inner(rows_room(t, limit)),
+          room(rows_room(t, std::min(limit, most))) {
         if (table.rows.empty() || !(inner > 0)) throw Unplaceable("No room for table rows");
         const auto start = type.work();
-        edges = columns(table, type, x, width);
+        edges = columns(table, type, room, x, width);
         column_work = type.work() - start;
         groups.resize(table.rows.size());
         for (std::size_t i = 0; i < table.rows.size();) {
@@ -688,6 +693,22 @@ struct TablePager::Impl {
         return true;
     }
 
+    // The lines of a cell, with its pictures low enough for a page, or for
+    // the room that this table has. What stands around them in the cell is
+    // known only from the lines, so they may be laid out twice. A picture
+    // that would lose more than half of its height is left as it is.
+    std::vector<LocalLine> cell_lines(const TableCell& c, float width) const {
+        // The header is repeated above the row where it leaves enough.
+        const float most = room - (header <= room / 2 ? header : 0.f) - above(c) - below(c);
+        if (!(most > 0) || !std::isfinite(most)) return type.layout(c.content, width, std::numeric_limits<float>::infinity());
+        auto lines = type.layout(c.content, width, most);
+        float tallest = 0;
+        for (const auto& line : lines) tallest = std::max(tallest, line.height);
+        const float over = tallest - most;
+        if (over > 0 && over < most / 2) lines = type.layout(c.content, width, most - over);
+        return lines;
+    }
+
     Group group(std::size_t first) {
         const auto start = type.work();
         Group g;
@@ -709,12 +730,12 @@ struct TablePager::Impl {
                 const auto w = edges.at(c.column + c.colspan) - table.spacing_x - x_ltr;
                 const auto cx = table.rtl ? (x + width - (x_ltr - x) - w) : x_ltr;
                 std::vector<LocalLine> lines;
-                const auto room = w - inset_x(c);
-                if (room > 0) lines = type.layout(c.content, room);
-                else if (room == 0 && std::ranges::any_of(c.content.child_blocks, [](const Block& b) { return b.empty_height > 0; }))
-                    lines = type.layout(c.content, 1);
+                const auto track = w - inset_x(c);
+                if (track > 0) lines = cell_lines(c, track);
+                else if (track == 0 && std::ranges::any_of(c.content.child_blocks, [](const Block& b) { return b.empty_height > 0; }))
+                    lines = cell_lines(c, 1);
                 else {
-                    const auto blank = type.intrinsic(c.content);
+                    const auto blank = type.intrinsic(c.content, std::numeric_limits<float>::infinity());
                     if (w < inset_x(c) || blank.preferred > 0)
                         throw Unplaceable("No room inside table cell");
                 }
@@ -1058,8 +1079,8 @@ struct TablePager::Impl {
     }
 };
 
-TablePager::TablePager(const Table& table, float height, TableTypesetter type)
-    : impl_(std::make_unique<Impl>(table, height, std::move(type))) {}
+TablePager::TablePager(const Table& table, float height, TableTypesetter type, float room)
+    : impl_(std::make_unique<Impl>(table, height, std::move(type), room)) {}
 TablePager::~TablePager() = default;
 bool TablePager::owns(const Table& table) const noexcept { return &impl_->table == &table; }
 float TablePager::x() const noexcept { return impl_->x; }
@@ -1075,9 +1096,9 @@ TablePage TablePager::page(TablePosition at, float available, bool fresh, bool s
 }
 TableProgress TablePager::progress(TablePosition at) { return impl_->progress(at); }
 
-CellWidths table_intrinsic(const Table& t, const TableTypesetter& type) {
+CellWidths table_intrinsic(const Table& t, const TableTypesetter& type, float room) {
     if (!t.columns) throw Unplaceable("No space for table columns");
-    const auto tracks = measure_tracks(t, type);
+    const auto tracks = measure_tracks(t, type, rows_room(t, room));
     if (!t.flex.empty()) {
         CellWidths out;
         const auto items = flex_items(t, tracks);
@@ -1101,7 +1122,7 @@ CellWidths table_intrinsic(const Table& t, const TableTypesetter& type) {
     }
     if (t.caption) {
         const auto& c = *t.caption;
-        const auto least = c.content.start + c.content.end + type.intrinsic(c).minimum;
+        const auto least = c.content.start + c.content.end + type.intrinsic(c, std::numeric_limits<float>::infinity()).minimum;
         minimum = std::max(minimum, double(least));
         preferred = std::max(preferred, double(least));
     }

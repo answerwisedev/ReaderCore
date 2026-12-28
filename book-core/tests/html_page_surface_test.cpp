@@ -574,6 +574,45 @@ void tabs_from_right_to_left(const FontResolver& fonts) {
     assert(text(scene, "A").box.x > 0 && text(scene, "C").box.x > 0);
 }
 
+// Pictures too high for a page with what is around them in their cells
+// shrink, and stay beside each other. (A page here is 100 high.)
+void tall_pictures_in_cells(const FontResolver& fonts) {
+    const auto pictures = [&](const std::string& body, const std::string& css = "") {
+        Host host;
+        const auto source = "<style>*{margin:0;padding:0}body{font:16px/20px serif}table{border-spacing:0}"
+                            "img{width:75px;height:100px}" + css + "</style><body><p>A</p>" + body + "<p>B</p></body>";
+        const auto scene = PageCursor(source, "page.xhtml", 200, 100, host, fonts, {}).finish();
+        std::vector<Box> found;
+        for (const auto& c : scene.commands) if (c.kind == CommandKind::Image) found.push_back(c.box);
+        for (const auto& b : found) assert(b.height > 50 && b.height <= 90 && near(b.width / b.height, .75f, .01f));
+        return found;
+    };
+    const std::string cell = "<td><img src='i'/></td>", pad = "td{padding:5px}";
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {"<table><tr>" + cell + cell + "</tr></table>", pad},
+        {"<table><thead><tr><th>H</th><th>I</th></tr></thead><tr>" + cell + cell + "</tr></table>", ""},
+        {"<table><tr><td><table><tr>" + cell + cell + "</tr></table></td></tr></table>", pad},
+        {"<table><tr>" + cell + cell + "</tr></table>", "img{border:5px solid red}"},
+        {"<table><tr><td><div><img src='i'/></div></td><td><div><img src='i'/></div></td></tr></table>", "div{padding:5px}"},
+        {"<div id='f'><div><img src='i'/></div><div><img src='i'/></div></div>", "#f{display:flex}#f div{padding:5px}"},
+    };
+    for (const auto& [body, css] : cases) {
+        const auto found = pictures(body, css);
+        assert(found.size() == 2 && near(found[0].y, found[1].y) && near(found[0].height, found[1].height));
+        assert(found[0].x + found[0].width <= found[1].x);
+    }
+    // The column is as wide as what is left of its picture.
+    const auto found = pictures("<table><tr>" + cell + cell + "</tr></table>", "td{padding:10px}");
+    assert(near(found[1].x - found[0].x, found[0].width + 20, 5));
+    // One in a frame of its own is as wide in the text as before.
+    Host host;
+    const auto scene = PageCursor("<style>*{margin:0;padding:0}body{font:16px/20px serif}img{width:75px;height:100px;"
+                                  "border:5px solid red}</style><body><p><img src='i'/></p></body>",
+                                  "page.xhtml", 90, 400, host, fonts, {}).finish();
+    const auto image = std::ranges::find(scene.commands, CommandKind::Image, &Command::kind);
+    assert(image != scene.commands.end() && near(image->box.height, 100, .1f));
+}
+
 // A link that is itself a box links what is in it.
 void links_on_boxes(const FontResolver& fonts) {
     const Surface layout{fonts, "img{width:20px;height:10px}"};
@@ -759,6 +798,7 @@ int main(int argc, char** argv) {
     one_stack_everywhere(fonts);
     tall_float(fonts);
     text_after_inline_boxes(fonts);
+    tall_pictures_in_cells(fonts);
     collapsed_space_in_boxes(fonts);
     tabs_from_right_to_left(fonts);
     inline_frames(fonts);

@@ -543,8 +543,8 @@ struct PageCursor::Impl : ParagraphBuffer {
     Impl(float w, float h, Platform& host, FontResolver fn, PageOptions opts)
         : axes{w, h}, platform(host), options(opts), shaper(axes, nodes, platform, std::move(fn), options.shape_cache_bytes),
           builder(*this, axes, platform, options, shaper, links, {
-              [this](const typeset::InlineBlockBox& box, float available, float leading) {
-                  return inline_block_cell(box, available, leading);
+              [this](const typeset::InlineBlockBox& box, float available, float leading, float room) {
+                  return inline_block_cell(box, available, leading, room);
               },
               [this](const detail::InlineImage& image) { missing(image); }}),
           painter(*this, axes, platform, options, scene, {
@@ -1672,7 +1672,8 @@ struct PageCursor::Impl : ParagraphBuffer {
 
     // An atomic inline-block (M3 A). Its content is laid out with the cell
     // subtree layout while the enclosing paragraph's state is set aside.
-    Cell inline_block_cell(const typeset::InlineBlockBox& box, float available, float line_room = 0) {
+    Cell inline_block_cell(const typeset::InlineBlockBox& box, float available, float leading = 0,
+                           float highest = std::numeric_limits<float>::infinity()) {
         ParagraphBuffer saved = std::move(static_cast<ParagraphBuffer&>(*this));
         static_cast<ParagraphBuffer&>(*this) = ParagraphBuffer{};
         struct Restore {
@@ -1690,9 +1691,9 @@ struct PageCursor::Impl : ParagraphBuffer {
             // Shrink-to-fit: min(max(min-content, available), max-content).
             typeset::CellWidths widths;
             if (!box.content.child_blocks.empty()) {
-                widths = cell_intrinsic(box.content);
+                widths = cell_intrinsic(box.content, highest);
             } else if (!empty) {
-                prepare_cell(box.content, std::numeric_limits<float>::max(), &widths);
+                prepare_cell(box.content, std::numeric_limits<float>::max(), &widths, highest);
                 atoms.clear();
             }
             const float room = std::max(0.f, available - frame_h - box.margin.horizontal());
@@ -1706,7 +1707,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             constexpr auto any = std::numeric_limits<float>::infinity();
             const bool fits = box.fits && !options.fixed_canvas;
             const float room = std::max(1.f, available - frame_h - box.margin.horizontal());
-            const float tall = page_limit() - line_room - frame_v - box.margin.vertical();
+            const float tall = std::min(page_limit(), highest) - leading - frame_v - box.margin.vertical();
             if (box.image->readable(platform)) {
                 const auto size = box.image->size(platform, fits ? room : any,
                                                   fits && !options.continuous ? std::max(1.f, tall) : any);
@@ -1728,7 +1729,8 @@ struct PageCursor::Impl : ParagraphBuffer {
             }
         }
         // A box around line breaks alone has no width, but its lines.
-        if (!empty && (width > 0 || box.width < 0)) layout->lines = cell_lines(box.content, std::max(width, .01f));
+        if (!empty && (width > 0 || box.width < 0)) layout->lines = cell_lines(box.content, std::max(width, .01f),
+                                                                                std::max(1.f, highest - frame_v - box.margin.vertical()));
         float height = 0, baseline = -1;
         for (const auto& line : layout->lines) {
             if (line.baseline >= 0) baseline = height + line.baseline;
@@ -1765,11 +1767,12 @@ struct PageCursor::Impl : ParagraphBuffer {
     // A cell uses the same shaper, bidi resolver and line builder as prose.
     // Temporary work is charged exactly once when its group becomes visible,
     // including when a cache restore had to re-create a row in progress.
-    void prepare_cell(const Block& b, float width, typeset::CellWidths* intrinsic = nullptr) {
+    void prepare_cell(const Block& b, float width, typeset::CellWidths* intrinsic = nullptr,
+                      float room = std::numeric_limits<float>::infinity()) {
         const auto previous = shaped;
         shaped = 0;
         measures.clear();
-        builder.prepare(b, width, intrinsic);
+        builder.prepare_within(b, width, room, intrinsic);
         table_work += shaped;
         shaped = previous;
         if (table_work > 500000) throw std::length_error("Table shaping limit reached");
@@ -1795,22 +1798,22 @@ struct PageCursor::Impl : ParagraphBuffer {
     // The content of a cell or an atomic box. Every line stays a separate
     // fragmentation unit, so a cell keeps its own progress when its row
     // continues on the next page.
-    std::vector<typeset::LocalLine> cell_lines(const Block& c, float width) {
-        if (c.columns >= 1) return column_lines(c, width);
-        return stacked_lines(c, width);
+    std::vector<typeset::LocalLine> cell_lines(const Block& c, float width, float room) {
+        if (c.columns >= 1) return column_lines(c, width, room);
+        return stacked_lines(c, width, room);
     }
 
     // A local multi-column container, balanced: the content is laid out
     // once at the column width; each column break is the line or block
     // boundary nearest to H * k / n, the earlier one on a tie. Margins at
     // a break are dropped, as are the first and the last one.
-    std::vector<typeset::LocalLine> column_lines(const Block& c, float width) {
+    std::vector<typeset::LocalLine> column_lines(const Block& c, float width, float room) {
         int n = c.columns;
         const float gap = std::max(0.f, c.column_gap);
         while (n > 1 && gap * float(n - 1) >= width) --n;
         const float column = std::max(0.f, (width - gap * float(n - 1)) / float(n));
         float trailing = 0;
-        auto lines = stacked_lines(c, column, &trailing);
+        auto lines = stacked_lines(c, column, room, &trailing);
         if (lines.empty()) return lines;
         if (!c.column_keep_bottom) lines.back().height = std::max(0.f, lines.back().height - trailing);
         if (n <= 1) {
@@ -1943,16 +1946,16 @@ struct PageCursor::Impl : ParagraphBuffer {
         return out;
     }
 
-    std::vector<typeset::LocalLine> stacked_lines(const Block& c, float width, float* trailing = nullptr) {
+    std::vector<typeset::LocalLine> stacked_lines(const Block& c, float width, float room, float* trailing = nullptr) {
         if (c.child_blocks.empty()) {
-            prepare_cell(c, width);
+            prepare_cell(c, width, nullptr, room);
             return local_lines(c, width);
         }
-        const auto host = stack_host([this](const Block& child, float track, float x) -> typeset::ChildLayout {
-            if (child.table) return {nested_table_lines(child, track, x)};
-            prepare_cell(child, track);
+        const auto host = stack_host([this, room](const Block& child, float track, float x) -> typeset::ChildLayout {
+            if (child.table) return {nested_table_lines(child, track, x, true, room)};
+            prepare_cell(child, track, nullptr, room);
             return {local_lines(child, track, x)};
-        });
+        }, true, room);
         auto stack = typeset::stack_children(c, width, width, std::numeric_limits<float>::infinity(), host);
         if (trailing) *trailing = std::max(0.f, stack.trailing);
         return typeset::stack_lines(std::move(stack), axes, host.note);
@@ -1960,24 +1963,25 @@ struct PageCursor::Impl : ParagraphBuffer {
 
     // The stack of a cell or a float. `aligned` says whether a table may
     // stand off the start of its track.
-    typeset::StackHost stack_host(decltype(typeset::StackHost::layout) layout, bool aligned = true) {
-        return {platform, std::move(layout), [this, aligned](Block& caption, const Block* holder, float width) {
+    typeset::StackHost stack_host(decltype(typeset::StackHost::layout) layout, bool aligned = true,
+                                  float highest = std::numeric_limits<float>::infinity()) {
+        return {platform, std::move(layout), [this, aligned, highest](Block& caption, const Block* holder, float width) {
             const auto planned = caption.caption_of;
             const auto [table, shift] = place_nested(*planned,
-                holder ? typeset::usable_width(holder->content.width(width)) : width, aligned);
-            const typeset::TablePager pager(table, std::numeric_limits<float>::infinity(), nested_typesetter());
+                holder ? typeset::usable_width(holder->content.width(width)) : width, aligned, highest);
+            const typeset::TablePager pager(table, std::numeric_limits<float>::infinity(), nested_typesetter(), highest);
             fit_caption(caption, *planned, pager.x() + planned->x - planned->shift + shift, pager.width(),
                         width - planned->planned);
         }, [this](const std::string& note) { warn(note); }};
     }
 
-    typeset::CellWidths cell_intrinsic(const Block& c) {
+    typeset::CellWidths cell_intrinsic(const Block& c, float room) {
         typeset::CellWidths result;
         for (const auto& child : c.child_blocks) {
             typeset::CellWidths widths;
-            if (child.table) widths = nested_table_intrinsic(child);
+            if (child.table) widths = nested_table_intrinsic(child, room);
             else if (!child.pieces.empty()) {
-                prepare_cell(child, std::numeric_limits<float>::max(), &widths);
+                prepare_cell(child, std::numeric_limits<float>::max(), &widths, room);
                 atoms.clear();
             }
             if (child.table || !child.pieces.empty() || child.asked_width > 0) {
@@ -2000,14 +2004,14 @@ struct PageCursor::Impl : ParagraphBuffer {
 
     typeset::TableTypesetter nested_typesetter() {
         typeset::TableTypesetter type;
-        type.intrinsic = [this](const Block& c) {
-            if (!c.child_blocks.empty()) return cell_intrinsic(c);
+        type.intrinsic = [this](const Block& c, float room) {
+            if (!c.child_blocks.empty()) return cell_intrinsic(c, room);
             typeset::CellWidths widths;
-            prepare_cell(c, std::numeric_limits<float>::max(), &widths);
+            prepare_cell(c, std::numeric_limits<float>::max(), &widths, room);
             atoms.clear();
             return widths;
         };
-        type.layout = [this](const Block& c, float width) { return cell_lines(c, width); };
+        type.layout = [this](const Block& c, float width, float room) { return cell_lines(c, width, room); };
         type.check = [this] { platform.check_cancelled(); };
         type.note = [this](const std::string& what) { warn(what); };
         type.work = [this] { return table_work; };
@@ -2019,7 +2023,7 @@ struct PageCursor::Impl : ParagraphBuffer {
     // row (M2a scope).
     // An auto width shrinks to fit its content (CSS 2 automatic table layout).
     // container: what a percentage width refers to.
-    typeset::Table fitted_table(const typeset::Table& source, float width, float container) {
+    typeset::Table fitted_table(const typeset::Table& source, float width, float container, float highest) {
         auto copy = source;
         auto scale = copy.width > 0 && !options.fixed_canvas ? std::min(1.f, width / copy.width) : 1.f;
         copy.x = 0;
@@ -2034,7 +2038,7 @@ struct PageCursor::Impl : ParagraphBuffer {
         else if (!copy.flex.empty()) copy.width = width;
         else {
             // Its lengths give way only where they do not fit.
-            const auto wanted = typeset::table_intrinsic(source, nested_typesetter()).preferred;
+            const auto wanted = typeset::table_intrinsic(source, nested_typesetter(), highest).preferred;
             copy.width = std::min(width, wanted);
             if (!options.fixed_canvas) scale = wanted > width ? width / wanted : 1.f;
         }
@@ -2056,9 +2060,9 @@ struct PageCursor::Impl : ParagraphBuffer {
         typeset::Table table;
         float shift = 0;
     };
-    NestedTable place_nested(const typeset::Table& source, float width, bool aligned = true) {
+    NestedTable place_nested(const typeset::Table& source, float width, bool aligned, float highest) {
         const float room = std::max(1.f, width - source.margin_start - source.margin_end);
-        NestedTable out{fitted_table(source, room, width)};
+        NestedTable out{fitted_table(source, room, width, highest)};
         if (aligned && source.align > 0) out.shift = std::max(0.f, room - out.table.width) * source.align;
         return out;
     }
@@ -2074,10 +2078,10 @@ struct PageCursor::Impl : ParagraphBuffer {
         caption.caption_of.reset();
     }
 
-    std::vector<typeset::LocalLine> nested_table_lines(const Block& b, float width, float x = 0, bool aligned = true) {
-        auto [table, shift] = place_nested(*b.table, width, aligned);
+    std::vector<typeset::LocalLine> nested_table_lines(const Block& b, float width, float x, bool aligned, float highest) {
+        auto [table, shift] = place_nested(*b.table, width, aligned, highest);
         table.x = x + table.margin_start + shift;
-        typeset::TablePager pager(table, std::numeric_limits<float>::infinity(), nested_typesetter());
+        typeset::TablePager pager(table, std::numeric_limits<float>::infinity(), nested_typesetter(), highest);
         // Zero-sized axes map exactly like Axes::relative for every mode.
         typeset::Axes local;
         local.width = 0;
@@ -2098,14 +2102,14 @@ struct PageCursor::Impl : ParagraphBuffer {
     // A table inside a float (M3 B, M0 case 10): laid out like a nested
     // table, its shrunk box sizes a float of automatic width.
     typeset::ChildLayout float_table(const Block& b, float width, float x, bool aligned) {
-        const auto [table, shift] = place_nested(*b.table, width, aligned);
+        const auto [table, shift] = place_nested(*b.table, width, aligned, std::numeric_limits<float>::infinity());
         const typeset::TablePager pager(table, std::numeric_limits<float>::infinity(), nested_typesetter());
-        return {nested_table_lines(b, width, x, aligned),
+        return {nested_table_lines(b, width, x, aligned, std::numeric_limits<float>::infinity()),
                 table.margin_start + shift + pager.x() + pager.width() + table.margin_end};
     }
 
-    typeset::CellWidths nested_table_intrinsic(const Block& b) {
-        auto widths = typeset::table_intrinsic(*b.table, nested_typesetter());
+    typeset::CellWidths nested_table_intrinsic(const Block& b, float room) {
+        auto widths = typeset::table_intrinsic(*b.table, nested_typesetter(), room);
         for (auto* width : {&widths.indivisible, &widths.minimum, &widths.preferred})
             *width = std::max(0.f, *width + b.table->margin_start + b.table->margin_end);
         return widths;
@@ -2196,7 +2200,7 @@ struct PageCursor::Impl : ParagraphBuffer {
             builder.forget_widths();
             typeset::TableTypesetter type;
             type.balancing = balancing();
-            type.intrinsic = [this, cache = std::map<WidthKey, typeset::CellWidths>{}](const Block& c) mutable {
+            type.intrinsic = [this, cache = std::map<WidthKey, typeset::CellWidths>{}](const Block& c, float room) mutable {
                 std::optional<WidthKey> key;
                 if (c.pieces.size() == 1 && !c.pieces.front().ruby && c.pieces.front().base.size() == 1) {
                     const auto& span = c.pieces.front().base.front();
@@ -2209,14 +2213,14 @@ struct PageCursor::Impl : ParagraphBuffer {
                                 c.language, c.rtl, flags, shaper.content(span));
                     if (auto hit = cache.find(*key); hit != cache.end()) return hit->second;
                 }
-                if (!c.child_blocks.empty()) return cell_intrinsic(c);
+                if (!c.child_blocks.empty()) return cell_intrinsic(c, room);
                 typeset::CellWidths widths;
-                prepare_cell(c, std::numeric_limits<float>::max(), &widths);
+                prepare_cell(c, std::numeric_limits<float>::max(), &widths, room);
                 atoms.clear();
                 if (key && cache.size() < typeset::width_cache_limit) cache.emplace(*key, widths);
                 return widths;
             };
-            type.layout = [&](const Block& c, float width) { return cell_lines(c, width); };
+            type.layout = [&](const Block& c, float width, float room) { return cell_lines(c, width, room); };
             type.note = [this](const std::string& what) { warn(what); };
             type.check = [&] { platform.check_cancelled(); };
             type.work = [&] { return table_work; };

@@ -25,8 +25,9 @@ inline constexpr std::size_t width_cache_limit = 4096;
 
 // What a paragraph asks of the layout around it.
 struct ParagraphHost {
-    // An inline block, laid out for a line of this room and strut.
-    std::function<Cell(const InlineBlockBox&, float available, float leading)> inline_block;
+    // An inline block, laid out for a line of this width and strut, which
+    // may be this high.
+    std::function<Cell(const InlineBlockBox&, float available, float leading, float room)> inline_block;
     // A picture that cannot be read.
     std::function<void(const detail::InlineImage&)> missing;
 };
@@ -44,7 +45,7 @@ public:
     void prepare(const Block& b, float width, CellWidths* intrinsic = nullptr, bool retain = false);
     // A float has less room than the page around it. Its pictures shrink to
     // what its own margins, frame and padding leave them.
-    void prepare_within(const Block& b, float width, float room);
+    void prepare_within(const Block& b, float width, float room, CellWidths* intrinsic = nullptr);
 
     double line_width(const LineMetrics& line, bool shrink) const;
 

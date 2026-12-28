@@ -116,14 +116,14 @@ FirstLineEnd ParagraphBuilder::first_line_end(const Block& b, std::size_t at) co
     return end;
 }
 
-void ParagraphBuilder::prepare_within(const Block& b, float width, float room) {
+void ParagraphBuilder::prepare_within(const Block& b, float width, float room, CellWidths* intrinsic) {
     struct Restore {
         float& target;
         float saved;
         ~Restore() { target = saved; }
     } restore{line_room, line_room};
     line_room = room;
-    prepare(b, width);
+    prepare(b, width, intrinsic);
 }
 
 // The measured width includes a visible discretionary mark and excludes
@@ -487,7 +487,8 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
             atom.base.add(std::move(cell));
             atom.end = plain.size();
         } else if (piece.inline_block) {
-            auto cell = host.inline_block(*piece.inline_block, p.measure, b.leading);
+            auto cell = host.inline_block(*piece.inline_block, p.measure, b.leading,
+                                          intrinsic ? std::min(page_limit(axes, options), line_room) : line_room);
             cell.ascent = object_ascent(b, piece.inline_block->line, cell.size, cell.ascent);
             cell.fade = piece.fade;
             cell.frame = piece.frame;
@@ -501,7 +502,9 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
         } else if (piece.image) {
             const auto& image = *piece.image;
             const auto box = image.size(platform, options.fixed_canvas ? std::numeric_limits<float>::infinity() : p.measure,
-                options.continuous ? std::numeric_limits<float>::infinity() : axes.block_size());
+                options.continuous ? std::numeric_limits<float>::infinity() :
+                // Its line sets how high it is, but a column is only as wide as that.
+                intrinsic ? std::min(axes.block_size(), std::max(1.f, line_room - image.margin.vertical())) : axes.block_size());
             if (!detail::InlineImage::visible(box)) continue;
             Cell cell;
             cell.image = &image;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "html_page_model.h"
+#include <limits>
 #include <unordered_map>
 
 namespace bookcore::html::typeset {
@@ -25,8 +26,9 @@ struct CellWidths {
 };
 
 struct TableTypesetter {
-    std::function<CellWidths(const Block&)> intrinsic;
-    std::function<std::vector<LocalLine>(const Block&, float)> layout;
+    // Pictures shrink to lines that are no higher than the room.
+    std::function<CellWidths(const Block&, float room)> intrinsic;
+    std::function<std::vector<LocalLine>(const Block&, float width, float room)> layout;
     std::function<void()> check;
     std::function<std::size_t()> work;
     std::function<void(const std::string&)> note;
@@ -44,13 +46,16 @@ struct TablePage : LocalTargets {
 };
 
 // Min-/max-content contribution of a table inside a cell (M2a).
-CellWidths table_intrinsic(const Table& table, const TableTypesetter& typesetter);
+CellWidths table_intrinsic(const Table& table, const TableTypesetter& typesetter, float room);
 
 // Builds column constraints once. Only the header and the current connected
 // group of spanning rows retain shaped lines between confirmed pages.
 class TablePager {
 public:
-    TablePager(const Table& table, float height, TableTypesetter typesetter);
+    // room is the height for the table where that is less than its page, as
+    // for one in a cell, which is not divided.
+    TablePager(const Table& table, float height, TableTypesetter typesetter,
+               float room = std::numeric_limits<float>::infinity());
     ~TablePager();
     TablePage page(TablePosition at, float available, bool fresh, bool shortened,
                    const Axes& axes, float top, float slot);
