@@ -227,6 +227,10 @@ if (BOOKCORE_BUILD_HTML)
         src/html_page_decoration.cpp
         src/html_page_float_box.cpp
         src/html_page_keep.cpp
+        src/html_page_line.cpp
+        src/html_page_line_painter.cpp
+        src/html_page_paragraph.cpp
+        src/html_page_shaper.cpp
         src/html_page_stack.cpp
         src/html_page_stops.cpp
         src/html_page_list.cpp
