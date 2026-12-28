@@ -146,7 +146,10 @@ std::vector<BlockStack> paginate(BlockStack whole, float limit, Platform& platfo
         platform.check_cancelled();
         const auto& b = *item.block;
         const auto* fig = b.figure.get();
-        const auto [before, after, lead, trail] = child_edges(b);
+        // Named one by one: the HarmonyOS compiler keeps bindings out of lambdas.
+        const auto around = child_edges(b);
+        const auto before = around.before, after = around.after;
+        const auto lead = around.lead, trail = around.trail;
         const float edges = lead + trail, last = std::max(0.f, float(after));
         const float frame = fig ? fig->padding.vertical() + fig->caption_gap + fig->caption_after
                                 : b.pad_top + b.pad_bottom;
