@@ -245,6 +245,7 @@ void LinePainter::paint_row(Row& row, float u, float v, float thickness, float s
                        cell.offset;
         if ((cell.inline_box || cell.math || cell.image) && cell.frame && !axes.vertical() && !annotating && cell.advance > 0)
             gather_frames(cell, place, cell.advance, y, commands(local));
+        if (cell.inline_box || cell.math || cell.image) u += cell.lead;
         if (cell.inline_box) {
             paint_inline_box(*cell.inline_box, u, y, slot, local);
             u = place + cell.advance;
@@ -254,7 +255,7 @@ void LinePainter::paint_row(Row& row, float u, float v, float thickness, float s
             if (local) {
                 // Drawn with its line. Only body formulae also publish
                 // their structure in Scene::math.
-                const auto at = axes.relative(u, y, cell.advance, cell.size);
+                const auto at = axes.relative(u, y, cell.advance - cell.lead - cell.trail, cell.size);
                 for (const auto& node : cell.math->expression.nodes)
                     if (!node.id.empty())
                         local->anchors.emplace_back(node.id, Box{node.bounds.x + at.x, node.bounds.y + at.y,
@@ -264,7 +265,7 @@ void LinePainter::paint_row(Row& row, float u, float v, float thickness, float s
                     translate_math_ink(local->commands.back(), at.x, at.y);
                 }
             } else {
-                paint_math(*cell.math, axes.map(u, y, cell.advance, cell.size, slot));
+                paint_math(*cell.math, axes.map(u, y, cell.advance - cell.lead - cell.trail, cell.size, slot));
             }
             u = place + cell.advance;
             continue;
@@ -437,48 +438,51 @@ std::vector<std::size_t> LinePainter::visual_order(std::size_t begin, std::size_
 // Reordered text does not end where its boxes do: their edges go to the
 // outermost cells of the line that are inside them.
 void LinePainter::move_edges(std::size_t begin, std::size_t end) {
-    struct Edge { const InlineFrame* frame; bool left; };
+    struct Edge { const InlineFrame* frame; bool left; std::size_t from; };
     std::vector<Edge> edges;
     const auto carried = [&](Atom& a, const auto& visit) {
         for (auto& cell : a.base.cells) {
-            if (cell.image || cell.math || cell.inline_box) continue;
             std::uint32_t bit = 1;
             for (const auto* f = cell.frame.get(); f && bit; f = f->outer.get(), bit <<= 1)
                 if (visit(a, cell, *f, bit)) return true;
         }
         return false;
     };
-    for (auto i = begin; i < end; ++i) {
-        if (p.atoms[i].edge) continue;
+    for (auto i = begin; i < end; ++i)
         carried(p.atoms[i], [&](Atom& a, Cell& cell, const auto& f, std::uint32_t bit) {
             for (const bool left : {true, false}) {
                 auto& mask = left ? cell.opens : cell.closes;
                 if (!(mask & bit)) continue;
                 const float room = left ? f.start_edge() : f.end_edge();
                 mask &= ~bit;
-                (left ? cell.lead : cell.trail) -= room;
+                if (!a.edge) (left ? cell.lead : cell.trail) -= room;
                 cell.advance -= room;
                 a.base.advance -= room;
-                edges.push_back({&f, left});
+                edges.push_back({&f, left, i});
             }
             return false;
         });
-    }
     if (edges.empty()) return;
     const auto order = visual_order(begin, end);
     const auto count = end - begin;
-    for (const auto& edge : edges)
-        for (std::size_t k = 0; k < count; ++k) {
+    for (const auto& edge : edges) {
+        // An edge on its own is not in its box, and stays if nothing is.
+        const auto put = [&](Atom& atom, bool own) {
+            return carried(atom, [&](Atom& a, Cell& cell, const auto& f, std::uint32_t bit) {
+                if (&f != edge.frame || (a.edge && bit == 1) != own) return false;
+                const float before = cell.advance;
+                add_edge(cell, f, bit, edge.left);
+                a.base.advance += cell.advance - before;
+                return true;
+            });
+        };
+        bool placed = false;
+        for (std::size_t k = 0; k < count && !placed; ++k) {
             const auto at = edge.left ? k : count - 1 - k;
-            auto& atom = p.atoms[order.empty() ? begin + at : order[at]];
-            if (!atom.edge && carried(atom, [&](Atom& a, Cell& cell, const auto& f, std::uint32_t bit) {
-                    if (&f != edge.frame) return false;
-                    const float before = cell.advance;
-                    add_edge(cell, f, bit, edge.left);
-                    a.base.advance += cell.advance - before;
-                    return true;
-                })) break;
+            placed = put(p.atoms[order.empty() ? begin + at : order[at]], false);
         }
+        if (!placed) put(p.atoms[edge.from], true);
+    }
 }
 
 template <typename At> std::vector<double> LinePainter::justification(const Block& b, std::size_t count, At at, double slack) const {

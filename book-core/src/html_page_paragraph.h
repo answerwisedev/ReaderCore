@@ -82,6 +82,10 @@ private:
     void edge_breaks(const Block& b, const std::string& plain);
     void prepare_text(const Block& b, float width, CellWidths* intrinsic = nullptr, bool retain = false);
     void note_frame_edges(const Block& b);
+    void begin_frames(const Span& s, std::uint32_t at);
+    void begin_frames(Cell& cell);
+    void lose_space(const Span& s, std::uint32_t from, std::uint32_t to);
+    void trim_space(std::string& plain, const Span* within = nullptr, std::uint32_t to = 0);
     bool add_marker(const Block& b, std::string& plain);
     void allow_breaks(const Block& b, const std::string& plain, const std::vector<unsigned char>& opportunities,
                       bool inside_marker);

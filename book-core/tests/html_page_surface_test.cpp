@@ -536,6 +536,44 @@ void text_after_inline_boxes(const FontResolver& fonts) {
     assert(text(layout("<div><b>x</b> " + word + "</div>"), word).box.x == 0);
 }
 
+// A box whose text begins or ends with a space that collapses has both of
+// its sides, around what is left of it.
+void collapsed_space_in_boxes(const FontResolver& fonts) {
+    const Surface layout{fonts, ".f{background:#ff0;border:2px solid #f00;padding:0 8px}img{width:20px;height:10px}"
+                                "pre{white-space:pre-line}"};
+    for (const std::string dir : {"ltr", "rtl"}) {
+        const auto width = [&](const std::string& body) {
+            float left = 1e6f, right = 0;
+            const auto scene = layout("<div dir='" + dir + "'>" + body + "</div>");
+            for (const auto& c : scene.commands)
+                if (c.kind == CommandKind::Fill && c.color == red) {
+                    left = std::min(left, c.box.x);
+                    right = std::max(right, c.box.x + c.box.width);
+                }
+            return right - left;
+        };
+        const float want = width("<p><span class='f'>b</span></p>");
+        for (const std::string box : {"b ", " b", " b ", "<i>b</i> ", " <i> b</i>"}) {
+            const auto framed = "<span class='f'>" + box + "</span>";
+            assert(near(width("<p>a " + framed + "</p>"), want, 1));
+            assert(near(width("<p>a " + framed + "<br/>c</p>"), want, 1));
+            assert(near(width("<pre>a " + framed + "\nc</pre>"), want, 1));
+        }
+        assert(near(width("<p>a <span class='f'> <img src='i'/></span> c</p>"), 40, 1));
+        assert(width("<p>a <span class='f'> </span>c</p>") < 0);
+    }
+    // A picture stands inside of the padding.
+    const auto scene = layout("<p>a <span class='f'> <img src='i'/></span> c</p>");
+    const auto image = std::ranges::find(scene.commands, CommandKind::Image, &Command::kind);
+    assert(image != scene.commands.end() && near(image->box.x, fill(scene, red).x + 10, 1));
+}
+
+// A tab among text from right to left is a space like any other.
+void tabs_from_right_to_left(const FontResolver& fonts) {
+    const auto scene = Surface{fonts, ""}("<pre dir='rtl'>A\tB\n\tC</pre>");
+    assert(text(scene, "A").box.x > 0 && text(scene, "C").box.x > 0);
+}
+
 // A link that is itself a box links what is in it.
 void links_on_boxes(const FontResolver& fonts) {
     const Surface layout{fonts, "img{width:20px;height:10px}"};
@@ -721,6 +759,8 @@ int main(int argc, char** argv) {
     one_stack_everywhere(fonts);
     tall_float(fonts);
     text_after_inline_boxes(fonts);
+    collapsed_space_in_boxes(fonts);
+    tabs_from_right_to_left(fonts);
     inline_frames(fonts);
     space_at_the_end(fonts);
     word_spacing_on_no_break_space(fonts);

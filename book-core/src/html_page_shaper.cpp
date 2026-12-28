@@ -98,8 +98,8 @@ std::optional<std::string> TextShaper::encoded_text(const Style& style, std::str
 }
 
 TextShaper::Token TextShaper::shape_token(const Style& style, std::string_view utf8, std::uint32_t start,
-                              Orientation vo, bool rtl, std::uint32_t script, std::string_view context,
-                              std::uint32_t context_begin, std::uint32_t width_feature, float size) {
+                                          Orientation vo, bool rtl, std::uint32_t script, std::string_view context,
+                                          std::uint32_t context_begin, std::uint32_t width_feature, float size) {
     // The cursor fixes writing mode, features and font cascades. Shaping
     // with paragraph context (e.g. Arabic joining) bypasses reuse.
     std::string key;
@@ -138,8 +138,10 @@ TextShaper::Token TextShaper::shape_token(const Style& style, std::string_view u
     const bool tab = utf8 == "\t";
     const bool collapsed = whitespace(utf8);
     request.utf8 = collapsed ? std::string_view(" ") : utf8;
-    request.context_utf8 = context;
-    request.context_begin = context_begin;
+    if (request.utf8 == utf8) {  // no letter joins into a tab
+        request.context_utf8 = context;
+        request.context_begin = context_begin;
+    }
     request.font_size = size;
     request.language = style.language;
     request.script_tag = script;

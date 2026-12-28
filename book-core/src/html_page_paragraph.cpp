@@ -265,7 +265,6 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
                                     bool retain) {
     platform.check_cancelled();
     p.paragraph_start = p.shaped;
-    note_frame_edges(b);
     if (p.reflow && p.reflow->source == &b && p.measure == width && !intrinsic) {
         // Keep the same work budget and checkpoint bytes as cold layout.
         // A caption or note runs in a separate workspace, so the bidi
@@ -280,6 +279,7 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
     p.measure = width;
     p.atoms.clear();
     p.reserved_cuts = 0;
+    note_frame_edges(b);
     std::string plain;
     std::vector<detail::ParagraphBidi::Control> controls;
     std::vector<std::pair<std::size_t, std::size_t>> isolated;
@@ -346,10 +346,7 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
         for (std::size_t i = 0; i < clusters.size();) {
             if (preserve_newlines && !row && is_line_break(clusters[i])) {
                 const auto len = clusters[i++].size();
-                if (!preserve_spaces && !p.atoms.empty() && p.atoms.back().space) {
-                    p.atoms.pop_back();
-                    plain.pop_back();
-                }
+                if (!preserve_spaces) trim_space(plain, &s, offset);
                 if (!annotation) plain += '\n';
                 auto& br = p.atoms.emplace_back();
                 br.newline = true;
@@ -366,10 +363,12 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
                        !(preserve_newlines && !row && is_line_break(clusters[i])))
                     length += clusters[i++].size();
                 if (!row && (p.atoms.empty() || p.atoms.back().space || p.atoms.back().newline)) {
+                    lose_space(s, s.begin + offset, s.begin + offset + static_cast<std::uint32_t>(length));
                     offset += length;
                     continue;
                 }
             }
+            begin_frames(s, s.begin + offset);
             // Keep Latin words together for kerning and ligatures. Bound
             // shaping work for unbroken identifiers, then split at EGCs.
             // Word spacing widens a no-break space, which is then a word.
@@ -453,6 +452,7 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
                 cell.ascent = cell.math->ascent;
                 cell.size = cell.ascent + cell.math->descent;
             }
+            begin_frames(cell);
             plain += "\uFFFC";
             auto& atom = p.atoms.emplace_back();
             atom.base.add(std::move(cell));
@@ -491,6 +491,7 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
             cell.ascent = object_ascent(b, piece.inline_block->line, cell.size, cell.ascent);
             cell.fade = piece.fade;
             cell.frame = piece.frame;
+            begin_frames(cell);
             plain += "\uFFFC";
             auto& atom = p.atoms.emplace_back();
             atom.base.add(std::move(cell));
@@ -512,6 +513,7 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
             cell.advance = box.width + image.margin.horizontal();
             cell.size = box.height + image.margin.vertical();
             cell.ascent = image_ascent(b, image, cell.size);
+            begin_frames(cell);
             // U+FFFC belongs only to line-break and bidi analysis.
             // The image has its own anchor and no selectable text bytes.
             plain += "\uFFFC";
@@ -521,7 +523,7 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
         } else if (!piece.control.empty()) {
             controls.push_back({plain.size(), piece.control});
         } else if (piece.newline) {
-            if (!p.atoms.empty() && p.atoms.back().space) { p.atoms.pop_back(); plain.pop_back(); }
+            trim_space(plain);
             plain += '\n';
             auto& br = p.atoms.emplace_back();
             br.newline = true;
@@ -558,7 +560,7 @@ void ParagraphBuilder::prepare_text(const Block& b, float width, CellWidths* int
             }
         }
     }
-    if (!p.atoms.empty() && p.atoms.back().space) { p.atoms.pop_back(); plain.pop_back(); }
+    trim_space(plain);
     // Actual contents govern break opportunities on either side. The
     // internal direction of a combined run cannot reorder its neighbors.
     const auto encoded = encoded_text(plain);
@@ -588,6 +590,65 @@ void ParagraphBuilder::note_frame_edges(const Block& b) {
         for (const auto& s : piece.base) note(s);
         for (const auto& s : piece.annotation) note(s);
     }
+}
+
+// Of the inline boxes that began with a collapsed space, those around this
+// text begin with it.
+void ParagraphBuilder::begin_frames(const Span& s, std::uint32_t at) {
+    unsigned depth = 0;
+    for (const auto* f = s.style.frame.get(); f && depth < 64; f = f->outer.get(), ++depth)
+        if (const auto it = p.frame_edges.find(f); it != p.frame_edges.end() && it->second.waits) {
+            it->second.first_node = s.node;
+            it->second.first = at;
+            it->second.waits = false;
+        }
+}
+
+// The same with a picture, a formula or a box, which is not shaped again.
+void ParagraphBuilder::begin_frames(Cell& cell) {
+    std::uint32_t bit = 1;
+    for (const auto* f = cell.frame.get(); f && bit; f = f->outer.get(), bit <<= 1)
+        if (const auto it = p.frame_edges.find(f); it != p.frame_edges.end() && std::exchange(it->second.waits, false)) {
+            it->second.first_node = 0;
+            add_edge(cell, *f, bit, !f->rtl);
+        }
+}
+
+// A space that collapses may have been the first or last text of the inline
+// boxes around it. They begin with what follows it and end with what is before.
+void ParagraphBuilder::lose_space(const Span& s, std::uint32_t from, std::uint32_t to) {
+    unsigned depth = 0;
+    for (const auto* f = s.style.frame.get(); f && depth < 64; f = f->outer.get(), ++depth) {
+        const auto it = p.frame_edges.find(f);
+        if (it == p.frame_edges.end()) break;
+        auto& e = it->second;
+        if (s.node == e.first_node && from == e.first && !f->opened) e.waits = true;
+        if (s.node != e.last_node || to != e.last || f->closed) continue;
+        if (p.atoms.empty() || p.atoms.back().newline || p.atoms.back().base.cells.empty()) continue;
+        auto& atom = p.atoms.back();
+        auto& cell = atom.base.cells.back();
+        std::uint32_t bit = 1;
+        const auto* around = cell.frame.get();
+        while (around && around != f && bit) around = around->outer.get(), bit <<= 1;
+        if (!around || !bit) continue;
+        const float before = cell.advance;
+        add_edge(cell, *f, bit, f->rtl);
+        atom.base.advance += cell.advance - before;
+        if (!atom.span) continue;
+        e.last_node = atom.span->node;
+        e.last = atom.span->node == s.node ? from : atom.span->end;
+    }
+}
+
+// No space at the end of a line that is broken here, or of the paragraph.
+// `to` is where the text of the span `within` has got to.
+void ParagraphBuilder::trim_space(std::string& plain, const Span* within, std::uint32_t to) {
+    if (p.atoms.empty() || !p.atoms.back().space) return;
+    const auto* s = p.atoms.back().span;
+    const auto from = s->begin + p.atoms.back().offset;
+    p.atoms.pop_back();
+    plain.pop_back();
+    lose_space(*s, from, s == within ? s->begin + to : s->end);
 }
 
 // The marker of a list item stands outside of the text where there is room.
@@ -728,7 +789,8 @@ void ParagraphBuilder::measure_intrinsic(const Block& b, CellWidths& widths) {
         // Images are compressible (CSS Sizing 3 §5.2.2), as in body
         // text: they scale to the line, so only margins are rigid.
         const auto* image = a.base.cells.empty() ? nullptr : a.base.cells.front().image;
-        const float rigid = image ? image->margin.horizontal() : a.advance();
+        const float rigid = image ? image->margin.horizontal() + a.base.cells.front().lead + a.base.cells.front().trail
+                                  : a.advance();
         if (!a.space && !a.newline && rigid > widths.indivisible) {
             if (image || !a.span || a.base.cells.size() != 1 || a.rtl || a.span->combine) {
                 widths.indivisible = rigid;
@@ -1322,7 +1384,7 @@ void ParagraphBuilder::fit_inline_images(const Block& b, LineMetrics& line) {
         cell.command.box.width *= lo;
         cell.command.box.height *= lo;
         row.size = cell.size = cell.command.box.height + cell.image->margin.vertical();
-        row.advance = cell.advance = cell.command.box.width + cell.image->margin.horizontal();
+        row.advance = cell.advance = cell.command.box.width + cell.image->margin.horizontal() + cell.lead + cell.trail;
         cell.ascent = image_ascent(b, *cell.image, cell.size);
     }
     settle();

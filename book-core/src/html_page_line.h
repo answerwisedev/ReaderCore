@@ -153,6 +153,7 @@ struct ParagraphBuffer {
     // source range, so re-shaping at breaks keeps the edges.
     struct FrameEdges {
         std::uint32_t first_node = 0, first = 0, last_node = 0, last = 0;
+        bool waits = false;  // it began with a space that collapsed
     };
     std::unordered_map<const InlineFrame*, FrameEdges> frame_edges;
     std::unique_ptr<ReflowInput> reflow;
