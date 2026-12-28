@@ -623,6 +623,20 @@ void collapsed_space_in_boxes(const FontResolver& fonts) {
     assert(image != scene.commands.end() && near(image->box.x, fill(scene, red).x + 10, 1));
 }
 
+// The line of the text around an empty box goes through it, in either direction.
+void lines_through_empty_boxes(const FontResolver& fonts) {
+    const Surface layout{fonts, "u{text-decoration:underline solid #f00}.e{margin:0 5px;padding:0 7px;border:2px solid #888}"};
+    for (const std::string dir : {"ltr", "rtl"})
+        for (const std::string inner : {"<span class='e'></span>", "<span class='e'><b class='e'></b></span>"}) {
+            const auto scene = layout("<div dir='" + dir + "'><u>A" + inner + "B</u></div>");
+            const auto a = text(scene, "A").box, b = text(scene, "B").box;
+            float covered = 0;
+            for (const auto& c : scene.commands)
+                if (c.kind == CommandKind::TextDecoration) covered += c.box.width;
+            assert(near(covered, std::max(a.x + a.width, b.x + b.width) - std::min(a.x, b.x), 1));
+        }
+}
+
 // A tab among text from right to left is a space like any other.
 void tabs_from_right_to_left(const FontResolver& fonts) {
     const auto scene = Surface{fonts, ""}("<pre dir='rtl'>A\tB\n\tC</pre>");
@@ -856,6 +870,7 @@ int main(int argc, char** argv) {
     text_after_inline_boxes(fonts);
     tall_pictures_in_cells(fonts);
     collapsed_space_in_boxes(fonts);
+    lines_through_empty_boxes(fonts);
     tabs_from_right_to_left(fonts);
     inline_frames(fonts);
     space_at_the_end(fonts);

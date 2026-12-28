@@ -439,6 +439,8 @@ std::vector<std::size_t> LinePainter::visual_order(std::size_t begin, std::size_
 // outermost cells of the line that are inside them.
 void LinePainter::move_edges(std::size_t begin, std::size_t end) {
     struct Edge { const InlineFrame* frame; bool left; std::size_t from; };
+    // An edge on its own is all advance: lines of the boxes around cross it.
+    const auto own = [](const Atom& a, std::uint32_t bit) { return a.edge && bit == 1; };
     std::vector<Edge> edges;
     const auto carried = [&](Atom& a, const auto& visit) {
         for (auto& cell : a.base.cells) {
@@ -455,7 +457,7 @@ void LinePainter::move_edges(std::size_t begin, std::size_t end) {
                 if (!(mask & bit)) continue;
                 const float room = left ? f.start_edge() : f.end_edge();
                 mask &= ~bit;
-                if (!a.edge) (left ? cell.lead : cell.trail) -= room;
+                if (!own(a, bit)) (left ? cell.lead : cell.trail) -= room;
                 cell.advance -= room;
                 a.base.advance -= room;
                 edges.push_back({&f, left, i});
@@ -467,12 +469,13 @@ void LinePainter::move_edges(std::size_t begin, std::size_t end) {
     const auto count = end - begin;
     for (const auto& edge : edges) {
         // An edge on its own is not in its box, and stays if nothing is.
-        const auto put = [&](Atom& atom, bool own) {
+        const auto put = [&](Atom& atom, bool alone) {
             return carried(atom, [&](Atom& a, Cell& cell, const auto& f, std::uint32_t bit) {
-                if (&f != edge.frame || (a.edge && bit == 1) != own) return false;
+                if (&f != edge.frame || own(a, bit) != alone) return false;
                 const float before = cell.advance;
                 add_edge(cell, f, bit, edge.left);
                 a.base.advance += cell.advance - before;
+                if (alone) (edge.left ? cell.lead : cell.trail) -= cell.advance - before;
                 return true;
             });
         };
@@ -772,18 +775,17 @@ void LinePainter::gather_decorations(const Cell& cell, float u, float span, floa
     // The innermost frames that open and close with this text.
     struct Edge { const TextDecorations* around; float from, to; };
     std::vector<Edge> edges, after;
-    if (!cell.command.text.empty()) {
-        std::size_t n = 0;
-        float a = start, z = stop;
-        for (const auto* f = cell.frame.get(); f && n < 32 && (cell.opens | cell.closes) >> n; f = f->outer.get(), ++n) {
-            if (cell.opens >> n & 1) {
-                edges.push_back({f->around.get(), a - f->start_edge(), a});
-                a -= f->start_edge();
-            }
-            if (cell.closes >> n & 1) {
-                after.push_back({f->around.get(), z, z + f->end_edge()});
-                z += f->end_edge();
-            }
+    float a = start, z = stop;
+    std::size_t n = 0;
+    for (const auto* f = cell.frame.get(); f && n < 32 && (cell.opens | cell.closes) >> n; f = f->outer.get(), ++n) {
+        if (n == 0 && cell.command.text.empty()) continue;  // an edge on its own is all there is
+        if (cell.opens >> n & 1) {
+            edges.push_back({f->around.get(), a - f->start_edge(), a});
+            a -= f->start_edge();
+        }
+        if (cell.closes >> n & 1) {
+            after.push_back({f->around.get(), z, z + f->end_edge()});
+            z += f->end_edge();
         }
     }
     for (auto e = edges.rbegin(); e != edges.rend(); ++e)
