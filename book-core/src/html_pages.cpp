@@ -189,6 +189,13 @@ struct ParagraphBuffer {
         float width;
     };
     std::optional<std::vector<FramePart>> frame_parts;
+    // First and last source bytes of each inline box with start or end
+    // edges in the paragraph being prepared. Every cell is shaped from a
+    // source range, so re-shaping at breaks keeps the edges.
+    struct FrameEdges {
+        std::uint32_t first_node = 0, first = 0, last_node = 0, last = 0;
+    };
+    std::unordered_map<const typeset::InlineFrame*, FrameEdges> frame_edges;
     std::unique_ptr<ReflowInput> reflow;
     DeferredFloats::Ends chosen;
     DeferredFloats::Frozen frozen;
@@ -298,13 +305,6 @@ struct PageCursor::Impl : ParagraphBuffer {
     typeset::FadeRef line_fade;  // the inline box being painted as a group
     bool line_fades = false;
     bool annotating = false;  // painting a ruby annotation row
-    // First and last source bytes of each inline box with start or end
-    // edges in the paragraph being prepared. Every cell is shaped from a
-    // source range, so re-shaping at breaks keeps the edges.
-    struct FrameEdges {
-        std::uint32_t first_node = 0, first = 0, last_node = 0, last = 0;
-    };
-    std::unordered_map<const typeset::InlineFrame*, FrameEdges> frame_edges;
     // The boxes around the blocks of the current column, painted at its end.
     std::vector<typeset::BoxFragment> fragments;
     // The box beside floats last placed in this column, and where.
@@ -4154,9 +4154,10 @@ struct PageCursor::Impl : ParagraphBuffer {
 
     struct RoomAfter {
         Impl& self;
+        float outer = self.text_room;  // a line may be painted within another's
         RoomAfter(Impl& s, float room) : self(s) { self.text_room = room; }
         RoomAfter(const RoomAfter&) = delete;
-        ~RoomAfter() { self.text_room = 0; }
+        ~RoomAfter() { self.text_room = outer; }
     };
 
     // A deferred float changes the available width for an interrupted

@@ -522,6 +522,20 @@ void tall_float(const FontResolver& fonts) {
     assert(fill(scene, yellow).height <= 64.02f && scene.warnings.empty());
 }
 
+// What stands in a line does not change how the text after it is laid out.
+void text_after_inline_boxes(const FontResolver& fonts) {
+    const Surface layout{fonts, "b{display:inline-block;width:10px;height:10px}.f{border:2px solid #f00;padding:0 8px}"
+                                "div{width:60px}"};
+    // The box around both keeps its end.
+    const auto framed = layout("<p><span class='f'>a <b>x</b> c</span>z</p>");
+    const auto &c = text(framed, "c"), &z = text(framed, "z");
+    assert(near(z.box.x, c.box.x + c.box.width + 10) && near(fill(framed, red).x + fill(framed, red).width, z.box.x, 1));
+    // A long word runs out of its narrow box, not off the page.
+    const std::string word = "Internationalization";
+    assert(text(layout("<div>x " + word + "</div>"), word).box.x == 0);
+    assert(text(layout("<div><b>x</b> " + word + "</div>"), word).box.x == 0);
+}
+
 // A link that is itself a box links what is in it.
 void links_on_boxes(const FontResolver& fonts) {
     const Surface layout{fonts, "img{width:20px;height:10px}"};
@@ -706,6 +720,7 @@ int main(int argc, char** argv) {
     float_box_looks(fonts);
     one_stack_everywhere(fonts);
     tall_float(fonts);
+    text_after_inline_boxes(fonts);
     inline_frames(fonts);
     space_at_the_end(fonts);
     word_spacing_on_no_break_space(fonts);
