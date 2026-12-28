@@ -367,6 +367,8 @@ void narrow_indents(const FontResolver& fonts) {
     // A box as narrow as it was asked to be is not widened.
     scene = Surface{fonts, "p{width:30px;margin-left:120px}"}("<p>A</p>");
     assert(near(text(scene, "A").box.x, 120) && scene.warnings.empty());
+    scene = Surface{fonts, "p{max-width:40px;margin:0 auto}"}("<p>A</p>");
+    assert(near(text(scene, "A").box.x, 80) && scene.warnings.empty());
 }
 
 // Letters changed by a style join in a right-to-left context as well.

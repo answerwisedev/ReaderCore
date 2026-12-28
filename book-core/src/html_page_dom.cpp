@@ -2043,7 +2043,7 @@ void inline_box(Block& b, const Element& child, const MediaContext& media) {
     b.content.end += std::max(b.inline_end_rule.size, inner_end - cut_end);
     // The canvas of a fixed page, and the width asked for, stay as they are.
     if (media.runs.exact || media.cell) return;
-    const bool sized = !size.is_predefined() && target > edges;
+    const bool sized = (!size.is_predefined() || target < natural) && target > edges;
     leave_room(b, track, media.measure.value_or(axes.inline_size()), float(css.get_font_size()),
                sized ? target - edges : std::numeric_limits<float>::infinity(), media.runs);
 }
