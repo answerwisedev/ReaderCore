@@ -1,6 +1,6 @@
 # ReaderCore
 
-Latest release: [v3.0.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v3.0.0) across Apple, Android, HarmonyOS, and WebAssembly. One layout engine replaces Flow and Rich, C ABI 2, scene cache version 38. Clients of 2.x have to drop the engine option and rebuild.
+Latest release: [v3.0.1](https://github.com/answerwisedev/ReaderCore/releases/tag/v3.0.1) across Apple (iOS, macOS & Mac Catalyst), Android, HarmonyOS, and WebAssembly. Single layout engine (C ABI 2, scene cache version 38) with layout fixes for `calc()`, `object-fit`, inline boxes, table images, small-page margins, and floats.
 
 [3.0 SDK downloads and standalone example](examples/sdk/README.md)
 

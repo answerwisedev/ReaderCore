@@ -39,7 +39,7 @@ def inspect_archive(data, abi):
         else:
             require(obj[:4] == b'\xcf\xfa\xed\xfe' and struct.unpack_from('<I', obj, 4)[0] == 0x100000c,
                     f'{abi}: expected arm64 Mach-O {name}')
-            platform = {'macos': 1, 'ios-device': 2, 'ios-simulator': 7}[abi]
+            platform = {'macos': 1, 'ios-device': 2, 'maccatalyst': 6, 'ios-simulator': 7}[abi]
             pos, found = 32, False
             for _ in range(struct.unpack_from('<I', obj, 16)[0]):
                 cmd, length = struct.unpack_from('<II', obj, pos)

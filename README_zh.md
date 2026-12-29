@@ -1,6 +1,6 @@
 # ReaderCore
 
-最新版本：[v3.0.0](https://github.com/answerwisedev/ReaderCore/releases/tag/v3.0.0) 全端同步发布。单一排版引擎取代 Flow 和 Rich，C ABI 为 2，场景缓存版本为 38。2.x 的客户端需要去掉引擎选项并重新编译。
+最新版本：[v3.0.1](https://github.com/answerwisedev/ReaderCore/releases/tag/v3.0.1) 全端同步发布（覆盖 Apple iOS/macOS/Mac Catalyst、Android、HarmonyOS 与 WebAssembly）。单一排版引擎（C ABI 2，场景缓存版本 38），新增 `calc()`、`object-fit` 及表格图片、浮动块、行内盒与小屏边距修复。
 
 [3.0 SDK 下载与示例](examples/sdk/README.md) · **[在线 WASM 试玩](https://answerwisedev.github.io/ReaderCore/)**
 
