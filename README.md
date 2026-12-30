@@ -26,7 +26,7 @@ Play [The Night Post](./conformance/overlays/README.md) to follow a narrated EPU
 [![Commercial License](https://img.shields.io/badge/License-Commercial-brightgreen.svg)](./COMMERCIAL_LICENSE.md)
 
 <p align="center">
-  <a href="https://reader.answer.ac.cn">
+  <a href="https://leafread.app">
     <img src="./docs/assets/showcase-hero.png" alt="ReaderCore & LeafRead showcase: complex layout (tables, Ruby, inline SVG, footnotes), ergonomic annotation toolbar & translation/MDX dictionary, EPUB 3 audio/video media & TTS, and co-reading with 3-way sync" width="100%" />
   </a>
 </p>
@@ -41,7 +41,7 @@ Play [The Night Post](./conformance/overlays/README.md) to follow a narrated EPU
 
 > **Two-page views**　BookCore handles left and right openings in reflowable text. For fixed-layout EPUBs it pairs pages in reading order, maps taps to the original page and returns a separate selection for each page. The host chooses the safe display area around a hinge and draws page turns.
 
-`ReaderCore` is the single-source native engine powering **[LeafRead](https://reader.answer.ac.cn)** across **Android, iOS, macOS, HarmonyOS, and Web (WebAssembly)**. It parses e-books and offline dictionaries, performs deterministic HTML/CSS layout and pagination, shapes multilingual text, and emits host-neutral display lists—with **zero WebView, zero JavaScript execution, and zero platform UI or networking dependencies**.
+`ReaderCore` is the single-source native engine powering **[LeafRead](https://leafread.app)** across **Android, iOS, macOS, HarmonyOS, and Web (WebAssembly)**. It parses e-books and offline dictionaries, performs deterministic HTML/CSS layout and pagination, shapes multilingual text, and emits host-neutral display lists—with **zero WebView, zero JavaScript execution, and zero platform UI or networking dependencies**.
 
 ---
 
@@ -49,10 +49,11 @@ Play [The Night Post](./conformance/overlays/README.md) to follow a narrated EPU
 
 Want to see `ReaderCore` running in production? Try **LeafRead**, our cross-platform e-book reader built directly on `BookCore`, `DictionaryCore`, and `ReaderDomain`:
 
-- **Website**: [reader.answer.ac.cn](https://reader.answer.ac.cn)
+- **Website**: [leafread.app](https://leafread.app) (China Mainland: [reader.answer.ac.cn](https://reader.answer.ac.cn))
 - **Android**: [LeafRead on Google Play](https://play.google.com/store/apps/details?id=ac.answer.reader) (`ac.answer.reader`)
 - **iOS / iPadOS**: [LeafRead on the App Store](https://apps.apple.com/app/id6827559995)
-- **Platforms**: Android · iOS · HarmonyOS · Web (WASM)
+- **Open-Source Ecosystem (MIT)**: [ReaderIntegrations](https://github.com/answerwisedev/ReaderIntegrations) — 37-tool Read-Write Remote MCP ([Glama](https://glama.ai/mcp/connectors/app.leafread.api/leaf-read) · [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=leafread)), [Obsidian Community Plugin](https://community.obsidian.md/plugins/leafread-sync), [Web Clipper (Chrome / Edge)](https://chromewebstore.google.com/detail/leafread-web-clipper/mblppkadjfiilbjjijlnnalannmcplii), & [npm Sync CLI](https://www.npmjs.com/package/leafread-notes-sync)
+- **Platforms**: Android · iOS · macOS · HarmonyOS · Web (WASM)
 
 > **Open-Core Model**: `ReaderCore` is open-sourced under **AGPL-3.0 + Commercial Dual Licensing**. The LeafRead client apps and cloud sync backend remain closed-source commercial products.
 
