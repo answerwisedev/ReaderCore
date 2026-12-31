@@ -1353,7 +1353,8 @@ Scene SceneWindowIndex::project(float top, float bottom) const {
         if (command.kind == CommandKind::Text || command.kind == CommandKind::TextShadow)
             font_ids.insert(command.font);
         if (!projected.reading_order && command.text_node != 0) text_node_ids.insert(command.text_node);
-        if (command.kind == CommandKind::Svg) svg_keys.insert(command.text);
+        if (command.kind == CommandKind::Svg || command.kind == CommandKind::Image ||
+            command.kind == CommandKind::ImageSlice) svg_keys.insert(command.text);
     }
     for (const auto& font : scene.fonts)
         if (font_ids.contains(font.id)) projected.fonts.push_back(font);

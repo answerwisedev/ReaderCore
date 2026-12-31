@@ -425,15 +425,18 @@ struct Painter::Impl final : PageCanvas {
         const bookcore::svg::FontLoader fonts = [&](const std::string& family, bool bold, bool italic) {
             return page_fonts.svg_font(family, bold, italic);
         };
-        if (c.kind == K::Svg) {
-            const auto svg = std::find_if(scene.svgs.begin(), scene.svgs.end(),
-                [&](const auto& entry) { return entry.key == c.text; });
-            if (svg != scene.svgs.end()) {
+        const auto svg = std::find_if(scene.svgs.begin(), scene.svgs.end(),
+            [&](const auto& entry) { return entry.key == c.text; });
+        if (svg != scene.svgs.end()) {
+            // A picture inside the book's text, or a drawing.
+            if (svg->source.starts_with("data:")) {
+                raster = resources.raster(svg->source, w, h, fonts, viewport);
+            } else {
                 raster = bookcore::svg::render(svg->source, w, h, [&](const auto& url) {
                     return resources.raster(resources.resolve(url, svg->base), w, h, fonts);
                 }, fonts, viewport);
             }
-        } else raster = resources.raster(c.text, w, h, fonts, viewport);
+        } else if (c.kind != K::Svg) raster = resources.raster(c.text, w, h, fonts, viewport);
         if (raster.pixels.empty()) {
             warnings.insert("Missing or unsupported image: " + c.text);
             return;

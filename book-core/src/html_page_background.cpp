@@ -105,7 +105,7 @@ BackgroundRef read_background(const litehtml::element& element, Platform& platfo
         const auto natural = image.path.empty() ? Box{} : platform.image_size(image.path);
         if (!(natural.width > 0 && natural.height > 0 && std::isfinite(natural.width) &&
               std::isfinite(natural.height))) {
-            warn("Missing background image: " + layer.url);
+            warn("Missing background image: " + layer.url.substr(0, 256));
             image.path.clear();
             continue;
         }
@@ -136,7 +136,7 @@ BackgroundRef read_background(const litehtml::element& element, Platform& platfo
             std::isfinite(border.intrinsic.height))
             out->border = std::move(border);
         else
-            warn("Missing border image: " + image.source);
+            warn("Missing border image: " + image.source.substr(0, 256));
     }
     if (!painted && !out->border) return nullptr;
     return out;

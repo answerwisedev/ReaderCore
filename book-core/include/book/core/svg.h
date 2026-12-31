@@ -28,6 +28,8 @@ struct Bounds { float x = 0, y = 0, width = 0, height = 0; };
 // assets are decoded. Supply the same fonts as render() for text elements.
 std::vector<Bounds> element_bounds(const std::string& source, Size viewport,
     std::span<const std::string_view> ids, const FontLoader& fonts = {});
+// Without a viewport, a drawing that has no viewBox but its own width and
+// height is enlarged evenly to fit width x height.
 Raster render(const std::string& source, int width, int height, const ImageLoader& images,
     const FontLoader& fonts = {});
 // width and height are output pixels. A nonempty viewport sets the SVG

@@ -223,6 +223,10 @@ for (const auto& frag : page.fragments) {
                 break;
             case bookcore::html::CommandKind::Image:
                 // Draw decoded image referenced by cmd.text into cmd.box.
+                // When cmd.text is a key in scene.svgs, the picture is written into the book's text:
+                // a source starting with "data:" yields its file through data_url_bytes
+                // (book/core/embedded_image.h); any other source is an SVG document.
+                // The same applies to ImageSlice.
                 break;
             case bookcore::html::CommandKind::Svg:
                 // Rasterize SVG from scene.svgs using book/core/svg.h into cmd.box.

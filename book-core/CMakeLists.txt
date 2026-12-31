@@ -247,7 +247,7 @@ if (BOOKCORE_BUILD_HTML)
         src/reader.cpp
         src/html_paragraph.cpp
     )
-    target_sources(book_core PRIVATE src/html_document.cpp src/html_markup.cpp src/html_chapter_request.cpp src/layout_diagnostics.cpp src/html_plate.cpp src/html_scene_cache.cpp src/html_pagination.cpp src/html_interaction.cpp src/html_math.cpp src/html_fonts.cpp src/html_text.cpp src/html_paint.cpp src/html_gradient.cpp src/hyphenation.cpp ${bookcore_hyphen_sources} src/svg.cpp)
+    target_sources(book_core PRIVATE src/html_document.cpp src/embedded_images.cpp src/html_markup.cpp src/html_chapter_request.cpp src/layout_diagnostics.cpp src/html_plate.cpp src/html_scene_cache.cpp src/html_pagination.cpp src/html_interaction.cpp src/html_math.cpp src/html_fonts.cpp src/html_text.cpp src/html_paint.cpp src/html_gradient.cpp src/hyphenation.cpp ${bookcore_hyphen_sources} src/svg.cpp)
     target_link_libraries(book_core PRIVATE litehtml bookcore_unibreak lunasvg plutovg)
 endif()
 if (BOOKCORE_BUILD_TEXT)
@@ -417,7 +417,7 @@ if (BOOKCORE_BUILD_TESTS)
                 "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/fonts/SourceSerif4-Regular.otf"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../conformance/experiments/fonts/FieldJP-Regular.otf")
 
-            foreach(suite IN ITEMS page_floats page_break_dom page_column_dom page_vertical_dom page_math_dom markup)
+            foreach(suite IN ITEMS page_floats page_break_dom page_column_dom page_vertical_dom page_math_dom markup embedded_image)
                 add_executable(book_core_${suite}_test tests/html_${suite}_test.cpp)
                 target_link_libraries(book_core_${suite}_test PRIVATE book_core)
                 target_compile_features(book_core_${suite}_test PRIVATE cxx_std_20)

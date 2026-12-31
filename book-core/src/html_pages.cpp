@@ -19,6 +19,7 @@
 #include "html_page_table.h"
 #include "html_page_typography.h"
 #include "html_page_vertical.h"
+#include "embedded_images.h"
 #include "html_scene_limits.h"
 #include "html_page_input.h"
 #include "html_reading_input.h"
@@ -113,6 +114,7 @@ struct ColumnParagraphs {
 
 struct PageCursor::Impl : ParagraphBuffer {
     Axes axes;
+    detail::EmbeddedImages pictures;
     Platform& platform;
     PageOptions options;
     Scene scene;
@@ -541,7 +543,7 @@ struct PageCursor::Impl : ParagraphBuffer {
     }
 
     Impl(float w, float h, Platform& host, FontResolver fn, PageOptions opts)
-        : axes{w, h}, platform(host), options(opts), shaper(axes, nodes, platform, std::move(fn), options.shape_cache_bytes),
+        : axes{w, h}, pictures(host), platform(pictures), options(opts), shaper(axes, nodes, platform, std::move(fn), options.shape_cache_bytes),
           builder(*this, axes, platform, options, shaper, links, {
               [this](const typeset::InlineBlockBox& box, float available, float leading, float room) {
                   return inline_block_cell(box, available, leading, room);
@@ -2998,9 +3000,10 @@ PageCursor detail::CursorAccess::open(const std::string& source, const std::stri
 }
 
 PageCursor::PageCursor(const std::string& source, const std::string& path, float w, float h,
-                       Platform& platform, FontResolver resolve, PageOptions options,
+                       Platform& host, FontResolver resolve, PageOptions options,
                        const std::string& css, const std::string& language, const detail::PageSetup& setup)
-    : impl_(std::make_unique<Impl>(w, h, platform, std::move(resolve), options)) {
+    : impl_(std::make_unique<Impl>(w, h, host, std::move(resolve), options)) {
+    auto& platform = impl_->platform;
     if (setup.scene) *setup.scene = &impl_->scene;
     impl_->preview_heights = setup.preview_heights;
     impl_->preview = setup.preview;
@@ -3016,6 +3019,9 @@ PageCursor::PageCursor(const std::string& source, const std::string& path, float
                 options.continuous = impl_->options.continuous = false;
             auto model = typeset::read_model(root, scene, platform, path, options, w, h, setup);
             detail::collect_reading_order(root, scene, platform, path);
+            // After the drawings of the chapter, which are counted off above.
+            const auto& embedded = impl_->pictures.resources();
+            scene.svgs.insert(scene.svgs.end(), embedded.begin(), embedded.end());
             impl_->initialize(std::move(model), std::move(scene), lang);
         }, options.writing_mode);
 }

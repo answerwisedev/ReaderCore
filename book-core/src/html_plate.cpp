@@ -1,5 +1,6 @@
 #include "book/core/html_plate.h"
 #include "book/core/svg.h"
+#include "embedded_images.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,13 +32,13 @@ bool matches_image(const Box& a, const Box& b) {
 }
 
 Box intrinsic_size(const Scene& scene, const Command& image, Platform& platform) {
-	if (image.kind == Kind::Image) return platform.image_size(image.text);
 	for (const auto& svg : scene.svgs) {
 		if (svg.key != image.text) continue;
+		if (const auto size = detail::embedded_picture_size(svg.source)) return *size;
 		const auto size = bookcore::svg::size(svg.source);
 		return {0, 0, size.width, size.height};
 	}
-	return {};
+	return image.kind == Kind::Image ? platform.image_size(image.text) : Box{};
 }
 
 } // namespace

@@ -3251,7 +3251,7 @@ void StoryBuilder::append(const Element& container, const Style& parent,
                     item_marker = ListMarker{{}, style, outside, ListMarker::Shape::None, 0, std::move(image), false};
                 } else if (media.runs.background_warnings.size() < 16) {
                     // CSS falls back to list-style-type.
-                    media.runs.background_warnings.push_back("Missing list-style-image: " + src);
+                    media.runs.background_warnings.push_back("Missing list-style-image: " + src.substr(0, 256));
                 }
             }
             if (!style.hidden && !item_marker) {

@@ -1,4 +1,5 @@
 #include "book/core/html_document.h"
+#include "embedded_images.h"
 #include "html_fonts.h"
 #include "html_markup.h"
 #include "html_page_input.h"
@@ -583,10 +584,11 @@ bool detail::inline_svg_info(const litehtml::element& element, std::string& key,
 }
 
 std::vector<TextNode> extract_text_nodes(const std::string& source, const std::string& path,
-                                         Platform& platform) {
+                                         Platform& host) {
     // Text nodes are registered while the DOM is built; the viewport only
     // satisfies the container. No render pass runs.
     constexpr float width = 360, height = 600;
+    detail::EmbeddedImages platform(host);
     validate_viewport(source, width, height, platform, {});
     Container container(platform, path, width, height, {});
     const auto html = detail::html_from_xhtml(source, path);

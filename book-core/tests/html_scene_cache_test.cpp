@@ -111,8 +111,18 @@ void svg_viewport() {
         assert(sample(34, 10) == 0);
         assert(sample(50, 30) == 0xff0000ff);
         assert(sample(76, 30) == 0);
-        if (width == 80) assert(raster.pixels == svg::render(source, width, height, {}).pixels);
     }
+    // Without a viewport a drawing keeps its own size and fills a dense screen.
+    const std::string plain = R"(<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#0a0"/></svg>)";
+    for (const int scale : {1, 3}) {
+        const auto dense = svg::render(plain, 80 * scale, 40 * scale, {});
+        assert(std::all_of(dense.pixels.begin(), dense.pixels.end(), [](auto p) { return p == 0xff00aa00; }));
+    }
+    // A viewBox decides for itself, and a percentage needs the viewport.
+    const std::string boxed = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40"/></svg>)";
+    assert(svg::render(boxed, 120, 80, {}).pixels == svg::render(boxed, 120, 80, {}, {}, {120, 80}).pixels);
+    const std::string wide = R"(<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><rect width="50%" height="50%"/></svg>)";
+    assert(svg::render(wide, 120, 80, {}).pixels == svg::render(wide, 120, 80, {}, {}, {120, 80}).pixels);
     assert(rejects([&] { svg::render(source, 80, 40, {}, {}, {0, 40}); }));
     assert(rejects([&] { svg::render(source, 80, 40, {}, {}, {80, std::numeric_limits<float>::infinity()}); }));
 }

@@ -326,7 +326,7 @@ struct MediaContext {
             while (!src.empty() && whitespace(src.substr(src.size() - 1))) src.remove_suffix(1);
             if (src.empty()) throw std::invalid_argument("Missing image source");
             out.path = platform.resolve(std::string(src), path);
-            if (out.path.empty()) throw std::invalid_argument("Unresolved image: " + std::string(src));
+            if (out.path.empty()) throw std::invalid_argument("Unresolved image: " + std::string(src.substr(0, 256)));
         }
         if (const auto* tag = dynamic_cast<const litehtml::html_tag*>(&e); tag && !out.is_svg) {
             const auto fit = tag->keyword(litehtml::_id("object-fit"));

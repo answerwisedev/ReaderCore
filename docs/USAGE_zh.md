@@ -218,6 +218,9 @@ for (const auto& frag : page.fragments) {
                 break;
             case bookcore::html::CommandKind::Image:
                 // 将 cmd.text 指向的已解码图片绘制到 cmd.box。
+                // 若 cmd.text 是 scene.svgs 中的 key，图片就写在书的正文里：source 以 "data:" 开头时，
+                // 用 book/core/embedded_image.h 的 data_url_bytes 取得图片文件，否则 source 是 SVG 文档。
+                // ImageSlice 同理。
                 break;
             case bookcore::html::CommandKind::Svg:
                 // 调用 book/core/svg.h 光栅化 scene.svgs 中对应的矢量图。

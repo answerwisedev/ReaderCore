@@ -21,7 +21,21 @@ std::string dimension(float value) {
     out << value;
     return out.str();
 }
-std::unique_ptr<lunasvg::Document> layout(const std::string& source, Size viewport,
+// Only a viewBox makes a drawing follow its viewport. Without one it is laid
+// out near its own size and enlarged, or it would shrink on a dense screen.
+Size default_viewport(const lunasvg::Document& doc, Size pixels) {
+    const auto root = doc.documentElement();
+    if (root.hasAttribute("viewBox")) return pixels;
+    for (const auto* name : {"width", "height"}) {
+        const auto& value = root.getAttribute(name);
+        if (value.empty() || value.find('%') != std::string::npos) return pixels;
+    }
+    const auto scale = std::min(pixels.width / doc.width(), pixels.height / doc.height());
+    const Size size{pixels.width / scale, pixels.height / scale};
+    return size.width > 0 && size.height > 0 && std::isfinite(size.width) && std::isfinite(size.height) ? size : pixels;
+}
+// Without a viewport one is chosen for the output size in pixels.
+std::unique_ptr<lunasvg::Document> layout(const std::string& source, Size viewport, Size pixels,
     lunasvg::Document::ImageLoader image_loader, const FontLoader& fonts) {
     auto font_loader = [&fonts, font_calls = std::size_t{}, font_bytes = std::size_t{}]
         (const std::string& family, bool bold, bool italic) mutable {
@@ -41,6 +55,7 @@ std::unique_ptr<lunasvg::Document> layout(const std::string& source, Size viewpo
     if (!doc) throw std::invalid_argument("Invalid SVG");
     // SVG's viewport changes with the replaced-element box. Scaling a bitmap
     // made at intrinsic dimensions would distort xMidYMid meet/slice artwork.
+    if (viewport.width == 0) viewport = default_viewport(*doc, pixels);
     auto root = doc->documentElement();
     root.setAttribute("width", dimension(viewport.width));
     root.setAttribute("height", dimension(viewport.height));
@@ -57,7 +72,7 @@ std::vector<Bounds> element_bounds(const std::string& source, Size viewport,
     if (ids.size() > 65536) throw std::length_error("Too many SVG targets");
     std::vector<Bounds> result(ids.size());
     if (ids.empty()) return result;
-    auto doc = layout(source, viewport, [](const auto&) { return lunasvg::Bitmap{}; }, fonts);
+    auto doc = layout(source, viewport, viewport, [](const auto&) { return lunasvg::Bitmap{}; }, fonts);
     // Use the same final viewport transform as Document::renderToBitmap.
     // getGlobalBoundingBox() has already applied the viewBox and all groups.
     const float w = doc->width(), h = doc->height();
@@ -149,11 +164,10 @@ Raster render(const std::string& source, int width, int height, const ImageLoade
     validate(source);
     if (width <= 0 || height <= 0 || width > 2048 || height > 2048)
         throw std::invalid_argument("SVG raster dimensions exceed budget");
-    if (viewport.width == 0 && viewport.height == 0)
-        viewport = {static_cast<float>(width), static_cast<float>(height)};
-    if (!(viewport.width > 0 && viewport.height > 0) ||
-        !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
-        !std::isfinite(width / viewport.width) || !std::isfinite(height / viewport.height))
+    if ((viewport.width != 0 || viewport.height != 0) &&
+        (!(viewport.width > 0 && viewport.height > 0) ||
+         !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
+         !std::isfinite(width / viewport.width) || !std::isfinite(height / viewport.height)))
         throw std::invalid_argument("Invalid SVG layout viewport");
     std::size_t pixels = 0;
     auto image_loader = [&](const std::string& href) {
@@ -173,7 +187,7 @@ Raster render(const std::string& source, int width, int height, const ImageLoade
             std::memcpy(bitmap.data() + y * bitmap.stride(), raster.pixels.data() + y * raster.width, raster.width * 4);
         return bitmap;
     };
-    auto doc = layout(source, viewport, std::move(image_loader), fonts);
+    auto doc = layout(source, viewport, {static_cast<float>(width), static_cast<float>(height)}, std::move(image_loader), fonts);
     auto bitmap = doc->renderToBitmap(width, height);
     if (bitmap.isNull()) throw std::runtime_error("SVG rasterization failed");
     Raster out{width, height, std::vector<std::uint32_t>(std::size_t(width) * height)};

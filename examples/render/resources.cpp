@@ -1,5 +1,6 @@
 #include "resources.h"
 
+#include "book/core/embedded_image.h"
 #include "book/core/epub_publication.h"
 #include "book/core/font_obfuscation.h"
 
@@ -151,6 +152,10 @@ Box dimensions(std::uint32_t w, std::uint32_t h) {
         throw std::runtime_error("Image dimensions exceed the rendering budget");
     return {0, 0, static_cast<float>(w), static_cast<float>(h)};
 }
+
+// A drawing may carry its pictures itself.
+bool embedded(std::string_view key) { return key.starts_with("data:image/"); }
+bool drawing(std::string_view key) { return key.starts_with("data:image/svg") || extension(key) == ".svg"; }
 
 Box bitmap_size(std::string_view data) {
     if (data.size() >= 33 && data.starts_with("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"sv))
@@ -347,10 +352,12 @@ const bookcore::epub::ManifestItem& Resources::spine_resource(std::size_t index)
 }
 
 std::string Resources::resolve(const std::string& reference, const std::string& base) const {
+    if (embedded(reference)) return reference;
     return resolve_key(reference, base.empty() ? impl_->source : base);
 }
 
 std::string Resources::read(const std::string& key) const {
+    if (embedded(key)) return bookcore::html::data_url_bytes(key).value_or(std::string{});
     auto data = impl_->load(key);
     return data ? std::move(*data) : std::string{};
 }
@@ -370,7 +377,7 @@ std::vector<std::uint8_t> Resources::read_font(const std::string& key) const {
 Box Resources::image_size(const std::string& key) const {
     const auto bytes = read(key);
     if (bytes.empty()) return {};
-    if (extension(key) != ".svg") return bitmap_size(bytes);
+    if (!drawing(key)) return bitmap_size(bytes);
     const auto size = bookcore::svg::size(bytes);
     return {0, 0, size.width, size.height};
 }
@@ -383,7 +390,7 @@ Raster Resources::raster(const std::string& key, int width, int height,
         if (depth > 4 || ++calls > 64) throw std::runtime_error("Nested image budget exceeded");
         const auto bytes = read(path);
         if (bytes.empty()) return {};
-        if (extension(path) != ".svg") {
+        if (!drawing(path)) {
             const auto size = bitmap_size(bytes);
             if (!size.width) return {};
             if (depth && (size.width > 2048 || size.height > 2048))
