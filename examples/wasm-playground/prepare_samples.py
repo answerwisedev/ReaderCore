@@ -178,11 +178,23 @@ def main() -> None:
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
 
-    # Copy web UI files
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").is_file() else "3.0.1"
+
+    # Copy web UI files and stamp index.html with the exact VERSION so it never flashes a stale badge
     web_dir = PLAYGROUND_DIR / "web"
     for item in web_dir.iterdir():
         if item.is_file():
-            shutil.copyfile(item, out / item.name)
+            if item.name == "index.html":
+                html = item.read_text(encoding="utf-8")
+                import re
+                html = re.sub(
+                    r'(<span[^>]*id="version-badge"[^>]*>)[^<]*(</span>)',
+                    rf'\g<1>v{version}\g<2>',
+                    html,
+                )
+                (out / item.name).write_text(html, encoding="utf-8")
+            else:
+                shutil.copyfile(item, out / item.name)
 
     # Copy compiled WASM artifacts
     wasm_out = out / "wasm"
@@ -196,7 +208,6 @@ def main() -> None:
     samples = build_samples(out / "samples")
     fonts = copy_fonts(out / "fonts")
 
-    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").is_file() else "2.0.1"
     manifest = {
         "version": version,
         "wasmBytes": (wasm_out / "reader_playground.wasm").stat().st_size,
